@@ -2,12 +2,12 @@
 
 printf "Executing XTitle Plugin\n"
 
-[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
+[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
-check_dependencies nolifebar-xtitle nolifebar-fn-xft
+check_dependencies nolifebar-xtitle
 
 mod_init_vars() {
     c_ellipsis="…"
@@ -17,10 +17,11 @@ mod_init_vars() {
 
 mod_draw_default() {
     local fifo="$1"
-    nolifebar-xtitle | truncate_text > "$fifo"
+    nolifebar-xtitle | truncate_text "$c_ellipsis" "$c_max_length" > "$fifo"
 }
 
 mod_draw_dzen2() {
+    check_dependencies nolifebar-fn-xft
     local fifo="$1"
     nolifebar-xtitle \
         | truncate_text "$c_ellipsis" "$c_max_length" \

@@ -41,6 +41,7 @@ if ! declare -F MAIN_format_template > /dev/null; then
 fi
 
 declare -a PIDS=()
+BAR_PIPELINE_PID=""
 
 declare -A program_colors
 color_index=0
@@ -91,8 +92,38 @@ run_with_output_prefix() {
     local program_name="$1"
     shift
     local prefix="${program_name}"
-    "$@" 2> >(format_output "$prefix" "ERROR" "$color_code" >&2) | format_output "$prefix" "INFO " "$color_code"
-    return "${PIPESTATUS[0]}"
+    local module_pid="" status
+
+    stop_module() {
+        if [[ -n "$module_pid" ]]; then
+            # The module owns a session, including its collectors and popups.
+            kill -TERM -- "-$module_pid" 2>/dev/null || true
+            sleep 0.1
+            kill -KILL -- "-$module_pid" 2>/dev/null || true
+            wait "$module_pid" 2>/dev/null || true
+            module_pid=""
+        fi
+    }
+    trap 'exit 0' INT TERM
+    trap stop_module EXIT
+
+    setsid "$@" \
+        > >(format_output "$prefix" "INFO " "$color_code") \
+        2> >(format_output "$prefix" "ERROR" "$color_code" >&2) &
+    module_pid=$!
+    if wait "$module_pid"; then
+        status=0
+    else
+        status=$?
+    fi
+    stop_module
+    # Finish any interrupted record, then clear the dead module's value.
+    printf '\n\n' > "$FIFO_FILE"
+    if ((status != 0)); then
+        log_error "$prefix exited with status $status; module stopped"
+    fi
+    return "$status"
+
 }
 
 # Function to clean up all child processes and temporary files
@@ -101,6 +132,9 @@ cleanup_on_exit() {
 
     # prevent recursive trap
     trap - EXIT INT TERM
+    if [[ -n "$BAR_PIPELINE_PID" ]]; then
+        kill -TERM -- "-$BAR_PIPELINE_PID" 2>/dev/null || true
+    fi
     # Terminate all background processes stored in PIDS
     for pid in "${PIDS[@]}"; do
       if kill -0 "$pid" 2>/dev/null; then
@@ -116,11 +150,13 @@ cleanup_on_exit() {
       fi
     done
 
+    if [[ -n "$BAR_PIPELINE_PID" ]]; then
+        kill -KILL -- "-$BAR_PIPELINE_PID" 2>/dev/null || true
+    fi
+
     # Remove temporary files and FIFOs
     rm -f "$TMP_DIR"/out_*
     rm -f "$template_fifo"
-
-    kill -- -$$ 2>/dev/null || echo "No processes to kill."
 }
 
 load_module() {
@@ -228,12 +264,19 @@ run_and_wait_for_nolifebar() {
 
     build_replace_file
 
-    nolifebar-multiplexer "$template_fifo" "${fifo_files[@]}" \
-      | nolifebar-replacer "$CFG_REPLACER_FILE" \
-      | debug_pipe_or_print_fps \
-      | "${CFG_STATUS_BAR_CMD[@]}" \
-      | process_nolifebar_output &
+    # Give the complete bar pipeline a process group for bounded cleanup.
+    set -m
+    (
+      set +m
+      nolifebar-multiplexer "$template_fifo" "${fifo_files[@]}" \
+        | nolifebar-replacer "$CFG_REPLACER_FILE" \
+        | debug_pipe_or_print_fps \
+        | "${CFG_STATUS_BAR_CMD[@]}" \
+        | process_nolifebar_output
+    ) &
     local pid=$!
+    set +m
+    BAR_PIPELINE_PID="$pid"
     PIDS+=("$pid")
 
     format_nolifebar_template
@@ -243,6 +286,8 @@ run_and_wait_for_nolifebar() {
 
 log_info "SCRIPT_DIR:      $SCRIPT_DIR"
 log_info "MODULE_CORE_DIR: $MODULE_CORE_DIR"
+
+check_dependencies setsid flock
 
 trap cleanup_on_exit EXIT INT TERM
 

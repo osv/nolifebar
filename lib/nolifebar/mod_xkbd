@@ -2,12 +2,12 @@
 
 printf "Executing XKeyboard Plugin\n"
 
-[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
+[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
-check_dependencies nolifebar-kbd xkb-switch
+check_dependencies nolifebar-kbd
 
 declare -gA c_metrics_formatted
 declare -gA c_metrics
@@ -35,6 +35,7 @@ mod_draw_default() {
 }
 
 mod_draw_dzen2() {
+    check_dependencies xkb-switch
     local -n ref_var="$1"
     local layout="${c_metrics["layout"]}"
     local layout_short="${layout:0:3}"
@@ -56,7 +57,7 @@ mod_draw_dzen2() {
 }
 
 mod_loop() {
-    nolifebar-kbd | while IFS= read -r line; do
+    while IFS= read -r line; do
         if [[ $line == Layout:* ]]; then
             c_metrics["layout"]="${line#Layout: }"
         fi
@@ -73,7 +74,7 @@ mod_loop() {
             mod_draw output
             printf "%s\n" "$output" > "$FIFO_FILE"
         fi
-    done
+    done < <(nolifebar-kbd)
 }
 
 mod_run

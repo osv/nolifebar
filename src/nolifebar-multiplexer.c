@@ -33,6 +33,14 @@
 char **last_lines; // Array to store the last line from each monitored file or FIFO
 char **file_names; // Array to store the file names without paths
 
+typedef struct {
+    char line[MAX_LINE_SIZE];
+    size_t used;
+    int dropping;
+} FifoInput;
+
+FifoInput *fifo_inputs;
+
 void chomp(char *line) {
     size_t len = strlen(line);
     if (len > 0 && line[len - 1] == '\n') {
@@ -49,82 +57,103 @@ void update_last_line(int index, char *new_line) {
 }
 
 void process_template(const char *template, char **placeholders) {
-    char result[MAX_LINE_SIZE] = {0};
-    char *output = result;
+    char result[MAX_LINE_SIZE];
+    size_t used = 0;
     while (*template) {
+        const char *value = template;
+        size_t value_len = 1;
         if (*template == '{') {
-            template++;
-            char key[MAX_PLACEHOLDER_SIZE];
-            int key_len = 0;
-            while (*template && *template != '}') {
-                key[key_len++] = *template++;
+            const char *key = ++template;
+            const char *end = strchr(key, '}');
+            if (!end || (size_t)(end - key) >= MAX_PLACEHOLDER_SIZE) {
+                fprintf(stderr, "Invalid or oversized template placeholder\n");
+                return;
             }
-            key[key_len] = '\0';
-            if (*template == '}') template++;
-
+            size_t key_len = (size_t)(end - key);
+            template = end + 1;
+            value = "";
+            value_len = 0;
             for (int i = 0; placeholders[i]; i++) {
-                if (strcmp(key, file_names[i]) == 0 && last_lines[i]) {
-                    output += sprintf(output, "%s", last_lines[i]);
+                if (strlen(file_names[i]) == key_len &&
+                    strncmp(key, file_names[i], key_len) == 0 && last_lines[i]) {
+                    value = last_lines[i];
+                    value_len = strlen(value);
                     break;
                 }
             }
         } else {
-            *output++ = *template++;
+            template++;
         }
+        if (value_len > sizeof(result) - 1 - used) {
+            fprintf(stderr, "Rendered line exceeds %zu bytes\n", sizeof(result) - 1);
+            return;
+        }
+        memcpy(result + used, value, value_len);
+        used += value_len;
     }
-    *output = '\0';
+    result[used] = '\0';
     printf("%s\n", result);
     fflush(stdout);
 }
 
-void update_last_line_of_file(const char *filename, int index) {
+int update_last_line_of_file(const char *filename, int index) {
     FILE *file = fopen(filename, "r");
     if (file == NULL) {
         perror("fopen");
-        return;
+        return 0;
     }
 
     char *line = NULL;
     size_t len = 0;
-    ssize_t read;
-
-    while ((read = getline(&line, &len, file)) != -1) {
+    ssize_t count;
+    int updated = 0;
+    while ((count = getline(&line, &len, file)) != -1) {
+        if (count > 0 && line[count - 1] == '\n') line[--count] = '\0';
+        if ((size_t)count >= MAX_LINE_SIZE) {
+            fprintf(stderr, "%s: line exceeds %d bytes\n", filename, MAX_LINE_SIZE - 1);
+            continue;
+        }
         update_last_line(index, line);
+        updated = 1;
     }
-
-    if (line) {
-        free(line);
+    if (!updated && !ferror(file) && ftell(file) == 0) {
+        update_last_line(index, "");
+        updated = 1;
     }
-
+    free(line);
     fclose(file);
+    return updated;
 }
 
-void update_last_line_from_fifo(int *fd, int index, const char *filename) {
-    char buffer[MAX_LINE_SIZE];
+int update_last_line_from_fifo(int fd, int index, const char *filename) {
+    char buffer[4096];
+    FifoInput *input = &fifo_inputs[index];
+    int updated = 0;
     ssize_t num_bytes;
 
-    while ((num_bytes = read(*fd, buffer, sizeof(buffer) - 1)) > 0) {
-        buffer[num_bytes] = '\0';  // Ensure null termination for string operations
-
-        char *rest = buffer;
-        char *token;
-        while ((token = strtok_r(rest, "\n", &rest))) {
-            update_last_line(index, token);
+    while ((num_bytes = read(fd, buffer, sizeof(buffer))) > 0) {
+        for (ssize_t i = 0; i < num_bytes; i++) {
+            if (buffer[i] == '\n') {
+                if (!input->dropping) {
+                    input->line[input->used] = '\0';
+                    update_last_line(index, input->line);
+                    updated = 1;
+                }
+                input->used = 0;
+                input->dropping = 0;
+            } else if (!input->dropping) {
+                if (input->used == sizeof(input->line) - 1 || buffer[i] == '\0') {
+                    fprintf(stderr, "%s: invalid or oversized line discarded\n", filename);
+                    input->dropping = 1;
+                    input->used = 0;
+                } else {
+                    input->line[input->used++] = buffer[i];
+                }
+            }
         }
     }
-
-    if (num_bytes == 0) {
-        // Close and reopen the FIFO to reset its state.
-        close(*fd);
-        *fd = open(filename, O_RDONLY | O_NONBLOCK);
-        if (*fd == -1) {
-            perror("reopen FIFO");
-            exit(EXIT_FAILURE);
-        }
-        DEBUG_PRINT("FIFO reopened\n");
-    } else if (num_bytes < 0 && errno != EAGAIN) {
-        perror("read");
-    }
+    if (num_bytes < 0 && errno != EAGAIN && errno != EINTR) perror("read");
+    return updated;
 }
 
 int main(int argc, char *argv[]) {
@@ -153,15 +182,21 @@ in a given template with these last lines.\n\n");
     int fd;
     int *wd = calloc(argc - 1, sizeof(int));
     int *fifo_fds = calloc(argc - 1, sizeof(int));
+    fifo_inputs = calloc(argc - 1, sizeof(*fifo_inputs));
     last_lines = calloc(argc, sizeof(char *));
     file_names = calloc(argc, sizeof(char *));
     char buffer[EVENT_BUF_LEN];
     fd_set read_fds;
     int max_fd = 0;
 
-    if (!wd || !fifo_fds || !last_lines || !file_names) {
+    if (!wd || !fifo_fds || !fifo_inputs || !last_lines || !file_names) {
         perror("Memory allocation error");
         exit(EXIT_FAILURE);
+    }
+
+    for (i = 0; i < argc - 1; i++) {
+        wd[i] = -1;
+        fifo_fds[i] = -1;
     }
 
     fd = inotify_init();
@@ -181,7 +216,9 @@ in a given template with these last lines.\n\n");
 
         struct stat st;
         if (stat(argv[i], &st) == 0 && S_ISFIFO(st.st_mode)) {
-            fifo_fds[i - 1] = open(argv[i], O_RDONLY | O_NONBLOCK);
+            // Modules open and close the FIFO for each update. Keep a writer
+            // open so the gaps between updates do not cause EOF spinning.
+            fifo_fds[i - 1] = open(argv[i], O_RDWR | O_NONBLOCK);
             if (fifo_fds[i - 1] < 0) {
                 perror("open FIFO");
                 exit(EXIT_FAILURE);
@@ -196,12 +233,16 @@ in a given template with these last lines.\n\n");
                 fprintf(stderr, "Cannot watch '%s': %s\n", argv[i], strerror(errno));
                 exit(EXIT_FAILURE);
             } else {
+                update_last_line_of_file(argv[i], i - 1);
                 DEBUG_PRINT("Watching '%s' (wd: %d)\n", argv[i], wd[i - 1]);
             }
         }
     }
 
+    if (last_lines[0]) process_template(last_lines[0], file_names);
+
     while (1) {
+        int updated = 0;
         FD_ZERO(&read_fds);
         FD_SET(fd, &read_fds);
 
@@ -214,6 +255,7 @@ in a given template with these last lines.\n\n");
         DEBUG_PRINT("Waiting for events...\n");
         int ret = select(max_fd + 1, &read_fds, NULL, NULL, NULL);
         if (ret < 0) {
+            if (errno == EINTR) continue;
             perror("select");
             exit(EXIT_FAILURE);
         }
@@ -230,20 +272,9 @@ in a given template with these last lines.\n\n");
             while (i < length) {
                 struct inotify_event *event = (struct inotify_event *)&buffer[i];
                 DEBUG_PRINT("Event: wd=%d mask=%u cookie=%u len=%u\n", event->wd, event->mask, event->cookie, event->len);
-                if (event->len) {
-                    DEBUG_PRINT("Event name: %s\n", event->name);
-                    if (event->mask & IN_MODIFY) {
-                        DEBUG_PRINT("File '%s' was modified\n", event->name);
-                        update_last_line_of_file(event->name, i);
-                    }
-                } else {
-                    DEBUG_PRINT("Event has no associated filename (event->len is 0).\n");
-                    for (int j = 1; j < argc; j++) {
-                        if (wd[j - 1] == event->wd) {
-                            DEBUG_PRINT("File descriptor %d corresponds to file '%s'\n", event->wd, argv[j]);
-                            update_last_line_of_file(argv[j], j-1);
-                            break;
-                        }
+                for (int j = 1; j < argc; j++) {
+                    if (wd[j - 1] == event->wd && (event->mask & IN_MODIFY)) {
+                        updated |= update_last_line_of_file(argv[j], j - 1);
                     }
                 }
                 i += EVENT_SIZE + event->len;
@@ -253,11 +284,11 @@ in a given template with these last lines.\n\n");
         for (i = 0; i < argc - 1; i++) {
             if (fifo_fds[i] != -1 && FD_ISSET(fifo_fds[i], &read_fds)) {
                 DEBUG_PRINT("FIFO '%s' is readable\n", argv[i + 1]);
-                update_last_line_from_fifo(&fifo_fds[i], i, argv[i + 1]);
+                updated |= update_last_line_from_fifo(fifo_fds[i], i, argv[i + 1]);
             }
         }
 
-        if (last_lines[0] != NULL) {
+        if (updated && last_lines[0] != NULL) {
             // Process the template if the first file/fifo has data
             process_template(last_lines[0], file_names);
         }
@@ -282,6 +313,7 @@ in a given template with these last lines.\n\n");
     close(fd);
     free(wd);
     free(fifo_fds);
+    free(fifo_inputs);
     free(last_lines);
     free(file_names);
     return 0;

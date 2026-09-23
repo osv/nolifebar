@@ -2,12 +2,12 @@
 
 printf "Executing XWorkspaces Plugin\n"
 
-[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
+[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
-check_dependencies nolifebar-xtitle nolifebar-fn-xft
+check_dependencies nolifebar-xworkspaces
 
 # Declare arrays to store the data
 g_indexes=()
@@ -50,6 +50,10 @@ mod_init_vars() {
 }
 
 mod_draw_default() {
+    if [[ "$CFG_BACKEND" == dzen2 ]] &&
+       [[ -n "$c_print_action_cmd$c_print_action_cmd_prev$c_print_action_cmd_next" ]]; then
+        check_dependencies xdotool
+    fi
     local out=""
     local current_desktop=0
     local count=${#g_indexes[@]}
@@ -114,7 +118,7 @@ mod_draw_default() {
 
 mod_loop() {
 
-    nolifebar-xworkspaces | while IFS=" " read -r idx act urg count nm; do
+    while IFS=" " read -r idx act urg count nm; do
         # Check for an empty new line (end of data)
         if [[ -z "$idx" ]]; then
             # Call the processing function
@@ -134,7 +138,7 @@ mod_loop() {
             g_counts+=("$count")
             g_names+=("$nm")
         fi
-    done
+    done < <(nolifebar-xworkspaces)
 }
 
 mod_run

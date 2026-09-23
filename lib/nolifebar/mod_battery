@@ -63,19 +63,18 @@ mod_init_vars() {
 mod_loop() {
     local battery_full_path="$c_battery_path/$c_battery_device"
 
-    # Check if battery exists
-    if [ ! -d "$battery_full_path" ]; then
-        if [ "$c_show_no_battery" -eq 1 ]; then
-            printf "No Battery\n" > "$FIFO_FILE"
-        else
-            # Exit silently if no battery and configured to hide
-            printf "" > "$FIFO_FILE"
-        fi
-        read_sleep 30  # Check less frequently
-        return
-    fi
-
     while true; do
+        # Keep monitoring so hot-plugged batteries can appear again.
+        if [ ! -d "$battery_full_path" ]; then
+            if [ "$c_show_no_battery" -eq 1 ]; then
+                printf "No Battery\n" > "$FIFO_FILE"
+            else
+                printf '\n' > "$FIFO_FILE"
+            fi
+            read_sleep 30
+            continue
+        fi
+
         # Read battery information
         if [ -f "$battery_full_path/capacity" ]; then
             read -r g_battery_info[capacity] < "$battery_full_path/capacity"

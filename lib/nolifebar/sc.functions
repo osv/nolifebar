@@ -44,19 +44,31 @@ mod_draw_dzen2() {
 sc_start_cava() {
     echo "Starting Cava."
 
-    "$c_fn_create_file" "$config_file" # Create config file for cava
+    "$c_fn_create_file" "$g_config_file" # Create config file for cava
 
-    cava -p "$g_config_file" \
-        | sed --unbuffered "s/;$//; s/;/,/g" \
-        | mod_draw \
-        > "$g_fifo" &
+    # Track every stage, rather than only the last process in a pipeline.
+    local cava_fd filter_fd
+    exec {cava_fd}< <(exec cava -p "$g_config_file")
+    CAVA_SOURCE_PID=$!
+    exec {filter_fd}< <(exec sed --unbuffered 's/;$//; s/;/,/g' <&"$cava_fd")
+    CAVA_FILTER_PID=$!
+    mod_draw <&"$filter_fd" > "$g_fifo" &
     CAVA_PID=$!
+    exec {cava_fd}<&-
+    exec {filter_fd}<&-
 }
 
 sc_stop_cava() {
     if [[ -n "$CAVA_PID" ]]; then
-        kill "$CAVA_PID"
-        wait "$CAVA_PID" 2>/dev/null
+        local pid
+        for pid in "$CAVA_SOURCE_PID" "$CAVA_FILTER_PID" "$CAVA_PID"; do
+            kill "$pid" 2>/dev/null || true
+        done
+        for pid in "$CAVA_SOURCE_PID" "$CAVA_FILTER_PID" "$CAVA_PID"; do
+            wait "$pid" 2>/dev/null || true
+        done
+        CAVA_SOURCE_PID=""
+        CAVA_FILTER_PID=""
         CAVA_PID=""
         echo "Stopped Cava."
     fi

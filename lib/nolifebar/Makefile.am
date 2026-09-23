@@ -1,12 +1,14 @@
 pluginsdir = $(prefix)/lib/nolifebar
 dist_plugins_SCRIPTS = \
 	functions \
+	themes \
 	sc.functions \
 	cfg-top-bar.rc \
 	mod_cava_in \
 	mod_battery \
 	mod_cava_out \
 	mod_cpu_bars \
+	mod_disk_io \
 	mod_mem \
 	mod_network \
 	mod_nvidia \

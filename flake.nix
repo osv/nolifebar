@@ -39,7 +39,7 @@
             lib = pkgs.lib;
             actualOptions = lib.recursiveUpdate defaultOptions options;
             runtimeDeps = with pkgs;
-              [ bash bc xkb-switch ]
+              [ bash bc xkb-switch util-linux ]
               ++ lib.optional actualOptions.useOSVDzen2Fork (myDzen2Fork pkgs)
               ++ lib.optional actualOptions.useCava cava
               ++ lib.optional actualOptions.usePulseaudio pulseaudio

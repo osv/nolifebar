@@ -266,36 +266,37 @@ calculate_and_print_usage() {
         fi
     done
 
-    local total_stats_dzen=""
-    dzen2_draw_h_stacked_bars total_stats_dzen \
-        "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
-        -bar_width 5 \
-        "${c_additional_total_params[@]}" \
-        -max_value 1000 \
-        -stacks 4 \
-        -values "$result_total"
+    local total_stats_dzen="" cores_stats_dzen=""
+    if [[ "$CFG_BACKEND" == dzen2 ]]; then
+        dzen2_draw_h_stacked_bars total_stats_dzen \
+            "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
+            -bar_width 5 \
+            "${c_additional_total_params[@]}" \
+            -max_value 1000 \
+            -stacks 4 \
+            -values "$result_total"
 
-    local cores_stats_dzen=""
-    if ((c_adaptive_bars)); then
-        # Use cached adaptive bar parameters
-        dzen2_draw_h_stacked_bars cores_stats_dzen \
-            "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
-            -text "CPU ${total_cpu_perc}%" \
-            "${c_additional_core_params[@]}" \
-            -max_value 1000 \
-            -stacks 4 \
-            -values "$result_cores" \
-            -bar_params "$g_cpu_bar_params"
-    else
-        # Use uniform bar width and padding
-        dzen2_draw_h_stacked_bars cores_stats_dzen \
-            "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
-            -bar_width 3 \
-            -text "CPU ${total_cpu_perc}%" \
-            "${c_additional_core_params[@]}" \
-            -max_value 1000 \
-            -stacks 4 \
-            -values "$result_cores"
+        if ((c_adaptive_bars)); then
+            # Use cached adaptive bar parameters
+            dzen2_draw_h_stacked_bars cores_stats_dzen \
+                "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
+                -text "CPU ${total_cpu_perc}%" \
+                "${c_additional_core_params[@]}" \
+                -max_value 1000 \
+                -stacks 4 \
+                -values "$result_cores" \
+                -bar_params "$g_cpu_bar_params"
+        else
+            # Use uniform bar width and padding
+            dzen2_draw_h_stacked_bars cores_stats_dzen \
+                "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
+                -bar_width 3 \
+                -text "CPU ${total_cpu_perc}%" \
+                "${c_additional_core_params[@]}" \
+                -max_value 1000 \
+                -stacks 4 \
+                -values "$result_cores"
+        fi
     fi
 
     mod_draw \
@@ -309,12 +310,12 @@ calculate_and_print_usage() {
 }
 
 update() {
-    calculate_and_print_usage > "$FIFO_FILE"
+    mod_write calculate_and_print_usage
 }
 
 mod_loop() {
     # Initialize adaptive bar parameters once at startup
-    if ((c_adaptive_bars)); then
+    if [[ "$CFG_BACKEND" == dzen2 ]] && ((c_adaptive_bars)); then
         cpu_get_adaptive_bar_params g_cpu_bar_params \
             -pcore_width "$c_pcore_width" \
             -ecore_width "$c_ecore_width" \

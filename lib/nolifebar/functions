@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 
 CFG_HEIGHT="${CFG_HEIGHT:-24}"
-CFG_POPUP_LINE_HEIGHT="$CFG_HEIGHT"
+CFG_POPUP_LINE_HEIGHT="${CFG_POPUP_LINE_HEIGHT:-$CFG_HEIGHT}"
 CFG_BACKEND="${CFG_BACKEND:-dzen2}"
 
 # PATH and additional params to dzen2
-CFG_DZEN2_POPUP_CMD=(dzen2)
-CFG_STATUS_BAR_CMD=(dzen2)
-CFG_REPLACER_FILE="$TMP_DIR/replace.txt"
+if ! declare -p CFG_DZEN2_POPUP_CMD &>/dev/null; then
+    CFG_DZEN2_POPUP_CMD=(dzen2)
+fi
+if ! declare -p CFG_STATUS_BAR_CMD &>/dev/null; then
+    CFG_STATUS_BAR_CMD=(dzen2)
+fi
+CFG_REPLACER_FILE="${CFG_REPLACER_FILE:-$TMP_DIR/replace.txt}"
 
 source "$MODULE_CORE_DIR/themes"
 
@@ -108,6 +112,22 @@ Exiting" >&2
 
 mod_draw() {
     "$draw_fn" "$@"
+}
+
+# Serialize a module's periodic and signal-triggered writers. In particular,
+# records larger than PIPE_BUF must not interleave in the same FIFO.
+mod_write() {
+    local output_lock output_status
+    exec {output_lock}> "${FIFO_FILE}.lock" || return
+    if ! flock -x "$output_lock"; then
+        exec {output_lock}>&-
+        return 1
+    fi
+    "$@" > "$FIFO_FILE"
+    output_status=$?
+    flock -u "$output_lock"
+    exec {output_lock}>&-
+    return "$output_status"
 }
 
 # https://blog.dhampir.no/content/sleeping-without-a-subprocess-in-bash-and-how-to-sleep-forever

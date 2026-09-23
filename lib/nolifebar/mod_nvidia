@@ -190,7 +190,7 @@ trap dzen2_toggle_short_metric SIGUSR1
 trap 'dzen2_show_popup&' SIGUSR2
 
 update() {
-    mod_draw > "$FIFO_FILE"
+    mod_write mod_draw
 }
 
 mod_loop() {

@@ -2,9 +2,9 @@
 
 printf "Executing Pulseaudio Plugin\n"
 
-[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
+[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
 check_dependencies nolifebar-pa-status pactl
@@ -19,7 +19,7 @@ mod_draw_default() {
     local volume="$2"
     local muted="$3"
     local sink="$4"
-    local ref_var="Muted   "
+    ref_var="Muted   "
     if [[ "$muted" != "yes" ]]; then
         printf -v ref_var "Vol: %2s%%" "$volume"
     fi

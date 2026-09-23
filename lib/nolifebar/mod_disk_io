@@ -144,10 +144,10 @@ mod_draw_dzen2() {
 dzen2_toggle_short_metric() {
     c_dzen2_show_short_metric=$((c_dzen2_show_short_metric ? 0 : 1))
     printf "Signal received: c_dzen2_show_short_metric=%s\n" "$c_dzen2_show_short_metric"
-    mod_draw > "$FIFO_FILE" &   # Update immediately
+    mod_write mod_draw &   # Update immediately
 }
 
-trap dzen2_toggle_short_metric SIGUSR1
+trap dzen2_toggle_short_metric SIGUSR1 SIGUSR2
 
 mod_loop() {
     local first=1
@@ -216,7 +216,7 @@ mod_loop() {
         update_threshold g_metric_alerts g_metric_values c_metric_alert_treshold
         apply_dictionary_value_format g_metric_formatted g_metric_values c_metric_fmt
 
-        mod_draw > "$FIFO_FILE"
+        mod_write mod_draw
         read_sleep "$c_interval"
     done
 }

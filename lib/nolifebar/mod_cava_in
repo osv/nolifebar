@@ -2,9 +2,9 @@
 
 printf "Executing CAVA Input Plugin\n"
 
-[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
+[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
 check_dependencies cava
@@ -20,6 +20,7 @@ mod_init_vars() {
     c_sensitivity=4400
     c_framerate=15
     c_bars=30
+    c_height=$((CFG_HEIGHT - 2)) # Raw sample range, also needed by other backends.
     c_fn_create_file="default_create_config"
 }
 

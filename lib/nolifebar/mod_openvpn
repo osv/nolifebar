@@ -2,9 +2,9 @@
 
 printf "Executing OpenVPN Plugin\n"
 
-[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
+[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
 check_dependencies systemctl journalctl
@@ -114,7 +114,7 @@ mod_loop() {
     mod_draw "$fifo"
 
     # cut msg output all except message
-    "${journalctl_cmd[@]}" | while IFS= read -r line; do
+    while IFS= read -r line; do
         # Check for "Stopped OpenVPN instance" and extract the service name
         if [[ "$line" == *"Stopped OpenVPN instance"* ]]; then
             local service="${line#*‘}"
@@ -131,7 +131,7 @@ mod_loop() {
             printf "Update: %-16s %4s\n" "$service" "${g_services_status[$service]}"
         fi
         mod_draw "$fifo" "$line"
-    done
+    done < <("${journalctl_cmd[@]}")
 }
 
 mod_run

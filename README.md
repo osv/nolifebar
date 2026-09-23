@@ -16,11 +16,22 @@ A Unix way and easy-to-use tool for generating status bars.
     make
     sudo make install
 
+The launcher requires `setsid` and `flock` (util-linux) to manage module processes
+and serialize concurrent redraws. When a module exits, its value is cleared and
+its child processes are stopped. Failed modules are logged and are not restarted
+automatically, including when required executables are missing. Other modules
+continue running.
+
+Run `make test` to check the shared functions, replacement engine, modules,
+FIFO transport and launcher. The regression tests require Python 3 and use mock
+collectors and a mock backend; they do not require an X11 session.
+
 # Module Definition and Life Cycle
 
 Below is example for module called `mod_time` with `CFG_BACKEND=dzen2`:
 
-Each module must evaluate the config file (`$RESOURCE_FILE`) to apply the configuration.
+Each module must source `functions` first, then the config file (`$RESOURCE_FILE`)
+to apply the configuration.
 The prefix `MOD_*` is used for config functions related to certain modules.
 
 Each module must call `mod_run` at the end, which will:
@@ -42,12 +53,22 @@ Each module must call `mod_run` at the end, which will:
 
 | Function              | Where It Must Be Defined |
 |-----------------------|--------------------------|
-| `MOD_TIME_dzen2_draw` | Config file              |
+| `MOD_TIME_draw_dzen2` | Config file              |
 | `MOD_TIME_draw`       | Config file              |
-| `mod_dzen2_draw`      | Module                   |
+| `mod_draw_dzen2`      | Module                   |
 | `mod_draw_default`    | Module                   |
 
 3. Call `mod_loop` that must call `mod_draw` for draw.
+
+The module writes complete newline-terminated records to `$FIFO_FILE`; stdout
+outside rendering is a log. A blank record clears the module's value. Keep each
+record and the composed bar below 64 KiB. Incomplete records are buffered, and
+oversized records are discarded. Every signal emitted by a click binding must
+have a handler in the owning module process.
+
+When a signal handler and the main loop can both publish a frame, use
+`mod_write mod_draw` (or `mod_write update_function`) in both paths to serialize
+their FIFO writes. Existing draw arguments are passed through unchanged.
 
 Example of minimal `time` module:
 

@@ -99,15 +99,15 @@ CFG_DEFAULT_STACK_COLORS=("<BAR1>" "<BAR2>" "<BAR3>" "<BAR4>")
 
 # ################################ Network
 MOD_NETWORK_init_vars() {
-    interval=2                # must be integer
-    interface="[ew]*"         # interface, e.g wlp7s0, by default all ethernet + wifi.
-    history_size=40           # history size for char
-    rx_min_log_scale=2        # received min value for logarithmic scale histoy, KB
-    rx_max_log_scale=10000    # received max, KB
-    tx_min_log_scale=2        # transmitted min value for logarithmic scale history, KB
-    tx_max_log_scale=10000    # transmitted max, KB
-    chart_stack_padding=1     # padding between rx/tx bars in chars
-    chart_height=$((CFG_HEIGHT - 4)) # height of chart with paddings
+    c_interval=2                # must be integer
+    c_interface="[ew]*"         # interface, e.g wlp7s0, by default all ethernet + wifi.
+    c_history_size=40           # history size for char
+    c_rx_min_log_scale=2        # received min value for logarithmic scale histoy, KB
+    c_rx_max_log_scale=10000    # received max, KB
+    c_tx_min_log_scale=2        # transmitted min value for logarithmic scale history, KB
+    c_tx_max_log_scale=10000    # transmitted max, KB
+    c_chart_stack_padding=1     # padding between rx/tx bars in chars
+    c_chart_height=$((CFG_HEIGHT - 4)) # height of chart with paddings
     c_additional_chart_params=(
       -bar_width 1
       -bar_padding 0
@@ -125,7 +125,7 @@ MOD_NETWORK_init_vars() {
 
 # ############################### Mem
 MOD_MEM_init_vars() {
-  interval=2
+  c_interval=2
 }
 
 # draw mem and swap bars
@@ -180,7 +180,7 @@ MOD_MEM_draw_dzen2() {
 
 # ############################## CPU Bar
 MOD_CPU_BARS_init_vars() {
-  interval=1
+  c_interval=1
 
   # # Custom params for CPU Cores charts
   # # fg_colors for bars: Low(nice),Normal(user),Kernel,Guest
@@ -403,8 +403,7 @@ MAIN_format_template() {
 ^right() {out_network}{out_openvpn} {out_cpu_bars} {out_mem}{out_nvidia} {out_disk_io}\
 ^fg()^fn() ^i(./share/nolifebar/vol20b.xbm)\
  {out_pulse} {out_cava_out}{out_cava_in} ^fg(<FG>){out_time}\
- {out_battery} {out_xkbd} {out_ua_alerts}
-\n"
+ {out_battery} {out_xkbd} {out_ua_alerts}\n"
   fi
 
 }
