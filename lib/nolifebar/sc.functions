@@ -39,6 +39,11 @@ mod_draw_dzen2() {
     done
 }
 
+sc_exec_cava() {
+    [[ -z ${g_mod_wait_fd:-} ]] || exec {g_mod_wait_fd}<&-
+    exec cava -p "$g_config_file"
+}
+
 sc_start_cava() {
     echo "Starting Cava." >&2
     # Delimit any interrupted sample from a previous explicit stop/start.
@@ -47,7 +52,7 @@ sc_start_cava() {
     "$c_fn_create_file" "$g_config_file" >&2 || return $? # Create config file for cava
 
     if [[ ${g_sc_frame_mode:-0} == 1 ]]; then
-        cava -p "$g_config_file" &
+        sc_exec_cava &
         CAVA_SOURCE_PID=$!
         CAVA_PID=$CAVA_SOURCE_PID
         CAVA_FILTER_PID=''
@@ -56,11 +61,15 @@ sc_start_cava() {
 
     # Track every stage, rather than only the last process in a pipeline.
     local cava_fd filter_fd
-    exec {cava_fd}< <(exec cava -p "$g_config_file")
+    exec {cava_fd}< <(sc_exec_cava)
     CAVA_SOURCE_PID=$!
-    exec {filter_fd}< <(exec sed --unbuffered 's/;$//; s/;/,/g' <&"$cava_fd")
+    exec {filter_fd}< <(
+        while IFS= read -r line; do
+            line=${line%;}; printf '%s\n' "${line//;/,}"
+        done <&"$cava_fd"
+    )
     CAVA_FILTER_PID=$!
-    mod_draw <&"$filter_fd" > "$g_fifo" &
+    mod_draw <&"$filter_fd" &
     CAVA_PID=$!
     exec {cava_fd}<&-
     exec {filter_fd}<&-
@@ -126,6 +135,7 @@ mod_collect() {
     # Control bytes survive a notification arriving just before a wait. Signals
     # only interrupt wait; the desired state is read from the persistent pipe.
     g_sc_event_source=1
+    g_sc_control_fd=$g_mod_wait_fd
     trap 'sc_stop_cava' EXIT
     trap 'exit 0' TERM INT
     trap ':' USR2
@@ -165,8 +175,7 @@ mod_on_data() {
 mod_on_action() {
     g_sc_paused=$((1 - g_sc_paused))
     g_mod_discard_pending=$g_sc_paused
-    printf '%s' "$g_sc_paused" >&"$g_sc_control_fd" || return 1
-    kill -USR2 "$g_mod_source_pid" 2>/dev/null || return 1
+    printf 'C%s\0' "$g_sc_paused"
 }
 mod_render() {
     [[ -n $g_sc_sample ]] || return 0
@@ -179,9 +188,9 @@ mod_render() {
 sc_run_cava_and_print_to_file() {
     g_config_file=$1
     g_fifo=/dev/stdout
+    c_source_control=1
     g_sc_paused=0
     g_sc_sample=''
-    exec {g_sc_control_fd}<> <(:)
     sc_select_renderer || return 1
     mod_events
 }

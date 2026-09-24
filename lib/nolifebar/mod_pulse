@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-printf "Executing Pulseaudio Plugin\n"
+printf "Executing Pulseaudio Plugin\n" >&2
 
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
@@ -15,31 +15,31 @@ mod_init_vars() {
 }
 
 mod_draw_default() {
-    local -n ref_var="$1"
-    local volume="$2"
-    local muted="$3"
-    local sink="$4"
-    ref_var="Muted   "
+    local volume="$1"
+    local muted="$2"
+    local sink="$3"
+    local ref_var="Muted   "
     if [[ "$muted" != "yes" ]]; then
         printf -v ref_var "Vol: %2s%%" "$volume"
     fi
+    printf '%s\n' "$ref_var"
 }
 
 mod_draw_dzen2() {
-    local -n ref_var="$1"
-    local volume="$2"
-    local muted="$3"
-    local sink="$4"
+    local volume="$1"
+    local muted="$2"
+    local sink="$3"
     local res="Muted   "
     if [[ "$muted" != "yes" ]]; then
         printf -v res "Vol: %2s%%" "$volume"
     fi
-    ref_var="^ca(4, pactl set-sink-volume '$sink' +5%)\
+    local ref_var="^ca(4, pactl set-sink-volume '$sink' +5%)\
 ^ca(5, pactl set-sink-volume '$sink' -5%)\
 ^ca(1, pactl set-sink-mute '$sink' toggle)\
 ^ca(3, kill -SIGUSR1 $$)\
 $res\
 ^ca()^ca()^ca()^ca()"
+    printf '%s\n' "$ref_var"
 }
 
 g_toggle_volume=0  # variable for saving last volume level
@@ -55,15 +55,15 @@ dzen2_toggle_volume_level() {
     fi
 }
 
-trap dzen2_toggle_volume_level SIGUSR1
-
-mod_loop() {
-    # Save current sink in g_sink, for toggle functionality
-    while IFS=" " read -r vol_column volume mute_column muted sink_column g_sink; do
-        local output
-        mod_draw output "$volume" "$muted" "$g_sink"
-        printf "%s\n" "$output" > "$FIFO_FILE"
-    done < <(nolifebar-pa-status "$c_sink_name")
+mod_on_action() { [[ $1 != 1 ]] || dzen2_toggle_volume_level >&2; }
+mod_collect() { exec nolifebar-pa-status "$c_sink_name"; }
+mod_on_data() {
+    local -a fields
+    mod_fields fields "$1"
+    ((${#fields[@]} >= 6)) || return 1
+    g_volume=${fields[1]}; g_muted=${fields[3]}; g_sink=${fields[5]}
 }
+mod_render() { [[ -z ${g_sink:-} ]] || mod_draw "$g_volume" "$g_muted" "$g_sink"; }
+mod_loop() { mod_events; }
 
 mod_run

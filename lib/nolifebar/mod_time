@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-printf "Executing Time Plugin\n"
+printf "Executing Time Plugin\n" >&2
 
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 source "$MODULE_CORE_DIR/functions"
@@ -82,7 +82,7 @@ mod_on_action() {
         handle_toggle_short >&2
         g_time_phase=0
     else
-        dzen2_show_popup &
+        dzen2_show_popup </dev/null >&2 &
     fi
 }
 mod_on_tick() {

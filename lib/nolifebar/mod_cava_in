@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-printf "Executing CAVA Input Plugin\n"
+printf "Executing CAVA Input Plugin\n" >&2
 
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"

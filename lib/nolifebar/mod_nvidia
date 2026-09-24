@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-printf "Executing Nvidia GPU Stats Plugin\n"
+printf "Executing Nvidia GPU Stats Plugin\n" >&2
 
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
@@ -189,10 +189,6 @@ dzen2_toggle_short_metric() {
 trap dzen2_toggle_short_metric SIGUSR1
 trap 'dzen2_show_popup&' SIGUSR2
 
-update() {
-    mod_publish mod_draw
-}
-
 mod_collect() {
     # Select the GPU in the producer, before latest-record coalescing.
     exec nvidia-smi -i "$c_gpu_index" -l "$c_interval" \
@@ -202,9 +198,21 @@ mod_collect() {
 
 mod_on_data() {
     local line=${1//, /,}
-        IFS=, read -r index name fan_speed power_draw memory_total \
-            memory_free memory_used gpu_utilization temperature \
-            decoder encoder clocks_graphics clocks_memory <<< "$line"
+    local -a fields
+    mod_split fields "$line" ,
+    local index=${fields[0]}
+    local name=${fields[1]}
+    local fan_speed=${fields[2]}
+    local power_draw=${fields[3]}
+    local memory_total=${fields[4]}
+    local memory_free=${fields[5]}
+    local memory_used=${fields[6]}
+    local gpu_utilization=${fields[7]}
+    local temperature=${fields[8]}
+    local decoder=${fields[9]}
+    local encoder=${fields[10]}
+    local clocks_graphics=${fields[11]}
+    local clocks_memory=${fields[12]}
         if ((index != c_gpu_index)); then return 0; fi
         power_draw="${power_draw%%.*}" # to integer: 24.15 -> 24
 
@@ -225,7 +233,7 @@ mod_on_data() {
         update_threshold g_alerts g_gpu_metrics_value c_gpu_metrics_alert_treshold
 }
 mod_on_action() {
-    if [[ $1 == 1 ]]; then dzen2_toggle_short_metric; else dzen2_show_popup & fi
+    if [[ $1 == 1 ]]; then dzen2_toggle_short_metric; else dzen2_show_popup </dev/null >&2 & fi
 }
 mod_loop() { mod_events; }
 

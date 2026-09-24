@@ -229,7 +229,54 @@ while decoding; see the performance notes below.
 | `mod_on_action 1\|2`                                | Optional action handler; defaults to doing nothing.                                  |
 | `mod_on_tick`                                       | Optional timer handler; defaults to doing nothing.                                   |
 | `mod_render`                                        | Prints the frame; defaults to `mod_draw`. Keep it short and use cached state.        |
-| `mod_events [milliseconds] [line\|snapshot\|timer]` | Defaults: `0 line`. `timer` requires a positive interval and has no collector.       |
+| `mod_events [milliseconds] [line\|snapshot\|timer\|idle]` | Defaults: `0 line`. `timer` requires a positive interval; `0 idle` has neither a collector nor periodic wakeups.       |
+
+`mod_set_timer milliseconds` changes/rearms the worker timer from `mod_on_data`,
+`mod_on_action` or `mod_on_tick`; `0` disables it. Use it for animations and
+scheduled actions. The renderer itself only prints the frame.
+
+A periodic collector uses `mod_collect_wait seconds` after publishing, preserving
+the interval after collection completes. This helper is for snapshot collectors;
+it requests a monotonic deadline from the broker and blocks on a permanent
+notification pipe. For example:
+
+```bash
+declare -A values=()
+mod_collect() {
+    while true; do
+        IFS= read -r values[load] < /proc/loadavg
+        mod_snapshot_emit values
+        mod_collect_wait 2 || return 1
+    done
+}
+mod_on_data() { mod_snapshot_read "$1" values; }
+mod_draw_default() { printf '%s\n' "${values[load]:-...}"; }
+mod_loop() { mod_events 0 snapshot; }
+```
+
+Snapshots contain length-prefixed array names, counts, keys and values. Names
+appear once per array; dictionary keys are sorted with Bash builtins. The codec
+counts bytes in a local C locale without changing the renderer's locale, preserves
+empty values, whitespace, backslashes and Unicode, and validates the full record
+before assigning destinations. List the same destination arrays in emit/read.
+The 64 KiB limit includes the snapshot envelope. This is an internal format:
+install the Bash library and broker together, rather than mixing versions.
+
+For additional collectors, define `mod_collectors_init` and call
+`mod_register_collector function_name` for each (up to eight). Each function
+publishes snapshots and has its own `mod_collect_wait` channel. The primary
+collector receives the latest auxiliary snapshots through
+`mod_collect_on_aux "$snapshot"` before its next wait completes. Maintain its
+cached auxiliary values there; see the network module. Auxiliary EOF stops the
+module. No temporary value files or per-wait processes are needed.
+
+By default, identical source snapshots are suppressed against the last delivered
+snapshot, including when a newer pending update replaces another. Set
+`c_deduplicate_data=0` in a module's init hook to deliver repeated measurements.
+This does not disable coalescing under load. Clicks and timer events are always
+handled. Identical rendered frames are also suppressed; a replacement cancels an
+obsolete pending frame even when the currently visible/partially written frame
+already matches it.
 
 A render must print a complete newline-terminated frame to stdout. **Do not open
 `$FIFO_FILE` in event callbacks**: the broker owns it. Print `\n` to clear the
@@ -288,19 +335,76 @@ For new module code:
 - Do not use per-update `flock`, `sleep` commands, `$(...)`, pipelines or process
   substitutions for work that builtins can perform.
 
-The current implementation is **not** free of descriptor operations. `<<<` in
-snapshot/CSV/drawing parsers creates a temporary pipe or, for larger input, a
-temporary file. Callback output redirections duplicate and restore descriptors.
-`read_sleep` creates a short-lived helper and a persistent FD on its first call.
-These are existing optimization opportunities, not patterns to copy into new
-code. Popups and explicit source start/stop actions can also create processes;
-user-defined renderers must be assessed separately.
+The synthetic benchmark is reproducible with:
 
-## Existing modules and CAVA compatibility
+```bash
+python3 test/perf-module-loop.py --root /path/to/built/checkout
+python3 test/perf-module-loop.py --root /path/to/built/checkout --snapshot
+```
 
-CPU, disk, network, NVIDIA, CAVA and time use the event loop. Other existing
-modules may still use direct FIFO writes or `mod_publish`, `mod_wait` and
-`mod_read_line`; these are legacy interfaces, not the template for a new module.
+It exercises idle, repeated and changing input, bursts, ten clicks, and a slow
+reader with a 4096-byte FIFO and frames larger than that FIFO. It measures the
+whole module process tree after startup and before shutdown. `strace`/ptrace is
+required; a permission failure is reported as unavailable measurements and exits
+unsuccessfully. Use the same script, sample count, environment and source mode
+for both checkouts. Counts and latency can vary with scheduling, tracing overhead and coalescing.
+Click latency ends only when the complete frame acknowledging that click has
+arrived, including any time spent finishing an earlier partial frame.
+
+Measured on 2026-09-24 against `22f148c`, with 100 samples per scenario:
+
+| Steady-state measurement | Line, before → after | Snapshot, before → after |
+|---|---:|---:|
+| Processes | 3 → 3 | 3 → 3 |
+| Total open FDs (stable before/after run) | 17 → 13 | 17 → 15 |
+| `pipe2` | 0 → 0 | 283 → 0 |
+| `dup2` | 1116 → 0 | 2324 → 0 |
+| `close` | 558 → 0 | 1728 → 0 |
+| `fcntl` | 3720 → 242 | 7558 → 478 |
+| `wait4` | 1102 → 726 | 2032 → 1300 |
+| Maximum observed complete-click-frame latency | 5.70 → 4.88 ms | 71.82 → 2.36 ms |
+
+Both new runs recorded zero process creation/exec, opens, temporary pipes/files,
+duplications and closes after startup. Bash still checks descriptor flags during
+`read`; child supervision still calls `wait4`. These figures cover the synthetic
+transport and snapshot codec, not hardware acquisition or arbitrary renderers.
+CPU, memory, disk, battery and network must read changing kernel files; those
+opens/redirections are source I/O. Network initialization builds logarithmic
+scales; SSID queries run `iwgetid` on connection changes; OpenVPN queries systemd
+at startup. External streams and the Xft title formatter remain persistent.
+Popups, volume commands and explicit CAVA start/stop are user actions with their
+own process/I/O costs. Legacy helpers also retain their old costs.
+
+## Existing modules and renderer migration
+
+All 15 shipped modules use the event loop. `mod_publish`, `mod_wait`,
+`mod_read_line`, `read_sleep` and `sleep_forever` remain only for compatibility
+with external modules; do not use them in new event callbacks or collectors.
+Initialization hooks, backend names and config renderer precedence are unchanged.
+
+Update external renderers that previously accepted a FIFO or returned a result
+through a variable. Remove that first parameter and print a complete frame:
+
+```bash
+# Before: MOD_PULSE_draw_plain result_var volume muted sink
+# After:
+MOD_PULSE_draw_plain() {
+    local volume=$1 muted=$2 sink=$3
+    printf '%s: %s%% (%s)\n' "$sink" "$volume" "$muted"
+}
+```
+
+Keyboard renderers now take no arguments and read cached `c_metrics`. OpenVPN
+renderers take no arguments and read `g_services_status`. UA Alerts renderers
+take no arguments. Title renderers receive one title argument instead of starting
+a source; the built-in dzen2 source truncates/escapes the title and runs the
+persistent Xft formatter with `c_dzen2_fonts`. Keep diagnostics on stderr and
+remove all renderer writes to `$FIFO_FILE`. Existing CPU/disk/network/memory,
+battery/time/NVIDIA renderer arguments remain unchanged.
+
+CAVA retains its separate streaming compatibility adapter, which normalizes
+samples using Bash builtins. Its control pipe is allocated by the broker at
+startup; toggling pause does not allocate another pipe.
 
 CAVA frame renderers receive one comma-separated sample as their argument:
 `MOD_CAVA_OUT_draw_frame_dzen2 "$sample"` in config, or

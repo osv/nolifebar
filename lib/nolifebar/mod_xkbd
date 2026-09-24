@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-printf "Executing XKeyboard Plugin\n"
+printf "Executing XKeyboard Plugin\n" >&2
 
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
@@ -24,19 +24,16 @@ mod_init_vars() {
 
 
 mod_draw_default() {
-    local -n ref_var="$1"
 
     local layout="${c_metrics["layout"]}"
     local layout_short="${layout:0:3}"
     local capslock="${c_metrics["capslock"]}"
     local capslock_str=""
     if [[ $capslock == ON ]]; then capslock_str=" Caps Lock "; fi
-    ref_var="${layout_short}${capslock_str}"
+    printf '%s\n' "${layout_short}${capslock_str}"
 }
 
 mod_draw_dzen2() {
-    check_dependencies xkb-switch
-    local -n ref_var="$1"
     local layout="${c_metrics["layout"]}"
     local layout_short="${layout:0:3}"
 
@@ -53,10 +50,10 @@ mod_draw_dzen2() {
         -flag_x_padding 3 \
         "${c_additional_render_params[@]}"
 
-    ref_var="^ca(1, xkb-switch -n)$widget^ca()"
+    printf '%s\n' "^ca(1, xkb-switch -n)$widget^ca()"
 }
 
-mod_loop() {
+mod_collect() {
     while IFS= read -r line; do
         if [[ $line == Layout:* ]]; then
             c_metrics["layout"]="${line#Layout: }"
@@ -70,11 +67,17 @@ mod_loop() {
         fi
 
         if [[ -z "$line" ]]; then
-            local output
-            mod_draw output
-            printf "%s\n" "$output" > "$FIFO_FILE"
+            mod_snapshot_emit c_metrics
+            c_metrics=()
         fi
-    done < <(nolifebar-kbd)
+    done < <(exec nolifebar-kbd {g_mod_wait_fd}<&-)
+}
+
+mod_on_data() { mod_snapshot_read "$1" c_metrics; }
+mod_render() { if ((${#c_metrics[@]})); then mod_draw; fi; }
+mod_loop() {
+    [[ $CFG_BACKEND != dzen2 || $draw_fn != mod_draw_dzen2 ]] || check_dependencies xkb-switch
+    mod_events 0 snapshot
 }
 
 mod_run

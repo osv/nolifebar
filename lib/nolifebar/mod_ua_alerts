@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 
-printf "Executing UA Alerts Plugin, Left button click - open Ukrain alert map\n"
+printf "Executing UA Alerts Plugin, Left button click - open Ukrain alert map\n" >&2
 
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 source "$MODULE_CORE_DIR/functions"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 
-check_dependencies convert
+
 
 mod_init_vars() {
     c_text="A"                    # Text to draw
@@ -17,11 +17,11 @@ mod_init_vars() {
 }
 
 mod_draw_dzen2() {
-    local fifo="$1"
-    printf "^ca(1, kill -SIGUSR1 $$)$c_text^ca()\n" > "$fifo"
+    printf "^ca(1, kill -SIGUSR1 $$)$c_text^ca()\n"
 }
 
 dzen2_show_popup() {
+    check_dependencies convert curl
     local height=$((c_popup_height + 20))
     local x
     local y
@@ -54,22 +54,22 @@ fetch_and_display_xpm_image() {
     mkdir -p "$temp_dir"
 
     # Fetch webpage content
-    echo "Fetching webpage content..."
+    echo "Fetching webpage content..." >&2
     local page_content
     page_content=$(curl -s "$url")
 
     if [[ -z "$page_content" ]]; then
-        echo "Error: Failed to retrieve webpage content."
+        echo "Error: Failed to retrieve webpage content." >&2
         return 1
     fi
 
     # Extract image URL using grep and sed
-    echo "Parsing image URL..."
+    echo "Parsing image URL..." >&2
     local img_line
     img_line=$(echo "$page_content" | grep -oE 'tgme_widget_message_photo_wrap[^>]+')
 
     if [[ -z "$img_line" ]]; then
-        echo "Error: No image elements found on the page."
+        echo "Error: No image elements found on the page." >&2
         return 1
     fi
 
@@ -78,54 +78,52 @@ fetch_and_display_xpm_image() {
     img_url=$(echo "$img_line" | tail -n 1 | sed -E "s/.*background-image:url\('([^']+)'\).*/\1/")
 
     if [[ -z "$img_url" ]]; then
-        echo "Error: Failed to extract the image URL."
+        echo "Error: Failed to extract the image URL." >&2
         return 1
     fi
 
-    echo "Image URL found: $img_url"
+    echo "Image URL found: $img_url" >&2
 
     # Download the image
     local original_image="$temp_dir/alert.jpg"
-    echo "Downloading image..."
+    echo "Downloading image..." >&2
     curl -s -o "$original_image" "$img_url"
 
     if [[ ! -f "$original_image" ]]; then
-        echo "Error: Failed to download image."
+        echo "Error: Failed to download image." >&2
         return 1
     fi
 
-    echo "Image downloaded to $original_image"
+    echo "Image downloaded to $original_image" >&2
 
     # Resize the image
     local resized_image="$temp_dir/resized_$(basename "$original_image")"
-    echo "Resizing image to max ${max_width}px width and ${max_height}px height..."
+    echo "Resizing image to max ${max_width}px width and ${max_height}px height..." >&2
     convert "$original_image" -resize "x${max_height}>" "$resized_image"
 
     if [[ ! -f "$resized_image" ]]; then
-        echo "Error: Failed to resize image."
+        echo "Error: Failed to resize image." >&2
         return 1
     fi
 
-    echo "Image resized to $resized_image"
+    echo "Image resized to $resized_image" >&2
 
     # Convert the image to XPM format
     xpm_image="$temp_dir/$(basename "${resized_image%.*}").xpm"
-    echo "Converting image to XPM format..."
+    echo "Converting image to XPM format..." >&2
     convert "$resized_image" "$xpm_image"
 
     if [[ ! -f "$xpm_image" ]]; then
-        echo "Error: Failed to convert image to XPM format."
+        echo "Error: Failed to convert image to XPM format." >&2
         return 1
     fi
 
     echo "^i($xpm_image)"
 }
 
-trap 'dzen2_show_popup&' SIGUSR1
+mod_on_action() { [[ $1 != 1 ]] || { dzen2_show_popup </dev/null >&2 & }; }
 
-mod_loop() {
-    mod_draw "$FIFO_FILE"
-    sleep_forever
-}
+mod_draw_default() { printf '%s\n' "$c_text"; }
+mod_loop() { mod_events 0 idle; }
 
 mod_run

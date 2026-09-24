@@ -7,82 +7,17 @@ from pathlib import Path
 import select
 import signal
 import subprocess
-import tempfile
 import time
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
-CORE = ROOT / 'lib/nolifebar'
-BROKER = os.environ.get('MODULE_LOOP_BIN', str(ROOT / 'bin/nolifebar-module-loop'))
+from module_fixture import BROKER, CORE, ROOT, Fixture, until
+
 spec = importlib.util.spec_from_file_location('modules', ROOT / 'test/03-modules.spec.py')
 modules = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(modules)
 
 
-def until(predicate, timeout=3):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        result = predicate()
-        if result:
-            return result
-        time.sleep(.005)
-    raise AssertionError('condition not reached before deadline')
-
-
-class Fixture(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='nolifebar-events-')
-        self.addCleanup(self.tmp.cleanup)
-        self.path = Path(self.tmp.name)
-        self.fifo = self.path / 'output'
-        os.mkfifo(self.fifo)
-        self.output = os.open(self.fifo, os.O_RDWR | os.O_NONBLOCK)
-        self.addCleanup(os.close, self.output)
-        self.bytes = b''
-        self.env = dict(os.environ, MODULE_CORE_DIR=str(CORE), TMP_DIR=str(self.path),
-                        RESOURCE_FILE=str(self.path / 'config'), FIFO_FILE=str(self.fifo),
-                        CFG_BACKEND='plain', PATH=str(ROOT / 'bin') + ':' + os.environ['PATH'])
-        (self.path / 'config').write_text('')
-
-    def stop(self, p):
-        if p.poll() is None:
-            p.terminate()
-        try:
-            p.communicate(timeout=3)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.communicate(timeout=3)
-
-    def output_bytes(self):
-        while True:
-            try:
-                b = os.read(self.output, 65536)
-                if not b:
-                    break
-                self.bytes += b
-            except BlockingIOError:
-                break
-        return self.bytes
-
-    def frame(self, frame):
-        return until(lambda: frame in self.output_bytes())
-
-    def shell(self, code):
-        p = subprocess.Popen(['bash', '-c', code], env=self.env, stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        self.addCleanup(self.stop, p)
-        return p
-
-    def command(self, name, body):
-        bindir = self.path / 'bin'
-        bindir.mkdir(exist_ok=True)
-        p = bindir / name
-        p.write_text('#!/usr/bin/env bash\n' + body)
-        p.chmod(0o755)
-        self.env['PATH'] = str(bindir) + ':' + self.env['PATH']
-
-
-class BrokerTests(Fixture):
+class BrokerFixture(Fixture):
     def broker(self, *args, source=True):
         r, self.source = os.pipe()
         self.addCleanup(os.close, self.source)
@@ -114,6 +49,8 @@ class BrokerTests(Fixture):
         self.p.stdin.write(b'F' + frame + b'\0')
         self.p.stdin.flush()
 
+
+class BrokerTests(BrokerFixture):
     def test_partial_input_and_pending_click_before_ack(self):
         self.broker()
         os.write(self.source, b'part')
@@ -444,7 +381,7 @@ get_network_data() {
     counter=$((counter+1)); r=$((counter*10)); t=$((counter*20))
 }
 get_wireless_interface_and_signal() { return 0; }
-read_sleep() { IFS= read -r -t .01 -u "$delay_fd" unused || :; }
+mod_collect_wait() { IFS= read -r -t .01 -u "$delay_fd" unused || :; }
 exec {delay_fd}<> <(:)
 render() {
     # Slow renderer forces coalescing, while history stays in the collector.
@@ -501,6 +438,218 @@ mod_events
         self.assertEqual(p.returncode, 1, err)
         self.assertEqual((self.path / 'starts').read_text(), 'start\n')
         self.assertIn(b'no restart', err)
+
+
+class OptimizedBrokerTests(BrokerFixture):
+    def test_duplicate_data_and_replaced_pending_snapshot(self):
+        self.broker()
+        self.reply()
+        os.write(self.source, b'A\n')
+        self.assertEqual(self.event(), b'DA')
+        os.write(self.source, b'B\nA\n')
+        time.sleep(.03)
+        self.reply(b'A\n')
+        self.assertFalse(select.select([self.p.stdout], [], [], .05)[0])
+        self.p.send_signal(signal.SIGUSR1)
+        self.assertEqual(self.event(), b'1')
+        self.reply(b'A\n')
+        self.frame(b'A\n')
+        time.sleep(.03)
+        self.assertEqual(self.output_bytes(), b'A\n')
+
+    def test_disable_deduplication_delivers_each_sample(self):
+        self.broker('--no-deduplicate-data')
+        self.reply()
+        for _ in range(3):
+            os.write(self.source, b'A\n')
+            self.assertEqual(self.event(), b'DA')
+            self.reply()
+
+    def test_repeated_partial_frame_cancels_obsolete_pending(self):
+        fcntl.fcntl(self.output, fcntl.F_SETPIPE_SZ, 4096)
+        self.broker()
+        first = b'A' * 60000 + b'\n'
+        self.reply(first)
+        time.sleep(.03)
+        for value, frame in ((b'B', b'B\n'), (b'A', first)):
+            os.write(self.source, value + b'\n')
+            self.assertEqual(self.event(), b'D' + value)
+            self.reply(frame)
+            time.sleep(.03)
+        until(lambda: self.output_bytes().endswith(b'\n'))
+        time.sleep(.03)
+        self.assertEqual(self.output_bytes(), first)
+
+    def test_dynamic_timer_can_be_disabled_in_idle_mode(self):
+        self.broker('--idle', source=False)
+        self.p.stdin.write(b'T30\0F\0'); self.p.stdin.flush()
+        self.assertEqual(self.event(), b'T')
+        self.p.stdin.write(b'T0\0F\0'); self.p.stdin.flush()
+        self.assertFalse(select.select([self.p.stdout], [], [], .1)[0])
+        self.p.send_signal(signal.SIGUSR2)
+        self.assertEqual(self.event(), b'2')
+
+
+class OptimizedIntegrationTests(Fixture):
+    def test_snapshot_bytes_sorting_bounds_and_atomic_rejection(self):
+        p = self.shell(r'''source "$MODULE_CORE_DIR/functions"
+declare -A values=([z]='Київ 🐈' [a]=$' :,%\t\n\\*?' ['odd key:[]']='value')
+array=('' ' a ')
+exec {fd}< <(mod_snapshot_emit values array)
+IFS= read -r -d '' snapshot <&$fd
+values=([a]=$' :,%\t\n\\*?' ['odd key:[]']='value' [z]='Київ 🐈')
+exec {fd2}< <(mod_snapshot_emit values array)
+IFS= read -r -d '' same <&$fd2
+[[ $snapshot == "$same" ]] || exit 10
+values=([old]=unchanged)
+mod_snapshot_read "${snapshot%?}" values array && exit 11
+[[ ${values[old]} == unchanged ]] || exit 12
+mod_snapshot_read "$snapshot" values array || exit 13
+[[ ${values[z]} == 'Київ 🐈' && ${values['odd key:[]']} == value && ${array[0]+set} ]] || exit 14
+mod_snapshot_read '6:values1:11:x99999:oops' values && exit 15
+mod_snapshot_read '6:values1:11:x1:a6:values1:0' values && exit 16
+# The exact 65536-byte envelope includes names/counts/keys/length fields.
+values=([x]='')
+printf -v 'values[x]' '%065516d' 0
+exec {fd3}< <(mod_snapshot_emit values)
+IFS= read -r -d '' boundary <&$fd3
+LC_ALL=C
+[[ ${#boundary} == 65536 ]] || exit 17
+mod_snapshot_read "$boundary" values || exit 18
+values[x]+=x
+mod_snapshot_emit values && exit 19
+exit 0
+''')
+        _, err = p.communicate(timeout=5)
+        self.assertEqual(p.returncode, 0, err)
+
+    def test_collector_wait_and_auxiliary_channels_keep_fds_stable(self):
+        p = self.shell(r'''source "$MODULE_CORE_DIR/functions"
+declare -A data=([counter]=0 [aux]=none)
+auxiliary() {
+    local -A aux=([value]=0)
+    while :; do
+        aux[value]=$((aux[value]+1))
+        mod_snapshot_emit aux
+        mod_collect_wait .007 || return 1
+    done
+}
+mod_collectors_init() { mod_register_collector auxiliary; }
+mod_collect_on_aux() {
+    local -A aux
+    mod_snapshot_read "$1" aux || return 1
+    data[aux]=${aux[value]}
+}
+mod_collect() {
+    while :; do
+        data[counter]=$((data[counter]+1))
+        mod_snapshot_emit data
+        mod_collect_wait .005 || return 1
+    done
+}
+mod_on_data() { mod_snapshot_read "$1" data; }
+mod_render() { printf '%s:%s\n' "${data[counter]}" "${data[aux]}"; }
+mod_events 0 snapshot
+''')
+        self.frame(b'10:')
+        def tree():
+            ids = [p.pid]
+            for pid in ids:
+                ids.extend(map(int, Path(f'/proc/{pid}/task/{pid}/children').read_text().split()))
+            return {pid: len(list(Path(f'/proc/{pid}/fd').iterdir())) for pid in ids}
+        before = tree()
+        self.frame(b'200:')
+        self.assertEqual(tree(), before)
+        self.assertNotIn(b':none', self.bytes.splitlines()[-1])
+        self.assertEqual(len(before), 4)
+
+    def test_keyboard_only_publishes_complete_blocks(self):
+        self.command('nolifebar-kbd', 'exec cat\n')
+        p = self.shell(modules.definitions('xkbd') + r'''
+mod_init_vars
+draw_fn=mod_draw_default
+mod_loop
+''')
+        p.stdin.write(b'Layout: English\nCaps Lock: OFF\n'); p.stdin.flush()
+        time.sleep(.05)
+        self.assertEqual(self.output_bytes(), b'')
+        p.stdin.write(b'Num Lock: OFF\n\n'); p.stdin.flush()
+        self.frame(b'Eng\n')
+        p.stdin.write('Layout: Українська\nCaps Lock: ON\nNum Lock: OFF\n\n'.encode()); p.stdin.flush()
+        self.frame('Укр Caps Lock \n'.encode())
+
+    def test_openvpn_five_blinks_and_timer_stops(self):
+        self.command('systemctl', 'echo active\n')
+        self.command('journalctl', 'exec cat\n')
+        p = self.shell(modules.definitions('openvpn') + r'''
+mod_init_vars
+c_services=(office)
+render() { printf 'blink:%s\n' "${g_blink_steps:-0}"; }
+draw_fn=render
+mod_loop
+''')
+        self.frame(b'blink:0\n')
+        self.assertEqual(self.bytes.splitlines(), [f'blink:{i}'.encode() for i in range(9, -1, -1)])
+        time.sleep(.3)
+        self.assertEqual(len(self.output_bytes().splitlines()), 10)
+
+
+    def test_auxiliary_wait_survives_source_stdin_redirection(self):
+        p = self.shell(r'''source "$MODULE_CORE_DIR/functions"
+declare -A data=([value]=0)
+auxiliary() {
+    local -A auxiliary_data=([value]=0)
+    while IFS= read -r line; do
+        mod_collect_wait .01 || return 1
+        auxiliary_data[value]=$line
+        mod_snapshot_emit auxiliary_data
+    done < <(printf '1\n2\n'; exec sleep 30)
+}
+mod_collectors_init() { mod_register_collector auxiliary; }
+mod_collect_on_aux() {
+    local -A auxiliary_data
+    mod_snapshot_read "$1" auxiliary_data || return 1
+    data[value]=${auxiliary_data[value]}
+}
+mod_collect() {
+    while :; do
+        mod_collect_wait .01 || return 1
+        mod_snapshot_emit data
+    done
+}
+mod_on_data() { mod_snapshot_read "$1" data; }
+mod_render() { printf 'aux:%s\n' "${data[value]}"; }
+mod_events 0 snapshot
+''')
+        self.frame(b'aux:2\n')
+        self.assertIsNone(p.poll())
+
+    def test_workspaces_keep_unfinished_block_private(self):
+        self.command('nolifebar-xworkspaces', 'exec cat\n')
+        p = self.shell(modules.definitions('xworkspaces') + r'''
+mod_init_vars
+render() { printf 'ws:%s\n' "${g_names[*]}"; }
+draw_fn=render
+mod_loop
+''')
+        self.frame(b'ws:\n')
+        p.stdin.write(b'0 A - 1 First workspace\n'); p.stdin.flush()
+        time.sleep(.03)
+        self.assertEqual(self.output_bytes(), b'ws:\n')
+        p.stdin.write(b'1 - U 2 Second workspace\n\n'); p.stdin.flush()
+        self.frame(b'ws:First workspace Second workspace\n')
+
+    def test_auxiliary_eof_stops_module_and_all_children(self):
+        p = self.shell(r'''source "$MODULE_CORE_DIR/functions"
+auxiliary() { mod_collect_wait .05; }
+mod_collectors_init() { mod_register_collector auxiliary; }
+mod_collect() { while :; do mod_collect_wait .01 || return 1; done; }
+mod_render() { :; }
+mod_events 0 snapshot
+''')
+        _, err = p.communicate(timeout=3)
+        self.assertEqual(p.returncode, 1, err)
+        self.assertIn(b'auxiliary collector ended; no restart', err)
 
 
 if __name__ == '__main__':

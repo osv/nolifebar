@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-printf "Executing Disk IO Plugin\n"
+printf "Executing Disk IO Plugin\n" >&2
 
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 source "$MODULE_CORE_DIR/functions"
@@ -161,7 +161,7 @@ mod_collect() {
         # Read /proc/diskstats line-by-line
         while IFS= read -r line; do
             local fields
-            read -ra fields <<< "$line"
+            mod_fields fields "$line"
             # Check if this line corresponds to our device (third field)
             if [ "${fields[2]}" = "$c_device" ]; then
                 curr_ops_read="${fields[3]}"
@@ -217,7 +217,7 @@ mod_collect() {
         apply_dictionary_value_format g_metric_formatted g_metric_values c_metric_fmt
 
         mod_snapshot_emit g_metric_values g_metric_formatted g_metric_alerts g_rx_history_values g_tx_history_values
-        read_sleep "$c_interval"
+        mod_collect_wait "$c_interval"
     done
 }
 

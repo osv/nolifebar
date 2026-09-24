@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-printf "Executing Memory Plugin\n"
+printf "Executing Memory Plugin\n" >&2
 
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 source "$MODULE_CORE_DIR/functions"
@@ -104,9 +104,9 @@ EOS
           -e 'onstart=uncollapse;button1=exit;button3=exit'
 }
 
-trap 'dzen2_show_popup&' SIGUSR2
+mod_on_action() { [[ $1 != 2 ]] || { dzen2_show_popup </dev/null >&2 & }; }
 
-mod_loop() {
+mod_collect() {
     while true; do
         # Initialize g_memstat associative array
         g_memstat=(
@@ -175,10 +175,14 @@ mod_loop() {
         g_memstat[mem_used_swap]=$((g_memstat[mem_swap_total] - g_memstat[mem_swap_free] - g_memstat[mem_swap_cache]))
         g_memstat[used_percentage]=$((g_memstat[mem_used] * 100 / g_memstat[mem_total]))
 
-        mod_draw > "$FIFO_FILE"
+        mod_snapshot_emit g_memstat
 
-        read_sleep "$c_interval"
+        mod_collect_wait "$c_interval"
     done
 }
+
+mod_on_data() { mod_snapshot_read "$1" g_memstat; }
+mod_render() { if ((${#g_memstat[@]})); then mod_draw; fi; }
+mod_loop() { mod_events 0 snapshot; }
 
 mod_run

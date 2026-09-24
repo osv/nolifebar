@@ -3,6 +3,7 @@
  * Source records are newline terminated by default (--nul-source for structured snapshots). */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <limits.h>
@@ -19,6 +20,17 @@
 struct record { char data[LIMIT + 16]; size_t len; int discard; };
 static volatile sig_atomic_t clicks[2], stopping;
 static int wakefd[2];
+#define MAX_AUX 8
+struct auxiliary {
+    int source, wait, ready, eof;
+    long long deadline;
+    struct record input, latest;
+};
+static struct auxiliary auxiliaries[MAX_AUX];
+static int aux_count;
+static int requested_command = -1;
+static int requested_timer = -1, requested_wait = -1, controlled_source = -1;
+static int number(const char *text);
 static void wake(int sig) {
     int saved = errno;
     if (sig == SIGUSR1) clicks[0] = 1;
@@ -53,8 +65,20 @@ static int read_records(int fd, struct record *partial, struct record *latest,
         unsigned char c = (unsigned char)bytes[i];
         if (c == delimiter) {
             if (!partial->discard) {
-                set_record(latest, partial->data, partial->len);
-                *available = 1;
+                if (fd == STDIN_FILENO && partial->len && partial->data[0] == 'T') {
+                    partial->data[partial->len] = 0;
+                    requested_timer = number(partial->data + 1);
+                } else if (fd == STDIN_FILENO && partial->len == 2 && partial->data[0] == 'C' &&
+                           (partial->data[1] == '0' || partial->data[1] == '1')) {
+                    requested_command = partial->data[1];
+                } else if (fd == controlled_source && partial->len >= 2 &&
+                           partial->data[0] == 1 && partial->data[1] == 'W') {
+                    partial->data[partial->len] = 0;
+                    requested_wait = number(partial->data + 2);
+                } else {
+                    set_record(latest, partial->data, partial->len);
+                    *available = 1;
+                }
             }
             partial->len = 0; partial->discard = 0;
         } else if (!partial->discard) {
@@ -110,10 +134,23 @@ static void cleanup_children(void) {
 }
 int main(int argc, char **argv) {
     int worker_pid = 0, source_pid = 0;
+    int wait_fd = -1, idle = 0, deduplicate = 1;
     int source = -1, delimiter = '\n', interval = 0;
     const char *output = NULL;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--nul-source")) delimiter = 0;
+        else if (i + 1 < argc && !strcmp(argv[i], "--aux-source")) {
+            if (aux_count == MAX_AUX) return 2;
+            char *pair = argv[++i], *comma = strchr(pair, ',');
+            if (!comma) return 2;
+            *comma = 0;
+            struct auxiliary *a = &auxiliaries[aux_count++];
+            a->source = number(pair); a->wait = number(comma + 1); a->deadline = -1;
+            if (a->source < 3 || a->wait < 3) return 2;
+        }
+        else if (!strcmp(argv[i], "--idle")) idle = 1;
+        else if (!strcmp(argv[i], "--no-deduplicate-data")) deduplicate = 0;
+        else if (i + 1 < argc && !strcmp(argv[i], "--wait-fd")) wait_fd = number(argv[++i]);
         else if (i + 1 < argc && !strcmp(argv[i], "--worker-pid")) worker_pid = number(argv[++i]);
         else if (i + 1 < argc && !strcmp(argv[i], "--source-pid")) source_pid = number(argv[++i]);
         else if (i + 1 < argc && !strcmp(argv[i], "--source-fd")) source = number(argv[++i]);
@@ -121,7 +158,22 @@ int main(int argc, char **argv) {
         else if (i + 1 < argc && !strcmp(argv[i], "--output")) output = argv[++i];
         else { fprintf(stderr, "module-loop: invalid argument\n"); return 2; }
     }
-    if (!output || (source >= 0 && source < 3) || (source < 0 && !interval)) return 2;
+    if (!output || (source >= 0 && source < 3) || (source < 0 && !interval && !idle)) return 2;
+    if (wait_fd >= 0 && wait_fd < 3) return 2;
+    if (delimiter == 0 && wait_fd >= 0) controlled_source = source;
+    /* Bash exec redirections leave originals open; retain only transport ends. */
+    DIR *fds_dir = opendir("/proc/self/fd");
+    if (!fds_dir) { perror("module-loop: descriptors"); return 1; }
+    struct dirent *entry;
+    while ((entry = readdir(fds_dir))) {
+        if (entry->d_name[0] == '.') continue;
+        int fd = atoi(entry->d_name);
+        int keep = fd <= 2 || fd == source || fd == wait_fd || fd == dirfd(fds_dir);
+        for (int j = 0; j < aux_count; ++j)
+            if (fd == auxiliaries[j].source || fd == auxiliaries[j].wait) keep = 1;
+        if (!keep) close(fd);
+    }
+    closedir(fds_dir);
     if (worker_pid) {
         if (prctl(PR_SET_CHILD_SUBREAPER, 1)) { perror("module-loop: subreaper"); return 1; }
         atexit(cleanup_children);
@@ -136,13 +188,29 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     nonblock(STDIN_FILENO); nonblock(STDOUT_FILENO);
     if (source >= 0) nonblock(source);
+    if (wait_fd >= 0) nonblock(wait_fd);
+    for (int i = 0; i < aux_count; ++i) {
+        nonblock(auxiliaries[i].source); nonblock(auxiliaries[i].wait);
+    }
+    char notices[MAX_AUX * (LIMIT + 9) + 9];
+    size_t notices_len = 0, notices_sent = 0;
     int out = -1, busy = 0, ready = 1, eof = 0, ending = 0;
     int data_ready = 0, reply_ready = 0, reply_eof = 0, pending_ready = 0;
     struct record input = {0}, latest = {0}, reply = {0}, frame = {0};
     struct record pending = {0}, active = {0}, event = {0};
+    struct record delivered = {0}, displayed = {0};
+    int have_delivered = 0, have_displayed = 0;
     size_t sent = 0, written = 0;
+    long long wait_deadline = -1;
     long long deadline = milliseconds() + interval;
     while (!stopping) {
+        if (requested_timer >= 0) {
+            interval = requested_timer; requested_timer = -1;
+            deadline = milliseconds() + interval;
+        }
+        if (requested_wait >= 0) {
+            wait_deadline = milliseconds() + requested_wait; requested_wait = -1;
+        }
         if (worker_pid) {
             int status;
             pid_t child;
@@ -176,7 +244,16 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "module-loop: renderer returned an incomplete frame\n");
                 return 1;
             }
-            if (frame.len) { set_record(&pending, frame.data, frame.len); pending_ready = 1; }
+            if (frame.len) {
+                /* Compare against the frame that will finish next. A new frame
+                 * equal to it must also cancel an obsolete queued replacement. */
+                const struct record *base = active.len && written ? &active : &displayed;
+                int same = (active.len && written) || have_displayed;
+                same = same && base->len == frame.len && !memcmp(base->data, frame.data, frame.len);
+                pending_ready = !same;
+                if (same) { if (!written) active.len = 0; }
+                else set_record(&pending, frame.data, frame.len);
+            }
             reply_ready = 0; busy = 0;
             if (ending) break;
         }
@@ -194,7 +271,13 @@ int main(int argc, char **argv) {
             else if (clicks[0]) { kind = '1'; clicks[0] = 0; }
             else if (clicks[1]) { kind = '2'; clicks[1] = 0; }
             sigprocmask(SIG_SETMASK, &old, NULL);
-            if (!kind && data_ready) { kind = 'D'; data_ready = 0; }
+            if (!kind && data_ready) {
+                data_ready = 0;
+                if (!deduplicate || !have_delivered || delivered.len != latest.len ||
+                    memcmp(delivered.data, latest.data, latest.len)) {
+                    kind = 'D'; set_record(&delivered, latest.data, latest.len); have_delivered = 1;
+                }
+            }
             if (!kind && eof && !active.len && !pending_ready) { kind = 'E'; ending = 1; }
             if (!kind && interval && milliseconds() >= deadline) {
                 kind = 'T';
@@ -217,17 +300,42 @@ int main(int argc, char **argv) {
             out = open(output, O_RDWR | O_NONBLOCK | O_CLOEXEC);
             if (out < 0) { perror("module-loop: output"); return 1; }
         }
-        struct pollfd fds[] = {
+        if (wait_deadline >= 0 && milliseconds() >= wait_deadline && !notices_len) {
+            for (int i = 0; i < aux_count; ++i) {
+                struct auxiliary *a = &auxiliaries[i];
+                if (!a->ready) continue;
+                snprintf(notices + notices_len, 9, "%08zu", a->latest.len + 1);
+                notices[notices_len + 8] = 'A';
+                memcpy(notices + notices_len + 9, a->latest.data, a->latest.len);
+                notices_len += 9 + a->latest.len; a->ready = 0;
+            }
+            memcpy(notices + notices_len, "00000001!", 9); notices_len += 9;
+            notices_sent = 0; wait_deadline = -1;
+        }
+        struct pollfd fds[6 + MAX_AUX * 2] = {
             {wakefd[0], POLLIN, 0}, {source >= 0 && !eof ? source : -1, POLLIN, 0},
             {STDIN_FILENO, POLLIN, 0}, {event.len ? STDOUT_FILENO : -1, POLLOUT, 0},
-            {active.len ? out : -1, POLLOUT, 0}
+            {active.len ? out : -1, POLLOUT, 0},
+            {requested_command >= 0 || notices_len ? wait_fd : -1, POLLOUT, 0}
         };
         int timeout = -1;
         if (interval && !busy) {
             long long delay = deadline - milliseconds();
             timeout = delay > 0 ? (int)delay : 0;
         }
-        int rc = poll(fds, 5, timeout);
+        if (wait_deadline >= 0) {
+            long long delay = wait_deadline - milliseconds();
+            int wait_timeout = delay > 0 ? (int)delay : 0;
+            if (timeout < 0 || wait_timeout < timeout) timeout = wait_timeout;
+        }
+        for (int i = 0; i < aux_count; ++i) {
+            struct auxiliary *a = &auxiliaries[i];
+            fds[6+i*2] = (struct pollfd){a->source, POLLIN, 0};
+            long long delay = a->deadline < 0 ? -1 : a->deadline - milliseconds();
+            fds[7+i*2] = (struct pollfd){a->deadline >= 0 && delay <= 0 ? a->wait : -1, POLLOUT, 0};
+            if (a->deadline >= 0 && (timeout < 0 || delay < timeout)) timeout = delay > 0 ? (int)delay : 0;
+        }
+        int rc = poll(fds, 6 + aux_count * 2, timeout);
         if (rc < 0) { if (errno == EINTR) continue; perror("module-loop: poll"); return 1; }
         if (fds[0].revents) {
             char b[4096];
@@ -251,8 +359,43 @@ int main(int argc, char **argv) {
         }
         if (fds[4].revents) {
             ssize_t n = write(out, active.data + written, active.len - written);
-            if (n > 0) { written += (size_t)n; if (written == active.len) active.len = 0; }
+            if (n > 0) { written += (size_t)n; if (written == active.len) {
+                set_record(&displayed, active.data, active.len); have_displayed = 1;
+                active.len = 0; written = 0;
+            } }
             else if (n < 0 && errno != EAGAIN && errno != EINTR) { perror("module-loop: write"); return 1; }
+        }
+        if (fds[5].revents) {
+            char notice = (char)requested_command;
+            ssize_t n = requested_command >= 0 ? write(wait_fd, &notice, 1) :
+                write(wait_fd, notices + notices_sent, notices_len - notices_sent);
+            if (n > 0) {
+                if (requested_command >= 0) {
+                    requested_command = -1;
+                    if (source_pid) kill(source_pid, SIGUSR2);
+                } else {
+                    notices_sent += (size_t)n;
+                    if (notices_sent == notices_len) notices_len = 0;
+                }
+            } else if (n < 0 && errno != EAGAIN && errno != EINTR) return 1;
+        }
+        for (int i = 0; i < aux_count; ++i) {
+            struct auxiliary *a = &auxiliaries[i];
+            if (fds[6+i*2].revents) {
+                int saved_source = controlled_source, saved_wait = requested_wait;
+                controlled_source = a->source; requested_wait = -1;
+                if (read_records(a->source, &a->input, &a->latest, 0, &a->ready, &a->eof)) return 1;
+                if (requested_wait >= 0) a->deadline = milliseconds() + requested_wait;
+                controlled_source = saved_source; requested_wait = saved_wait;
+                if (a->eof) {
+                    fprintf(stderr, "module-loop: auxiliary collector ended; no restart\n"); return 1;
+                }
+            }
+            if (fds[7+i*2].revents) {
+                ssize_t n = write(a->wait, "00000001!", 9);
+                if (n == 9) a->deadline = -1;
+                else if (n < 0 && errno != EAGAIN && errno != EINTR) return 1;
+            }
         }
     }
     if (out >= 0) close(out);

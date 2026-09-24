@@ -98,6 +98,9 @@ CFG_DEFAULT_STACK_COLORS=("<BAR1>" "<BAR2>" "<BAR3>" "<BAR4>")
 # }
 
 # ################################ Network
+# Every module uses the event API. Set c_deduplicate_data=0 in its init_vars
+# hook only when identical measurements must still reach mod_on_data. Renderers
+# print complete frames to stdout; they no longer receive a FIFO/result variable.
 MOD_NETWORK_init_vars() {
     c_interval=2                # must be integer
     c_interface="[ew]*"         # interface, e.g wlp7s0, by default all ethernet + wifi.

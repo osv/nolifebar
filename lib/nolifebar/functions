@@ -116,6 +116,7 @@ mod_draw() {
     "$draw_fn" "$@"
 }
 
+# Legacy compatibility helpers for external modules only.
 # Click handlers only request work; the module's main loop owns FIFO writes.
 g_mod_redraw_pending=0
 
@@ -266,7 +267,7 @@ extract_param_value() {
             break
         fi
     done
-    eval "$ref_var=\"$param_value\""
+    printf -v "$ref_var" '%s' "$param_value"
 }
 
 # Function to create a logarithmic scale
@@ -547,8 +548,8 @@ dzen2_draw_stacked_bar() {
             -width) width="$2"; shift 2;;
             -height) height="$2"; shift 2;;
             -max_value) max_value="$2"; shift 2;;
-            -values) IFS=',' read -r -a values <<< "$2"; shift 2;;
-            -fg_colors) IFS=',' read -r -a fg_colors <<< "$2"; shift 2;;
+            -values) mod_split values "$2" ,; shift 2;;
+            -fg_colors) mod_split fg_colors "$2" ,; shift 2;;
             -padding) padding="$2"; shift 2;;
             -bg) bg="$2"; shift 2;;
             -draw_outline) draw_outline="yes"; shift 1;;
@@ -596,7 +597,7 @@ dzen2_draw_stacked_bar() {
         fi
     fi
 
-    eval "$ref_var=\"${res}^ib()\""
+    printf -v "$ref_var" '%s' "${res}^ib()"
 }
 
 dzen2_draw_h_stacked_bars() {
@@ -627,8 +628,8 @@ dzen2_draw_h_stacked_bars() {
             -bottom_margin) bottom_margin="$2"; shift 2;;
             -max_value) max_value="$2"; shift 2;;
             -stacks) stacks="$2"; shift 2;;
-            -values) IFS=',' read -r -a values <<< "$2"; shift 2;;
-            -fg_colors) IFS=',' read -r -a fg_colors <<< "$2"; shift 2;;
+            -values) mod_split values "$2" ,; shift 2;;
+            -fg_colors) mod_split fg_colors "$2" ,; shift 2;;
             -bar_padding) bar_padding="$2"; shift 2;;
             -stack_padding) stack_padding="$2"; shift 2;;
             -bar_params) bar_params="$2"; shift 2;;
@@ -650,10 +651,11 @@ dzen2_draw_h_stacked_bars() {
     # Parse bar_params if provided, otherwise use uniform bar_width/bar_padding
     local -a bar_widths bar_paddings
     if [ -n "$bar_params" ]; then
-        local params_array=($bar_params)
+        local -a params_array
+        mod_fields params_array "$bar_params"
         local param
         for param in "${params_array[@]}"; do
-            IFS=',' read -r w p <<< "$param"
+            w=${param%%,*}; p=${param#*,}
             bar_widths+=("$w")
             bar_paddings+=("$p")
         done
@@ -787,7 +789,7 @@ dzen2_draw_centered_bars() {
             -bar_width) bar_width="$2"; shift 2;;
             -height) height="$2"; shift 2;;
             -max_value) max_value="$2"; shift 2;;
-            -fg_colors) IFS=',' read -r -a fg_colors <<< "$2"; shift 2;;
+            -fg_colors) mod_split fg_colors "$2" ,; shift 2;;
             -bar_padding) bar_padding="$2"; shift 2;;
             -stack_padding) stack_padding="$2"; shift 2;;
             -bg) bg="$2"; shift 2;;
@@ -967,7 +969,7 @@ dzen2_draw_flags() {
 
     # reset state
     res+="^ib()^p()^p(3)^fg()^bg()^fn($fn_main)" # 3px - margin
-    eval "$ref_var=\"$res\""
+    printf -v "$ref_var" '%s' "$res"
 }
 
 # Shared event transport; legacy module helpers above remain available.

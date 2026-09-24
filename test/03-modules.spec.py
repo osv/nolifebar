@@ -66,26 +66,22 @@ printf 'CONFIG %s %s %s\\n' "$CFG_POPUP_LINE_HEIGHT" "${CFG_DZEN2_POPUP_CMD[*]}"
 
     def test_fallbacks(self):
         out = self.run_module('pulse', '''
-output=before
-mod_draw_default output 42 no default
-printf 'RESULT <%s>\\n' "$output"
-mod_draw_default output 42 yes default
-printf 'RESULT <%s>\\n' "$output"
+mod_draw_default 42 no default
+mod_draw_default 42 yes default
 ''')
-        self.assertIn('RESULT <Vol: 42%>\nRESULT <Muted   >\n', out)
+        self.assertIn('Vol: 42%\nMuted   \n', out)
         out = self.run_module('network', '''
 g_metric_values=([rx]=10 [tx]=20 [ping]=47)
 mod_draw_default
 ''')
-        self.assertEqual(out.splitlines()[1:], ['Down:   10KB, Up:   20KB, Ping: 47ms'])
+        self.assertEqual(out.splitlines(), ['Down:   10KB, Up:   20KB, Ping: 47ms'])
         self.command('nolifebar-xtitle', "printf 'abcdef\\nabcdefghijkl\\n'\n")
         out = self.run_module('xtitle', '''
 mod_init_vars
 c_max_length=8
-mod_draw_default "$FIFO_FILE"
-cat "$FIFO_FILE"
+nolifebar-xtitle | truncate_text "$c_ellipsis" "$c_max_length"
 ''')
-        self.assertEqual(out.splitlines()[1:], ['abcdef', 'abcdefg…'])
+        self.assertEqual(out.splitlines(), ['abcdef', 'abcdefg…'])
 
     def test_config_override_names(self):
         self.env['RESOURCE_FILE'] = str(CORE / 'cfg-top-bar.rc')
@@ -132,21 +128,21 @@ mod_init_vars
 c_battery_path="$TMP_DIR/batteries"
 draw_fn=mod_draw_default
 steps=0
-read_sleep() {
+mod_snapshot_emit() { mod_render; }
+mod_collect_wait() {
     steps=$((steps + 1))
     case "$steps" in
-        1) [[ $(wc -c < "$FIFO_FILE") == 1 ]] || exit 11
+        1) [[ ${g_battery_info[missing]} == 1 ]] || exit 11
            mkdir -p "$c_battery_path/BAT0"
            printf '75\\n' > "$c_battery_path/BAT0/capacity"
            printf 'Charging\\n' > "$c_battery_path/BAT0/status" ;;
-        2) cat "$FIFO_FILE"
-           mv "$c_battery_path/BAT0" "$c_battery_path/removed" ;;
-        3) [[ $(wc -c < "$FIFO_FILE") == 1 ]] || exit 12
+        2) mv "$c_battery_path/BAT0" "$c_battery_path/removed" ;;
+        3) [[ ${g_battery_info[missing]} == 1 ]] || exit 12
            echo HOTPLUG_OK
            exit 0 ;;
     esac
 }
-mod_loop
+mod_collect
 exit 13
 ''')
         self.assertIn('Battery:  75% [Charging]', out)
@@ -165,7 +161,7 @@ while :; do mod_wait .05 mod_draw; done
         p = subprocess.Popen(['bash', '-c', code], env=self.env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
         try:
-            self.assertEqual(p.stdout.readline().strip(), 'Executing Disk IO Plugin')
+            self.assertEqual(p.stderr.readline().strip(), 'Executing Disk IO Plugin')
             drawing = p.stdout.readline()
             self.assertEqual(re.findall(r'kill -SIGUSR[12] (\d+)', drawing), [str(p.pid)] * 2)
             for sig, expected in ((signal.SIGUSR1, 0), (signal.SIGUSR2, 1), (signal.SIGUSR2, 0)):
@@ -275,7 +271,7 @@ printf 'EOF\\n'
                 time.sleep(.01)
             self.fail(f'missing frame {expected!r}')
         try:
-            self.assertEqual(p.stdout.readline().strip(), 'Executing Disk IO Plugin')
+            self.assertEqual(p.stderr.readline().strip(), 'Executing Disk IO Plugin')
             p.stdin.write('complete\n'); p.stdin.flush()
             frame('complete|1\n')
             p.stdin.write('part'); p.stdin.flush()
@@ -372,20 +368,18 @@ printf 'CAVA_OK\\n'
         for name in ('bash', 'cat'):
             (self.bin / name).symlink_to(shutil.which(name))
         self.env['PATH'] = str(self.bin)
-        self.config.write_text('CFG_BACKEND=plain\nMOD_XTITLE_draw_plain() { printf "custom\\n" > "$1"; }\n')
+        self.config.write_text('CFG_BACKEND=plain\nMOD_XTITLE_draw_plain() { printf "custom\\n"; }\n')
         out = self.run_module('xtitle', '''
 MOD_NAME=MOD_XTITLE
-mod_loop() { mod_draw "$FIFO_FILE"; cat "$FIFO_FILE"; exit 0; }
+mod_loop() { mod_draw title; exit 0; }
 mod_run
 ''')
         self.assertIn('custom', out)
         out = self.run_module('xkbd', '''
 c_metrics=([layout]=English [capslock]=OFF)
-output=before
-mod_draw_default output
-printf 'KEYBOARD %s\\n' "$output"
+mod_draw_default
 ''')
-        self.assertIn('KEYBOARD Eng', out)
+        self.assertIn('Eng', out)
         (self.bin / 'nolifebar-xtitle').unlink()
         self.run_module('xworkspaces', 'mod_init_vars\nmod_draw_default\n')
 

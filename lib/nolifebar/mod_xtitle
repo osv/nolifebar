@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-printf "Executing XTitle Plugin\n"
+printf "Executing XTitle Plugin\n" >&2
 
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
@@ -15,20 +15,9 @@ mod_init_vars() {
     c_dzen2_fonts=("Noto Sans" "Noto Sans CJK JP" "Noto Color Emoji")
 }
 
-mod_draw_default() {
-    local fifo="$1"
-    nolifebar-xtitle | truncate_text "$c_ellipsis" "$c_max_length" > "$fifo"
-}
-
-mod_draw_dzen2() {
-    check_dependencies nolifebar-fn-xft
-    local fifo="$1"
-    nolifebar-xtitle \
-        | truncate_text "$c_ellipsis" "$c_max_length" \
-        | sed --unbuffered 's/\^/^^/g' \
-        | nolifebar-fn-xft "${c_dzen2_fonts[@]}" \
-        > "$fifo"
-}
+# Render one cached title. Font selection runs once in the collector pipeline.
+mod_draw_default() { printf '%s\n' "$1"; }
+mod_draw_dzen2() { printf '%s\n' "$1"; }
 
 truncate_text() {
     local ellipsis="$1"
@@ -39,19 +28,28 @@ truncate_text() {
         local text_length="${#text}"
 
         if [ "$text_length" -le "$max_length" ]; then
+            [[ $CFG_BACKEND != dzen2 ]] || text=${text//^/^^}
             printf "%s\n" "$text"
         else
             local truncated_text="${text:0:$((max_length-1))}"
-            printf "%s\n" "${truncated_text}${ellipsis}"
+            text=${truncated_text}${ellipsis}
+            [[ $CFG_BACKEND != dzen2 ]] || text=${text//^/^^}
+            printf "%s\n" "$text"
         fi
     done
 }
 
-mod_loop() {
-    while true; do
-        mod_draw "$FIFO_FILE"
-        read_sleep 3
-    done
+mod_collect() {
+    if [[ $CFG_BACKEND == dzen2 ]]; then
+        check_dependencies nolifebar-fn-xft
+        nolifebar-xtitle | truncate_text "$c_ellipsis" "$c_max_length" |
+            nolifebar-fn-xft "${c_dzen2_fonts[@]}"
+    else
+        nolifebar-xtitle | truncate_text "$c_ellipsis" "$c_max_length"
+    fi
 }
+mod_on_data() { g_title=$1; }
+mod_render() { if [[ ${g_title+set} ]]; then mod_draw "$g_title"; fi; }
+mod_loop() { mod_events; }
 
 mod_run

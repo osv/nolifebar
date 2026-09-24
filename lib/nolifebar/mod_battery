@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-printf "Executing Battery Plugin\n"
+printf "Executing Battery Plugin\n" >&2
 
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 source "$MODULE_CORE_DIR/functions"
@@ -60,21 +60,19 @@ mod_init_vars() {
     )
 }
 
-mod_loop() {
+mod_collect() {
     local battery_full_path="$c_battery_path/$c_battery_device"
 
     while true; do
         # Keep monitoring so hot-plugged batteries can appear again.
         if [ ! -d "$battery_full_path" ]; then
-            if [ "$c_show_no_battery" -eq 1 ]; then
-                printf "No Battery\n" > "$FIFO_FILE"
-            else
-                printf '\n' > "$FIFO_FILE"
-            fi
-            read_sleep 30
+            g_battery_info=([missing]=1)
+            mod_snapshot_emit g_battery_info
+            mod_collect_wait 30
             continue
         fi
 
+        g_battery_info=([missing]=0)
         # Read battery information
         if [ -f "$battery_full_path/capacity" ]; then
             read -r g_battery_info[capacity] < "$battery_full_path/capacity"
@@ -88,8 +86,8 @@ mod_loop() {
             g_battery_info[status]="Unknown"
         fi
 
-        mod_draw > "$FIFO_FILE"
-        read_sleep "$c_interval"
+        mod_snapshot_emit g_battery_info
+        mod_collect_wait "$c_interval"
     done
 }
 
@@ -281,6 +279,14 @@ EOS
         -e 'onstart=uncollapse;button1=exit;button3=exit'
 }
 
-trap 'dzen2_show_popup&' SIGUSR1
+mod_on_action() { [[ $1 != 1 ]] || { dzen2_show_popup </dev/null >&2 & }; }
+mod_on_data() { mod_snapshot_read "$1" g_battery_info; }
+mod_render() {
+    ((${#g_battery_info[@]})) || return 0
+    if [[ ${g_battery_info[missing]} == 1 ]]; then
+        if ((c_show_no_battery)); then printf 'No Battery\n'; else printf '\n'; fi
+    else mod_draw; fi
+}
+mod_loop() { mod_events 0 snapshot; }
 
 mod_run

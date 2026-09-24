@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Private transport: length-prefixed events, NUL-delimited replies; one callback at a time.
 # Public hooks: mod_collect, mod_on_data, mod_on_action, mod_on_tick,
-# mod_render. Call mod_events [interval_ms] [line|snapshot|timer].
+# mod_render. Call mod_events [interval_ms] [line|snapshot|timer|idle].
 
 # Only used at shutdown, never on the update path. Stop descendants before
 # their parents, including external programs started by shell callbacks.
@@ -64,20 +64,20 @@ mod_event_dispatch() {
             1|2) mod_on_action "${_mod_event:0:1}" || return $? ;;
             T) mod_on_tick || return $? ;;
             E)
-                printf 'F\0' >&"$g_mod_reply_fd"
+                printf 'F\0'
                 echo 'Module collector ended; module stopped (no restart)' >&2
                 return 1 ;;
             *) echo 'Invalid module event' >&2; return 1 ;;
         esac
         if [[ ${g_mod_discard_pending:-0} == 1 ]]; then
-            printf 'X' >&"$g_mod_reply_fd"
+            printf 'X'
             g_mod_discard_pending=0
         else
-            printf 'F' >&"$g_mod_reply_fd"
+            printf 'F'
         fi
         # No command substitution or process per frame; renderer retains state.
-        mod_render >&"$g_mod_reply_fd" || return $?
-        printf '\0' >&"$g_mod_reply_fd" || return 1
+        mod_render || return $?
+        printf '\0' || return 1
         _mod_event=''
     done
 }
@@ -85,25 +85,53 @@ mod_event_dispatch() {
 mod_events() {
     check_dependencies nolifebar-module-loop
     local _mod_interval=${1:-0} _mod_mode=${2:-line}
-    local _mod_source_fd _mod_source_pid='' _mod_log_fd _mod_worker_pid
+    local _mod_source_fd _mod_source_pid='' _mod_worker_pid _mod_wait_fd
     local -a _mod_options=(--output "$FIFO_FILE" --interval-ms "$_mod_interval")
     if [[ ! $_mod_interval =~ ^[0-9]{1,10}$ ]] || ((10#$_mod_interval > 2147483647)) ||
-       [[ $_mod_mode != line && $_mod_mode != snapshot && $_mod_mode != timer ]] ||
+       [[ $_mod_mode != line && $_mod_mode != snapshot && $_mod_mode != timer && $_mod_mode != idle ]] ||
        { [[ $_mod_mode == timer ]] && ((10#$_mod_interval == 0)); }; then
         echo 'Invalid mod_events interval or source mode' >&2
         return 2
     fi
-    exec {_mod_log_fd}>&1
-    if [[ $_mod_mode != timer ]]; then
-        exec {_mod_source_fd}< <(
-            trap - USR1 USR2
-            trap 'exit 0' TERM INT
-            trap mod_collector_cleanup EXIT
-            mod_collect
-        )
-        _mod_source_pid=$!
-        _mod_options+=(--source-fd "$_mod_source_fd" --source-pid "$_mod_source_pid")
-        [[ $_mod_mode != snapshot ]] || _mod_options+=(--nul-source)
+    trap mod_collector_cleanup EXIT
+    local -a _mod_aux_fds=()
+    if declare -F mod_collectors_init >/dev/null; then mod_collectors_init || return $?; fi
+    [[ ${c_deduplicate_data:-1} != 0 ]] || _mod_options+=(--no-deduplicate-data)
+    if [[ $_mod_mode != timer && $_mod_mode != idle ]]; then
+        if [[ $_mod_mode == line && ${c_source_control:-0} != 1 ]]; then
+            exec {_mod_source_fd}< <(
+                trap - USR1 USR2
+                trap 'exit 0' TERM INT
+                trap mod_collector_cleanup EXIT
+                mod_collect
+            )
+            _mod_source_pid=$!
+            _mod_options+=(--source-fd "$_mod_source_fd" --source-pid "$_mod_source_pid")
+        else
+            # A duplex collector has a permanent notification channel. Keep the
+            # original stdin available for sources that consume launcher input.
+            local _mod_input_fd
+            exec {_mod_input_fd}<&0
+            coproc MOD_SOURCE {
+                trap - USR1 USR2
+                trap 'exit 0' TERM INT
+                trap mod_collector_cleanup EXIT
+                local _mod_aux_fd
+                for _mod_aux_fd in "${_mod_aux_fds[@]}"; do exec {_mod_aux_fd}>&-; done
+                exec {g_mod_wait_fd}<&0
+                exec 0<&"$_mod_input_fd"
+                exec {_mod_input_fd}<&-
+                mod_collect
+            }
+            _mod_source_pid=$MOD_SOURCE_PID
+            exec {_mod_source_fd}<"/dev/fd/${MOD_SOURCE[0]}"
+            exec {_mod_wait_fd}>"/dev/fd/${MOD_SOURCE[1]}"
+            exec {MOD_SOURCE[0]}<&- {MOD_SOURCE[1]}>&-
+            exec {_mod_input_fd}<&-
+            _mod_options+=(--source-fd "$_mod_source_fd" --source-pid "$_mod_source_pid"
+                           --wait-fd "$_mod_wait_fd")
+            [[ $_mod_mode != snapshot ]] || _mod_options+=(--nul-source)
+        fi
     fi
     # $$ deliberately stays the original shell PID in this subshell. The
     # original shell execs the broker below, so existing click bindings target C.
@@ -111,18 +139,21 @@ mod_events() {
         trap - USR1 USR2
         trap 'exit 0' TERM INT
         trap mod_collector_cleanup EXIT
-        exec {g_mod_reply_fd}>&1
-        exec {g_mod_event_fd}<&0
-        exec 1>&"$_mod_log_fd"
-        exec {_mod_log_fd}>&-
-        [[ $_mod_mode == timer ]] || exec {_mod_source_fd}<&-
+        g_mod_event_fd=0
+        if [[ -n $_mod_source_pid ]]; then
+            exec {_mod_source_fd}<&-
+            [[ -z $_mod_wait_fd ]] || exec {_mod_wait_fd}>&-
+        fi
+        local _mod_aux_fd
+        for _mod_aux_fd in "${_mod_aux_fds[@]}"; do exec {_mod_aux_fd}>&-; done
         g_mod_source_pid=$_mod_source_pid
         mod_event_dispatch
     }
     _mod_worker_pid=$MOD_WORKER_PID
+    [[ -n $_mod_source_pid ]] || _mod_options+=(--idle)
     # Once exec succeeds, C supervises both persistent children. Bash no longer
     # forwards signals or blocks between noticing an action and entering read.
-    trap - EXIT USR1 USR2 TERM INT
+    trap - USR1 USR2 TERM INT
     exec nolifebar-module-loop "${_mod_options[@]}" --worker-pid "$_mod_worker_pid" \
         <&"${MOD_WORKER[0]}" >&"${MOD_WORKER[1]}"
 }
@@ -131,44 +162,160 @@ mod_render() { mod_draw; }
 mod_on_tick() { :; }
 mod_on_action() { :; }
 
-# Structured snapshots preserve arrays and dictionaries without shell code or
-# eval. Only explicitly listed destination variables may be assigned.
+# Set/rearm a worker timer; callbacks call this before rendering. Zero disables.
+mod_set_timer() {
+    [[ $1 =~ ^[0-9]{1,10}$ ]] && ((10#$1 <= 2147483647)) || return 2
+    printf 'T%d\0' "$((10#$1))"
+}
+
+# Snapshot collectors alone use this private control record. Their stdout must
+# contain only mod_snapshot_emit / mod_collect_wait records.
+mod_collect_wait() {
+    local _mod_seconds=${1%%.*} _mod_fraction=0 _mod_notice
+    [[ $1 =~ ^[0-9]*([.][0-9]+)?$ && -n $1 && ${#_mod_seconds} -le 7 ]] || return 2
+    if [[ $1 == *.* ]]; then
+        _mod_fraction=${1#*.}000
+        _mod_fraction=${_mod_fraction:0:3}
+    fi
+    local _mod_ms=$((10#${_mod_seconds:-0} * 1000 + 10#$_mod_fraction))
+    ((_mod_ms <= 2147483647)) || return 2
+    printf '\001W%d\0' "$_mod_ms"
+    local g_mod_event_fd=$g_mod_wait_fd _mod_notice_length
+    while true; do
+        mod_event_read_bytes _mod_notice_length 8 || return 1
+        [[ $_mod_notice_length =~ ^[0-9]{8}$ ]] || return 1
+        ((10#$_mod_notice_length>=1 && 10#$_mod_notice_length<=65537)) || return 1
+        mod_event_read_bytes _mod_notice "$((10#$_mod_notice_length))" || return 1
+        case ${_mod_notice:0:1} in
+            '!') return 0 ;;
+            A) mod_collect_on_aux "${_mod_notice:1}" || return $? ;;
+            *) return 1 ;;
+        esac
+    done
+}
+
+# Register an independent snapshot collector before the primary collector starts.
+# Each receives its own wait channel; auxiliary snapshots reach the primary
+# collector before its next wait completes, through mod_collect_on_aux.
+mod_register_collector() {
+    local _mod_aux_read _mod_aux_write _mod_aux_fn=$1 _mod_aux_fd
+    ((${#_mod_aux_fds[@]} < 16)) || return 2
+    coproc MOD_AUX {
+        trap - USR1 USR2
+        trap 'exit 0' TERM INT
+        trap mod_collector_cleanup EXIT
+        for _mod_aux_fd in "${_mod_aux_fds[@]}"; do exec {_mod_aux_fd}>&-; done
+        exec {g_mod_wait_fd}<&0
+        exec 0</dev/null
+        "$_mod_aux_fn"
+    }
+    exec {_mod_aux_read}<"/dev/fd/${MOD_AUX[0]}"
+    exec {_mod_aux_write}>"/dev/fd/${MOD_AUX[1]}"
+    exec {MOD_AUX[0]}<&- {MOD_AUX[1]}>&-
+    _mod_aux_fds+=("$_mod_aux_read" "$_mod_aux_write")
+    _mod_options+=(--aux-source "$_mod_aux_read,$_mod_aux_write")
+}
+
+# Split a literal separator without I/O, expansion, or loss of empty fields.
+mod_split() {
+    local -n _mod_split_result=$1
+    local _mod_split_text=$2 _mod_split_separator=$3
+    [[ -n $_mod_split_separator ]] || return 2
+    _mod_split_result=()
+    while [[ $_mod_split_text == *"$_mod_split_separator"* ]]; do
+        _mod_split_result+=("${_mod_split_text%%"$_mod_split_separator"*}")
+        _mod_split_text=${_mod_split_text#*"$_mod_split_separator"}
+    done
+    _mod_split_result+=("$_mod_split_text")
+}
+
+# Whitespace fields (like read -a), without globbing or a here-string.
+mod_fields() {
+    local -n _mod_fields_result=$1
+    local _mod_fields_text=$2 _mod_field
+    _mod_fields_result=()
+    while [[ $_mod_fields_text =~ ^[[:space:]]*([^[:space:]]+)(.*)$ ]]; do
+        _mod_field=${BASH_REMATCH[1]}
+        _mod_fields_text=${BASH_REMATCH[2]}
+        _mod_fields_result+=("$_mod_field")
+    done
+}
+
+# Private netstring fields: array name, entry count, then key/value pairs.
+# Locale is scoped to the codec; callbacks keep their original locale.
 mod_snapshot_emit() {
-    local _mod_snapshot_name _mod_snapshot_key _mod_snapshot_value
-    for _mod_snapshot_name in "$@"; do
-        local -n _mod_snapshot_ref=$_mod_snapshot_name
-        for _mod_snapshot_key in "${!_mod_snapshot_ref[@]}"; do
-            _mod_snapshot_value=${_mod_snapshot_ref[$_mod_snapshot_key]}
-            _mod_snapshot_value=${_mod_snapshot_value//'%'/'%25'}
-            _mod_snapshot_value=${_mod_snapshot_value//$'\t'/'%09'}
-            _mod_snapshot_value=${_mod_snapshot_value//$'\n'/'%0A'}
-            _mod_snapshot_value=${_mod_snapshot_value//$'\r'/'%0D'}
-            printf '%s\t%s\t%s\n' "$_mod_snapshot_name" "$_mod_snapshot_key" "$_mod_snapshot_value"
+    local LC_ALL=C _mod_s_name _mod_s_key _mod_s_value _mod_s_i _mod_s_j
+    local _mod_s_output='' _mod_s_field
+    local -a _mod_s_keys
+    for _mod_s_name in "$@"; do
+        local -n _mod_s_ref=$_mod_s_name
+        _mod_s_keys=("${!_mod_s_ref[@]}")
+        # Builtin insertion sort produces identical bytes for equal dictionaries.
+        for ((_mod_s_i=1; _mod_s_i<${#_mod_s_keys[@]}; _mod_s_i++)); do
+            _mod_s_key=${_mod_s_keys[_mod_s_i]}; _mod_s_j=$_mod_s_i
+            while ((_mod_s_j>0)) && [[ ${_mod_s_keys[_mod_s_j-1]} > $_mod_s_key ]]; do
+                _mod_s_keys[_mod_s_j]=${_mod_s_keys[_mod_s_j-1]}
+                _mod_s_j=$((_mod_s_j-1))
+            done
+            _mod_s_keys[_mod_s_j]=$_mod_s_key
+        done
+        for _mod_s_field in "$_mod_s_name" "${#_mod_s_keys[@]}"; do
+            _mod_s_output+="${#_mod_s_field}:$_mod_s_field"
+        done
+        for _mod_s_key in "${_mod_s_keys[@]}"; do
+            _mod_s_value=${_mod_s_ref[$_mod_s_key]}
+            _mod_s_output+="${#_mod_s_key}:$_mod_s_key${#_mod_s_value}:$_mod_s_value"
+            ((${#_mod_s_output}<=65536)) || { echo 'Snapshot exceeds 64 KiB' >&2; return 1; }
         done
     done
-    printf '\0'
+    ((${#_mod_s_output}<=65536)) || { echo 'Snapshot exceeds 64 KiB' >&2; return 1; }
+    printf '%s\0' "$_mod_s_output"
+}
+
+mod_snapshot_field() {
+    local _mod_s_length=${_mod_s_payload%%:*}
+    [[ $_mod_s_payload == *:* && $_mod_s_length =~ ^[0-9]{1,5}$ ]] || return 1
+    _mod_s_length=$((10#$_mod_s_length))
+    _mod_s_payload=${_mod_s_payload#*:}
+    ((_mod_s_length<=${#_mod_s_payload})) || return 1
+    printf -v "$1" '%s' "${_mod_s_payload:0:_mod_s_length}"
+    _mod_s_payload=${_mod_s_payload:_mod_s_length}
 }
 
 mod_snapshot_read() {
-    local _mod_snapshot_payload=$1 _mod_snapshot_name _mod_snapshot_key _mod_snapshot_value
-    local -A _mod_snapshot_names=()
+    local LC_ALL=C _mod_s_payload=$1 _mod_s_name _mod_s_key _mod_s_value _mod_s_count _mod_s_i
+    local -A _mod_s_allowed=() _mod_s_seen=() _mod_s_entry_seen=()
+    local -a _mod_s_names=() _mod_s_keys=() _mod_s_values=()
     shift
-    for _mod_snapshot_name in "$@"; do
-        local -n _mod_snapshot_ref=$_mod_snapshot_name
-        _mod_snapshot_ref=()
-        _mod_snapshot_names[$_mod_snapshot_name]=1
+    ((${#_mod_s_payload}<=65536)) || return 1
+    for _mod_s_name in "$@"; do
+        [[ $_mod_s_name =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || return 1
+        _mod_s_allowed[$_mod_s_name]=1
     done
-    while IFS=$'\t' read -r _mod_snapshot_name _mod_snapshot_key _mod_snapshot_value; do
-        [[ -n $_mod_snapshot_name ]] || continue
-        [[ ${_mod_snapshot_names[$_mod_snapshot_name]:-0} == 1 ]] || return 1
-        # Known module keys are simple identifiers or nonnegative array indices.
-        [[ $_mod_snapshot_key =~ ^[a-zA-Z0-9_.]+$ ]] || return 1
-        local -n _mod_snapshot_ref=$_mod_snapshot_name
-        [[ ${_mod_snapshot_ref@a} == *A* || $_mod_snapshot_key =~ ^[0-9]+$ ]] || return 1
-        _mod_snapshot_value=${_mod_snapshot_value//'%0D'/$'\r'}
-        _mod_snapshot_value=${_mod_snapshot_value//'%0A'/$'\n'}
-        _mod_snapshot_value=${_mod_snapshot_value//'%09'/$'\t'}
-        _mod_snapshot_value=${_mod_snapshot_value//'%25'/'%'}
-        _mod_snapshot_ref[$_mod_snapshot_key]=$_mod_snapshot_value
-    done <<< "$_mod_snapshot_payload"
+    # Validate the entire record before changing any destination.
+    while [[ -n $_mod_s_payload ]]; do
+        mod_snapshot_field _mod_s_name && mod_snapshot_field _mod_s_count || return 1
+        [[ -n $_mod_s_name && ${_mod_s_allowed[$_mod_s_name]:-0} == 1 &&
+           ! ${_mod_s_seen[$_mod_s_name]+set} && $_mod_s_count =~ ^[0-9]{1,5}$ ]] || return 1
+        _mod_s_seen[$_mod_s_name]=1
+        _mod_s_entry_seen=()
+        local -n _mod_s_ref=$_mod_s_name
+        for ((_mod_s_i=0; _mod_s_i<10#$_mod_s_count; _mod_s_i++)); do
+            mod_snapshot_field _mod_s_key && mod_snapshot_field _mod_s_value || return 1
+            [[ -n $_mod_s_key && ! ${_mod_s_entry_seen[$_mod_s_key]+set} ]] || return 1
+            _mod_s_entry_seen[$_mod_s_key]=1
+            [[ ${_mod_s_ref@a} == *A* || $_mod_s_key =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
+            _mod_s_names+=("$_mod_s_name"); _mod_s_keys+=("$_mod_s_key"); _mod_s_values+=("$_mod_s_value")
+        done
+    done
+    ((${#_mod_s_seen[@]}==${#_mod_s_allowed[@]})) || return 1
+    for _mod_s_name in "$@"; do
+        local -n _mod_s_ref=$_mod_s_name
+        _mod_s_ref=()
+    done
+    for ((_mod_s_i=0; _mod_s_i<${#_mod_s_names[@]}; _mod_s_i++)); do
+        local -n _mod_s_ref=${_mod_s_names[_mod_s_i]}
+        _mod_s_key=${_mod_s_keys[_mod_s_i]}
+        _mod_s_ref[$_mod_s_key]=${_mod_s_values[_mod_s_i]}
+    done
 }

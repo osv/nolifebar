@@ -23,6 +23,7 @@ make test                   # Run all tests (bash script tests)
 make test-01-functions      # Run only functions test
 make test-02-replacer       # Run only replacer test
 make test-nolifebar-fn-xft  # Test font functionality
+make test-07-nvidia         # NVIDIA CSV, event transport and real dzen2 renderer
 ```
 
 ### Testing Install Target
@@ -116,12 +117,31 @@ helpers already meet them:
   Test partial records, slow consumers, clicks under load and child cleanup when
   changing the transport; use the existing module-loop regression suite.
 
-Known current costs: snapshot decoding and several CSV/drawing helpers use
-here-strings; render redirections duplicate/restore FDs; `read_sleep` creates one
-short-lived helper on first use; some inherited FDs remain redundant. Treat these
-as optimization debt, not justification for adding the same overhead. Older
-modules may use direct FIFO writes or legacy wait/publish helpers; new modules
-should follow the event API.
+All 15 shipped modules use the event API. Renderers print complete frames to
+stdout, never to a FIFO or a result variable (CAVA's explicitly supported legacy
+stream adapter is the exception to the frame callback shape). Diagnostics go to
+stderr. Preserve config/backend precedence and init hooks when changing this.
+
+Use `mod_collect_wait seconds` in snapshot collectors and `mod_set_timer ms` in
+worker event hooks (`0` disables). `mod_events 0 idle` is for static clickable
+modules. Network registers auxiliary snapshot collectors with
+`mod_collectors_init` / `mod_register_collector`; each has a separate wait channel,
+and the primary collector merges values via `mod_collect_on_aux` before its next
+wait completes. Unexpected source EOF stops the module without restarting it.
+
+Snapshots use byte-length fields, stable builtin dictionary sorting and atomic
+validation before assignment. Install `events` and the broker together; the wire
+format is private. Repeated source snapshots are suppressed by default against
+the last delivered value; `c_deduplicate_data=0` disables this, but not coalescing.
+Output deduplication must account for displayed, partial and pending frames.
+
+Run `test/perf-module-loop.py` with and without `--snapshot` against both built
+checkouts for changes to the transport. It reports ptrace restrictions explicitly.
+See README for the 2026-09-24 comparison with `22f148c`: the new steady transport
+has no process creation, temporary pipes/files, opens, dup or close operations.
+Bash `read` still uses `fcntl`, and supervision uses `wait4`; kernel source reads,
+SSID queries, initialization and user-triggered popups are separate costs. Legacy
+external-module helpers retain their old costs and are not the event API.
 
 ### Build System
 
