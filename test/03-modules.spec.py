@@ -38,7 +38,7 @@ class Modules(unittest.TestCase):
         self.env = dict(os.environ, MODULE_CORE_DIR=str(CORE),
                         RESOURCE_FILE=str(self.config), TMP_DIR=str(self.path),
                         FIFO_FILE=str(self.path / 'output'), CFG_BACKEND='dzen2',
-                        PATH=str(self.bin) + os.pathsep + os.environ['PATH'])
+                        PATH=str(self.bin) + os.pathsep + str(ROOT / 'bin') + os.pathsep + os.environ['PATH'])
 
     def command(self, name, body):
         p = self.bin / name
@@ -157,10 +157,10 @@ exit 13
 c_dzen2_show_short_metric=1
 c_visible_metrics_short=()
 c_visible_metrics_long=()
-mod_draw_dzen2_log_scaled_bar() { printf -v "$1" '%s' history; }
+mod_draw_dzen2_log_scaled_bar() { printf -v "$1" 'history-%s' "$c_dzen2_show_short_metric"; }
 draw_fn=mod_draw_dzen2
 mod_draw
-while :; do read_sleep .05; done
+while :; do mod_wait .05 mod_draw; done
 '''
         p = subprocess.Popen(['bash', '-c', code], env=self.env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
@@ -170,15 +170,23 @@ while :; do read_sleep .05; done
             self.assertEqual(re.findall(r'kill -SIGUSR[12] (\d+)', drawing), [str(p.pid)] * 2)
             for sig, expected in ((signal.SIGUSR1, 0), (signal.SIGUSR2, 1), (signal.SIGUSR2, 0)):
                 p.send_signal(sig)
-                self.assertTrue(select.select([p.stdout], [], [], 3)[0], 'missing click response')
-                self.assertEqual(p.stdout.readline().strip(),
+                self.assertTrue(select.select([p.stderr], [], [], 3)[0], 'missing click response')
+                self.assertEqual(p.stderr.readline().strip(),
                                  f'Signal received: c_dzen2_show_short_metric={expected}')
+                deadline = time.monotonic() + 2
+                frame = Path(self.env['FIFO_FILE'])
+                while time.monotonic() < deadline:
+                    if frame.exists() and f'history-{expected}' in frame.read_text():
+                        break
+                    time.sleep(.01)
+                else:
+                    self.fail('click did not produce a frame in the main loop')
                 self.assertIsNone(p.poll())
         finally:
             p.terminate()
             p.communicate(timeout=3)
 
-    def test_parallel_redraws_do_not_interleave_large_records(self):
+    def test_click_during_large_frame_is_redrawn_by_main_process(self):
         fifo = Path(self.env['FIFO_FILE'])
         os.mkfifo(fifo)
         fd = os.open(fifo, os.O_RDWR)
@@ -186,26 +194,155 @@ while :; do read_sleep .05; done
         with captured.open('wb') as out:
             reader = subprocess.Popen(['cat'], stdin=fd, stdout=out)
             try:
-                self.run_module('disk_io', '''
+                output = self.run_module('disk_io', '''
+c_dzen2_show_short_metric=1
+calls=0
 render() {
-    printf '%s:' "$1"
+    local mode="$c_dzen2_show_short_metric"
+    calls=$((calls + 1))
+    printf '%s:%s:' "$BASHPID" "$mode"
     printf '%05000d' 0
-    read_sleep .02
-    printf ':%s\\n' "$1"
+    if ((calls == 1)); then kill -USR1 "$$"; fi
+    printf ':%s\\n' "$mode"
 }
-mod_write render A &
-mod_write render B &
-wait
+mod_publish render
+printf 'WRITER %s CALLS %s\\n' "$$" "$calls"
 ''')
                 end = time.monotonic() + 2
-                while captured.stat().st_size < 10010 and time.monotonic() < end:
+                while captured.read_bytes().count(b'\n') < 2 and time.monotonic() < end:
                     time.sleep(.01)
             finally:
                 reader.terminate()
                 reader.wait(timeout=3)
                 os.close(fd)
-        self.assertEqual(sorted(captured.read_text().splitlines()),
-                         [f'{tag}:' + '0' * 5000 + f':{tag}' for tag in ('A', 'B')])
+        owner = re.search(r'WRITER (\d+) CALLS 2', output)
+        self.assertIsNotNone(owner, output)
+        self.assertEqual(captured.read_text().splitlines(),
+                         [f'{owner[1]}:{mode}:' + '0' * 5000 + f':{mode}' for mode in (1, 0)])
+        self.assertFalse(Path(str(fifo) + '.lock').exists())
+
+    def test_wait_handles_click_without_advancing_sampling_deadline(self):
+        out = self.run_module('disk_io', '''
+c_dzen2_show_short_metric=1
+render() { printf '%s\\n' "$c_dzen2_show_short_metric"; }
+# An already pending click must be serviced even before entering read.
+kill -USR1 "$$"
+start=${EPOCHREALTIME/./}
+mod_wait .1 render
+elapsed=$(( ${EPOCHREALTIME/./} - start ))
+[[ "$elapsed" -ge 90000 && "$elapsed" -lt 1000000 ]] || exit 11
+[[ "$g_mod_redraw_pending" == 0 ]] || exit 12
+cat "$FIFO_FILE"
+''')
+        self.assertEqual(out.splitlines()[-1], '0')
+
+    def test_cpu_redraw_uses_last_complete_sample(self):
+        self.env['CFG_BACKEND'] = 'plain'
+        out = self.run_module('cpu_bars', '''
+mod_init_vars
+g_previous_stats=('cpu 10 0 0 90 0 0 0 0 0 0')
+g_current_stats=('cpu 20 0 0 180 0 0 0 0 0 0')
+render() { printf '%s %s\\n' "$3" "$g_show_total_only"; }
+draw_fn=render
+calculate_and_print_usage
+# The next sampling interval may have a new baseline but no new final sample.
+g_previous_stats=('cpu 40 0 0 360 0 0 0 0 0 0')
+kill -USR1 "$$"
+mod_wait .01 redraw
+cat "$FIFO_FILE"
+''')
+        self.assertEqual(out.splitlines()[-2:], ['10 0', '10 1'])
+
+    def test_stream_read_preserves_partial_lines_across_clicks_and_timeouts(self):
+        code = definitions('disk_io') + '''
+c_dzen2_show_short_metric=1
+sample=initial
+render() { printf '%s|%s\\n' "$sample" "$c_dzen2_show_short_metric"; }
+while mod_read_line record render; do
+    sample="$record"
+    mod_publish render
+done
+printf 'EOF\\n'
+'''
+        p = subprocess.Popen(['bash', '-c', code], env=self.env, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        def frame(expected):
+            end = time.monotonic() + 2
+            target = Path(self.env['FIFO_FILE'])
+            while time.monotonic() < end:
+                if target.exists() and target.read_text() == expected:
+                    return
+                time.sleep(.01)
+            self.fail(f'missing frame {expected!r}')
+        try:
+            self.assertEqual(p.stdout.readline().strip(), 'Executing Disk IO Plugin')
+            p.stdin.write('complete\n'); p.stdin.flush()
+            frame('complete|1\n')
+            p.stdin.write('part'); p.stdin.flush()
+            time.sleep(.05)
+            p.send_signal(signal.SIGUSR1)
+            frame('complete|0\n')
+            # Exercise a timeout with a still incomplete record as well.
+            time.sleep(.3)
+            p.stdin.write('ial\n'); p.stdin.flush()
+            frame('partial|0\n')
+            p.stdin.close(); p.stdin = None
+            stdout, stderr = p.communicate(timeout=2)
+            self.assertEqual(p.returncode, 0, stderr)
+            self.assertEqual(stdout, 'EOF\n')
+        finally:
+            if p.poll() is None:
+                p.terminate(); p.communicate(timeout=3)
+
+
+    def test_click_handlers_only_request_redraw(self):
+        for name in ('disk_io', 'network', 'nvidia', 'cpu_bars'):
+            with self.subTest(module=name):
+                self.run_module(name, '''
+mod_init_vars
+mod_draw() { exit 90; }
+update() { exit 91; }
+kill -USR1 "$$"
+[[ "$g_mod_redraw_pending" == 1 && ! -e "$FIFO_FILE" ]] || exit 92
+''')
+
+    def test_nvidia_idle_click_keeps_collector_and_latest_sample(self):
+        self.command('nvidia-smi', 'exec cat\n')
+        Path(self.env['FIFO_FILE']).touch()
+        code = definitions('nvidia') + '''
+mod_init_vars
+render() { printf '%s|%s\\n' "${g_gpu_metrics_value[power.draw]:-none}" "$g_dzen2_show_short_metric"; }
+draw_fn=render
+mod_loop
+printf 'EOF\\n'
+'''
+        p = subprocess.Popen(['bash', '-c', code], env=self.env, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        def frame(expected):
+            end = time.monotonic() + 2
+            target = Path(self.env['FIFO_FILE'])
+            while time.monotonic() < end:
+                if target.exists() and target.read_text().endswith(expected):
+                    return
+                time.sleep(.01)
+            self.fail(f'missing GPU frame {expected!r}')
+        try:
+            frame('none|1\n')
+            sample = '0, Mock GPU, 10, 24.15, 100, 60, 40, 10, 50, 0, 0, 100, 200\n'
+            p.stdin.write(sample); p.stdin.flush()
+            frame('24|1\n')
+            p.send_signal(signal.SIGUSR1)
+            frame('24|0\n')
+            self.assertIsNone(p.poll())
+            p.stdin.write(sample.replace('24.15', '31.25')); p.stdin.flush()
+            frame('31|0\n')
+            p.stdin.close(); p.stdin = None
+            stdout, stderr = p.communicate(timeout=3)
+            self.assertEqual(p.returncode, 1, stderr)
+            self.assertIn('no restart', stderr)
+        finally:
+            if p.poll() is None:
+                p.terminate(); p.communicate(timeout=3)
 
     def test_cava_range_and_stop_all_stages(self):
         self.env['CFG_BACKEND'] = 'plain'

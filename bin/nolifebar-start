@@ -287,7 +287,7 @@ run_and_wait_for_nolifebar() {
 log_info "SCRIPT_DIR:      $SCRIPT_DIR"
 log_info "MODULE_CORE_DIR: $MODULE_CORE_DIR"
 
-check_dependencies setsid flock
+check_dependencies setsid
 
 trap cleanup_on_exit EXIT INT TERM
 

@@ -211,8 +211,8 @@ EOS
 
 dzen2_toggle_short_metric() {
     c_dzen2_show_short_metric=$((c_dzen2_show_short_metric ? 0 : 1))
-    printf "Signal received: c_dzen2_show_short_metric=%s\n" "$c_dzen2_show_short_metric"
-    mod_write mod_draw &   # Update immediately
+    printf "Signal received: c_dzen2_show_short_metric=%s\n" "$c_dzen2_show_short_metric" >&2
+    mod_request_redraw
 }
 
 trap dzen2_toggle_short_metric SIGUSR1
@@ -284,18 +284,14 @@ run_wifi_ssid_monitor_cmd() {
     printf "Starting iwevent cmd (wifi event monitor)\n"
 
     iwgetid -r ${c_monitor_ssid_interface:+$c_monitor_ssid_interface} > "$file_name"
-    while true; do
-        iwevent 2>/dev/null \
-            | grep --line-buffered 'New Access Point/Cell address' \
-            | while read -r line; do
-            read_sleep 2 # some delay before fetch ssid
+    iwevent 2>/dev/null \
+        | grep --line-buffered 'New Access Point/Cell address' \
+        | while read -r line; do
+            read_sleep 2 # Allow the new connection to settle.
             iwgetid -r ${c_monitor_ssid_interface:+$c_monitor_ssid_interface} > "$file_name"
         done
+    echo 'Wifi event collector ended; no restart' >&2
 
-        local delay=30
-        printf "Poll wifi event failure, restarting iwevent cmd in %ss\n" "$delay"
-        read_sleep "$delay"
-    done
 }
 
 run_ping_cmd() {
@@ -305,28 +301,16 @@ run_ping_cmd() {
     if ((c_ping_interval <= 0)); then return; fi
 
     printf "Starting ping cmd\n. Interval: %ss\n. Host: %s\n" "$c_ping_interval" "$c_ping_host"
-    while true; do
-
-        ping "$c_ping_host" \
-            -i "$c_ping_interval" \
-            "${c_ping_params[@]}" \
-            | while read -r line; do
-            # Extract the part after "time="
+    ping "$c_ping_host" -i "$c_ping_interval" "${c_ping_params[@]}" \
+        | while read -r line; do
             ping_time="${line#*time=}"
-            # Extract the part before "." to get just the number, eg. 12.3 ms
             ping_time="${ping_time%%.*}"
-            # Extract the part before " " to get just the number, e.g 12 ms
             ping_time="${ping_time%% *}"
-            # Truncate the file and write the line
             printf "%s\n" "$ping_time" > "$file_name"
         done
+    printf "%s\n" "--" > "$file_name"
+    echo 'Ping collector ended; no restart' >&2
 
-        local delay=30
-        printf "Ping failed, restarting ping cmd in %ss\n" "$delay"
-        # network failure? lets sleep for some time and try again
-        printf "%s\n" "--" > "$file_name"
-        read_sleep "$delay"
-    done
 }
 
 # Function to get network data in KB, returns (received transmitted)
@@ -372,21 +356,29 @@ cleanup() {
 
 trap "cleanup" EXIT
 
-mod_loop() {
+mod_collect() {
     local initial_rx=0
     local initial_tx=0
 
     local ping_value_file="$TMP_DIR/network_ping_value"
-    run_ping_cmd "$ping_value_file" & # Run in background ping command
+    run_ping_cmd "$ping_value_file" >&2 & # Run in background ping command
     global_subshell_ping_pid=$!
 
     local wifi_ssid_value_file="$TMP_DIR/network_ssid_value"
-    run_wifi_ssid_monitor_cmd "$wifi_ssid_value_file" & # run in background monitor for ssid change
+    run_wifi_ssid_monitor_cmd "$wifi_ssid_value_file" >&2 & # run in background monitor for ssid change
     global_subshell_ssid_pid=$!
 
     get_network_data initial_rx initial_tx
 
     while true; do
+        if ((c_ping_interval > 0)) && ! kill -0 "$global_subshell_ping_pid" 2>/dev/null; then
+            echo 'Ping collector stopped; network module stopped' >&2
+            return 1
+        fi
+        if ((c_monitor_ssid_enable)) && ! kill -0 "$global_subshell_ssid_pid" 2>/dev/null; then
+            echo 'Wifi collector stopped; network module stopped' >&2
+            return 1
+        fi
         local current_rx=0
         local current_tx=0
         get_network_data current_rx current_tx
@@ -472,9 +464,17 @@ mod_loop() {
         update_threshold g_metric_alerts g_metric_values c_metric_alert_treshold
         apply_dictionary_value_format g_metric_formatted g_metric_values c_metric_fmt
 
-        mod_write mod_draw
+        mod_snapshot_emit g_metric_values g_metric_formatted g_metric_alerts g_rx_history_values g_tx_history_values g_rx_history_60 g_tx_history_60
         read_sleep "$c_interval"
     done
 }
+
+mod_on_data() {
+    mod_snapshot_read "$1" g_metric_values g_metric_formatted g_metric_alerts g_rx_history_values g_tx_history_values g_rx_history_60 g_tx_history_60
+}
+mod_on_action() {
+    if [[ $1 == 1 ]]; then dzen2_toggle_short_metric; else dzen2_show_popup & fi
+}
+mod_loop() { mod_events 0 snapshot; }
 
 mod_run

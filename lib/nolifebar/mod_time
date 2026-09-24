@@ -76,18 +76,29 @@ handle_toggle_short() {
 trap 'handle_toggle_short' SIGUSR1
 trap 'dzen2_show_popup&' SIGUSR2
 
-mod_loop() {
-    while true; do
-        if ((g_show_short == 0)); then
-            mod_draw "%(%H:%M)T" > "$FIFO_FILE"
-            read_sleep 1
-        else
-            mod_draw '%(%Y-%m-%d %H:%M %S)T' > "$FIFO_FILE"
-            read_sleep 0.5
-            mod_draw '%(%Y-%m-%d %H:%M:%S)T' > "$FIFO_FILE"
-            read_sleep 0.5
-        fi
-    done
+g_time_phase=0
+mod_on_action() {
+    if [[ $1 == 1 ]]; then
+        handle_toggle_short >&2
+        g_time_phase=0
+    else
+        dzen2_show_popup &
+    fi
 }
+mod_on_tick() {
+    g_time_phase=$((1 - g_time_phase))
+    if ((g_show_short == 0 && g_time_phase)); then g_time_skip=1; fi
+}
+mod_render() {
+    if [[ ${g_time_skip:-0} == 1 ]]; then g_time_skip=0; return 0; fi
+    if ((g_show_short == 0)); then
+        mod_draw "%(%H:%M)T"
+    elif ((g_time_phase)); then
+        mod_draw '%(%Y-%m-%d %H:%M %S)T'
+    else
+        mod_draw '%(%Y-%m-%d %H:%M:%S)T'
+    fi
+}
+mod_loop() { mod_events 500 timer; }
 
 mod_run

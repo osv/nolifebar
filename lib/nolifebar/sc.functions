@@ -18,33 +18,41 @@ mod_init_dzen2_vars() {
     c_additional_bar_params=()
 }
 
+# Frame renderers receive a normalized comma-separated sample.
+mod_draw_frame_dzen2() {
+    local line=$1 out=''
+    dzen2_draw_h_stacked_bars out \
+        "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
+        -bar_width 1 -bar_padding 1 -bottom_margin "$c_padding" \
+        "${g_sc_base_dzen2_bar_params[@]}" "${c_additional_bar_params[@]}" \
+        -stacks 1 -height "$c_height" -max_value "$c_height" -values "$line"
+    printf "^ca(3, kill -SIGUSR2 $$)^ca(1, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$out"
+}
+
+# Compatibility for existing callers and stream renderers in configuration.
 mod_draw_dzen2() {
-  local last_line=""
+    local line last_line=''
     while IFS= read -r line; do
-        if [ "$last_line" == "$line" ]; then
-            continue
-        fi
-        last_line="$line"
-        local out=""
-        dzen2_draw_h_stacked_bars out \
-            "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
-            -bar_width 1 \
-            -bar_padding 1 \
-            -bottom_margin "$c_padding" \
-            "${g_sc_base_dzen2_bar_params[@]}" \
-            "${c_additional_bar_params[@]}" \
-            -stacks 1 \
-            -height "$c_height" \
-            -max_value "$c_height" \
-            -values "$line"
-        printf "^ca(3, kill -SIGUSR2 $$)^ca(1, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$out"
+        [[ $line != "$last_line" ]] || continue
+        last_line=$line
+        mod_draw_frame_dzen2 "$line"
     done
 }
 
 sc_start_cava() {
-    echo "Starting Cava."
+    echo "Starting Cava." >&2
+    # Delimit any interrupted sample from a previous explicit stop/start.
+    if [[ ${g_sc_event_source:-0} == 1 ]]; then printf '\n'; fi
 
-    "$c_fn_create_file" "$g_config_file" # Create config file for cava
+    "$c_fn_create_file" "$g_config_file" >&2 || return $? # Create config file for cava
+
+    if [[ ${g_sc_frame_mode:-0} == 1 ]]; then
+        cava -p "$g_config_file" &
+        CAVA_SOURCE_PID=$!
+        CAVA_PID=$CAVA_SOURCE_PID
+        CAVA_FILTER_PID=''
+        return
+    fi
 
     # Track every stage, rather than only the last process in a pipeline.
     local cava_fd filter_fd
@@ -62,15 +70,15 @@ sc_stop_cava() {
     if [[ -n "$CAVA_PID" ]]; then
         local pid
         for pid in "$CAVA_SOURCE_PID" "$CAVA_FILTER_PID" "$CAVA_PID"; do
-            kill "$pid" 2>/dev/null || true
+            [[ -z $pid ]] || mod_stop_tree "$pid"
         done
         for pid in "$CAVA_SOURCE_PID" "$CAVA_FILTER_PID" "$CAVA_PID"; do
-            wait "$pid" 2>/dev/null || true
+            [[ -z $pid ]] || wait "$pid" 2>/dev/null || true
         done
         CAVA_SOURCE_PID=""
         CAVA_FILTER_PID=""
         CAVA_PID=""
-        echo "Stopped Cava."
+        echo "Stopped Cava." >&2
     fi
 }
 
@@ -78,22 +86,102 @@ handle_sigusr2() {
     if [[ -n "$CAVA_PID" ]]; then
         sc_stop_cava
     else
-        sc_start_cava
+        sc_start_cava || exit $?
     fi
 }
 
+sc_select_renderer() {
+    local prefix candidate
+    g_sc_frame_mode=0
+    for prefix in "${MOD_NAME}_draw" mod_draw; do
+        for candidate in "${prefix}_frame_${CFG_BACKEND}" "${prefix}_${CFG_BACKEND}" \
+                         "${prefix}_frame" "$prefix"; do
+            [[ $candidate != mod_draw ]] || continue
+            if declare -F "$candidate" >/dev/null; then
+                draw_fn=$candidate
+                [[ $candidate != *'_frame' && $candidate != *"_frame_${CFG_BACKEND}" ]] || g_sc_frame_mode=1
+                return
+            fi
+        done
+    done
+    for candidate in mod_draw_frame_default mod_draw_default; do
+        if declare -F "$candidate" >/dev/null; then
+            draw_fn=$candidate
+            [[ $candidate != mod_draw_frame_default ]] || g_sc_frame_mode=1
+            return
+        fi
+    done
+    return 1
+}
+
+sc_apply_control() {
+    if [[ $1 == 1 ]]; then
+        sc_stop_cava
+    elif [[ -z $CAVA_PID ]]; then
+        sc_start_cava || return $?
+    fi
+}
+
+mod_collect() {
+    # Control bytes survive a notification arriving just before a wait. Signals
+    # only interrupt wait; the desired state is read from the persistent pipe.
+    g_sc_event_source=1
+    trap 'sc_stop_cava' EXIT
+    trap 'exit 0' TERM INT
+    trap ':' USR2
+    sc_start_cava || return $?
+    local observed_pid status command
+    while true; do
+        if [[ -n $CAVA_PID ]]; then
+            observed_pid=$CAVA_PID
+            status=0
+            wait "$observed_pid" || status=$?
+            while IFS= read -r -t 0 -u "$g_sc_control_fd"; do
+                command=''
+                IFS= read -r -N 1 -u "$g_sc_control_fd" command || :
+                [[ -z $command ]] || sc_apply_control "$command" || return $?
+            done
+            if [[ $CAVA_PID == "$observed_pid" ]] && ! kill -0 "$observed_pid" 2>/dev/null; then
+                echo "CAVA worker exited ($status); no restart" >&2
+                return 1
+            fi
+        else
+            command=''
+            IFS= read -r -N 1 -u "$g_sc_control_fd" command || :
+            [[ -z $command ]] || sc_apply_control "$command" || return $?
+        fi
+    done
+}
+
+mod_on_data() {
+    ((g_sc_paused == 0)) || return 0
+    if ((g_sc_frame_mode)); then
+        g_sc_sample=${1%;}
+        g_sc_sample=${g_sc_sample//;/,}
+    else
+        g_sc_sample=$1
+    fi
+}
+mod_on_action() {
+    g_sc_paused=$((1 - g_sc_paused))
+    g_mod_discard_pending=$g_sc_paused
+    printf '%s' "$g_sc_paused" >&"$g_sc_control_fd" || return 1
+    kill -USR2 "$g_mod_source_pid" 2>/dev/null || return 1
+}
+mod_render() {
+    [[ -n $g_sc_sample ]] || return 0
+    if ((g_sc_frame_mode)); then
+        mod_draw "$g_sc_sample"
+    else
+        printf '%s\n' "$g_sc_sample"
+    fi
+}
 sc_run_cava_and_print_to_file() {
-    local config_file="$1"
-    local fifofile="$2"
-
-    g_config_file="$config_file"
-    g_fifo="$fifofile"
-    CAVA_PID=""
-
-    trap 'handle_sigusr2' SIGUSR2
-    trap 'sc_stop_cava; exit' EXIT
-
-    sc_start_cava
-
-    sleep_forever
+    g_config_file=$1
+    g_fifo=/dev/stdout
+    g_sc_paused=0
+    g_sc_sample=''
+    exec {g_sc_control_fd}<> <(:)
+    sc_select_renderer || return 1
+    mod_events
 }

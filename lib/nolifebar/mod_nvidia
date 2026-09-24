@@ -182,26 +182,30 @@ mod_draw_dzen2() {
 
 dzen2_toggle_short_metric() {
     g_dzen2_show_short_metric=$((g_dzen2_show_short_metric ? 0 : 1))
-    printf "Signal received: g_dzen2_show_short_metric=%s\n" "$g_dzen2_show_short_metric"
-    update &
+    printf "Signal received: g_dzen2_show_short_metric=%s\n" "$g_dzen2_show_short_metric" >&2
+    mod_request_redraw
 }
 
 trap dzen2_toggle_short_metric SIGUSR1
 trap 'dzen2_show_popup&' SIGUSR2
 
 update() {
-    mod_write mod_draw
+    mod_publish mod_draw
 }
 
-mod_loop() {
-    # blank state
-    update
+mod_collect() {
+    # Select the GPU in the producer, before latest-record coalescing.
+    exec nvidia-smi -i "$c_gpu_index" -l "$c_interval" \
+        --query-gpu=index,name,fan.speed,power.draw,memory.total,memory.free,memory.used,utilization.gpu,temperature.gpu,utilization.decoder,utilization.encoder,clocks.current.graphics,clocks.current.memory \
+        --format=csv,noheader,nounits
+}
 
-    while IFS=, read -r index name fan_speed power_draw memory_total \
-        memory_free memory_used gpu_utilization temperature \
-        decoder encoder clocks_graphics clocks_memory
-    do
-        if ((index != c_gpu_index)); then continue; fi
+mod_on_data() {
+    local line=${1//, /,}
+        IFS=, read -r index name fan_speed power_draw memory_total \
+            memory_free memory_used gpu_utilization temperature \
+            decoder encoder clocks_graphics clocks_memory <<< "$line"
+        if ((index != c_gpu_index)); then return 0; fi
         power_draw="${power_draw%%.*}" # to integer: 24.15 -> 24
 
         g_gpu_metrics_value["name"]="$name"
@@ -219,11 +223,10 @@ mod_loop() {
 
         apply_dictionary_value_format g_gpu_metrics_formatted g_gpu_metrics_value c_gpu_metrics_fmt
         update_threshold g_alerts g_gpu_metrics_value c_gpu_metrics_alert_treshold
-        update
-    done < <(nvidia-smi -l "$c_interval" \
-        --query-gpu=index,name,fan.speed,power.draw,memory.total,memory.free,memory.used,utilization.gpu,temperature.gpu,utilization.decoder,utilization.encoder,clocks.current.graphics,clocks.current.memory \
-        --format=csv,noheader,nounits \
-        | sed --unbuffered 's/, /,/g')
 }
+mod_on_action() {
+    if [[ $1 == 1 ]]; then dzen2_toggle_short_metric; else dzen2_show_popup & fi
+}
+mod_loop() { mod_events; }
 
 mod_run

@@ -1,11 +1,11 @@
 SUBDIRS = bin lib/nolifebar share/nolifebar
 
-.PHONY: test test-01-functions test-02-replacer test-03-modules test-04-multiplexer test-05-launcher
+.PHONY: test test-01-functions test-02-replacer test-03-modules test-04-multiplexer test-05-launcher test-06-module-loop
 
-test: test-01-functions test-02-replacer test-03-modules test-04-multiplexer test-05-launcher
+test: test-01-functions test-02-replacer test-03-modules test-04-multiplexer test-05-launcher test-06-module-loop
 
 EXTRA_DIST = test/01-functions.spec.bash test/02-replacer.spec.bash \
-             test/03-modules.spec.py test/04-multiplexer.spec.py test/05-launcher.spec.py
+             test/03-modules.spec.py test/04-multiplexer.spec.py test/05-launcher.spec.py test/06-module-loop.spec.py
 
 test-01-functions:
 	@echo "---> Running tests for lib/functions"
@@ -16,6 +16,7 @@ test-02-replacer:
 	./test/02-replacer.spec.bash
 
 test-03-modules:
+	$(MAKE) -C bin nolifebar-module-loop
 	python3 $(srcdir)/test/03-modules.spec.py
 
 test-04-multiplexer:
@@ -23,8 +24,12 @@ test-04-multiplexer:
 	MULTIPLEXER_BIN="$(abs_builddir)/bin/nolifebar-multiplexer" python3 $(srcdir)/test/04-multiplexer.spec.py
 
 test-05-launcher:
-	$(MAKE) -C bin nolifebar-multiplexer nolifebar-replacer
+	$(MAKE) -C bin nolifebar-multiplexer nolifebar-replacer nolifebar-module-loop
 	python3 $(srcdir)/test/05-launcher.spec.py
 
 test-nolifebar-fn-xft:
 	$(MAKE) -C bin test-nolifebar-fn-xft
+
+test-06-module-loop:
+	$(MAKE) -C bin nolifebar-module-loop
+	MODULE_LOOP_BIN="$(abs_builddir)/bin/nolifebar-module-loop" python3 $(srcdir)/test/06-module-loop.spec.py

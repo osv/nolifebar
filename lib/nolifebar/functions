@@ -86,7 +86,9 @@ mod_run() {
         done
     done
 
-    if declare -f "${MOD_NAME}_draw_${CFG_BACKEND}" > /dev/null; then
+    if declare -F sc_select_renderer >/dev/null; then
+        sc_select_renderer || { echo "No CAVA renderer for $CFG_BACKEND" >&2; exit 1; }
+    elif declare -f "${MOD_NAME}_draw_${CFG_BACKEND}" > /dev/null; then
         draw_fn="${MOD_NAME}_draw_${CFG_BACKEND}"
     elif declare -f "${MOD_NAME}_draw" > /dev/null; then
         draw_fn="${MOD_NAME}_draw"
@@ -114,20 +116,65 @@ mod_draw() {
     "$draw_fn" "$@"
 }
 
-# Serialize a module's periodic and signal-triggered writers. In particular,
-# records larger than PIPE_BUF must not interleave in the same FIFO.
-mod_write() {
-    local output_lock output_status
-    exec {output_lock}> "${FIFO_FILE}.lock" || return
-    if ! flock -x "$output_lock"; then
-        exec {output_lock}>&-
-        return 1
+# Click handlers only request work; the module's main loop owns FIFO writes.
+g_mod_redraw_pending=0
+
+mod_request_redraw() {
+    g_mod_redraw_pending=1
+}
+
+mod_publish() {
+    local publish_status
+    while true; do
+        g_mod_redraw_pending=0
+        "$@" > "$FIFO_FILE"
+        publish_status=$?
+        if ((publish_status != 0)); then return "$publish_status"; fi
+        # A click during rendering is serviced after the current frame ends.
+        if (( ! g_mod_redraw_pending )); then break; fi
+    done
+}
+
+# Keep the sampling deadline when clicks interrupt the wait. All arithmetic,
+# waiting and redraw dispatch use Bash builtins, without per-frame processes.
+mod_wait() {
+    local seconds="${1%%.*}" fraction=0
+    if [[ "$1" == *.* ]]; then
+        fraction="${1#*.}000000"
+        fraction="${fraction:0:6}"
     fi
-    "$@" > "$FIFO_FILE"
-    output_status=$?
-    flock -u "$output_lock"
-    exec {output_lock}>&-
-    return "$output_status"
+    shift
+    local deadline=$(( ${EPOCHREALTIME/./} + 10#${seconds:-0} * 1000000 + 10#$fraction ))
+    local remaining timeout
+    while true; do
+        if (( g_mod_redraw_pending )); then mod_publish "$@"; fi
+        remaining=$((deadline - ${EPOCHREALTIME/./}))
+        if ((remaining <= 0)); then break; fi
+        # Bound the check/read race if a signal arrives just before read starts.
+        if ((remaining > 250000)); then remaining=250000; fi
+        printf -v timeout '0.%06d' "$remaining"
+        read_sleep "$timeout"
+    done
+}
+
+# Read a streaming collector without losing partial lines on signals/timeouts.
+# Redraws use the last complete sample and never run inside the signal handler.
+mod_read_line() {
+    local -n _mod_line_result="$1"
+    shift
+    local _mod_buffer="" _mod_chunk _mod_status
+    while true; do
+        if (( g_mod_redraw_pending )); then mod_publish "$@"; fi
+        _mod_chunk=""
+        if IFS= read -r -t 0.25 _mod_chunk; then
+            _mod_line_result="$_mod_buffer$_mod_chunk"
+            return 0
+        else
+            _mod_status=$?
+        fi
+        _mod_buffer+="$_mod_chunk"
+        if ((_mod_status <= 128)); then return 1; fi
+    done
 }
 
 # https://blog.dhampir.no/content/sleeping-without-a-subprocess-in-bash-and-how-to-sleep-forever
@@ -922,3 +969,6 @@ dzen2_draw_flags() {
     res+="^ib()^p()^p(3)^fg()^bg()^fn($fn_main)" # 3px - margin
     eval "$ref_var=\"$res\""
 }
+
+# Shared event transport; legacy module helpers above remain available.
+source "$MODULE_CORE_DIR/events"

@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# Private transport: length-prefixed events, NUL-delimited replies; one callback at a time.
+# Public hooks: mod_collect, mod_on_data, mod_on_action, mod_on_tick,
+# mod_render. Call mod_events [interval_ms] [line|snapshot|timer].
+
+# Only used at shutdown, never on the update path. Stop descendants before
+# their parents, including external programs started by shell callbacks.
+mod_stop_tree() {
+    local pid=$1 child children=''
+    [[ $pid =~ ^[0-9]+$ ]] || return 0
+    if [[ -r /proc/$pid/task/$pid/children ]]; then
+        { read -r children < "/proc/$pid/task/$pid/children"; } 2>/dev/null || :
+        for child in $children; do mod_stop_tree "$child"; done
+    fi
+    kill -TERM "$pid" 2>/dev/null || :
+    kill -KILL "$pid" 2>/dev/null || :
+}
+
+mod_collector_cleanup() {
+    local children='' child
+    if [[ -r /proc/$BASHPID/task/$BASHPID/children ]]; then
+        { read -r children < "/proc/$BASHPID/task/$BASHPID/children"; } 2>/dev/null || :
+        for child in $children; do
+            mod_stop_tree "$child"
+            wait "$child" 2>/dev/null || :
+        done
+    fi
+}
+
+# read can be interrupted even after consuming the final byte. Count bytes
+# rather than trusting its exit status to indicate message completion. Use the
+# C locale only inside this helper, preserving callback/date locale settings.
+mod_event_read_bytes() {
+    local LC_ALL=C _mod_read_target=$1 _mod_read_length=$2
+    local _mod_read_buffer='' _mod_read_chunk _mod_read_status
+    while (( ${#_mod_read_buffer} < _mod_read_length )); do
+        _mod_read_chunk=''
+        _mod_read_status=0
+        IFS= read -r -N "$((_mod_read_length - ${#_mod_read_buffer}))" \
+            -u "$g_mod_event_fd" _mod_read_chunk || _mod_read_status=$?
+        _mod_read_buffer+=$_mod_read_chunk
+        if (( ${#_mod_read_buffer} < _mod_read_length && _mod_read_status > 0 && _mod_read_status <= 128 )); then
+            return 1
+        fi
+    done
+    printf -v "$_mod_read_target" '%s' "$_mod_read_buffer"
+}
+
+mod_event_dispatch() {
+    local _mod_length _mod_event=''
+    while true; do
+        if ! mod_event_read_bytes _mod_length 8; then
+            echo 'Module event broker closed unexpectedly' >&2
+            return 1
+        fi
+        if [[ ! $_mod_length =~ ^[0-9]{8}$ ]] || ((10#$_mod_length < 1 || 10#$_mod_length > 65537)); then
+            echo 'Invalid module event length' >&2
+            return 1
+        fi
+        mod_event_read_bytes _mod_event "$((10#$_mod_length))" || return 1
+        case ${_mod_event:0:1} in
+            R) : ;;
+            D) mod_on_data "${_mod_event:1}" || return $? ;;
+            1|2) mod_on_action "${_mod_event:0:1}" || return $? ;;
+            T) mod_on_tick || return $? ;;
+            E)
+                printf 'F\0' >&"$g_mod_reply_fd"
+                echo 'Module collector ended; module stopped (no restart)' >&2
+                return 1 ;;
+            *) echo 'Invalid module event' >&2; return 1 ;;
+        esac
+        if [[ ${g_mod_discard_pending:-0} == 1 ]]; then
+            printf 'X' >&"$g_mod_reply_fd"
+            g_mod_discard_pending=0
+        else
+            printf 'F' >&"$g_mod_reply_fd"
+        fi
+        # No command substitution or process per frame; renderer retains state.
+        mod_render >&"$g_mod_reply_fd" || return $?
+        printf '\0' >&"$g_mod_reply_fd" || return 1
+        _mod_event=''
+    done
+}
+
+mod_events() {
+    check_dependencies nolifebar-module-loop
+    local _mod_interval=${1:-0} _mod_mode=${2:-line}
+    local _mod_source_fd _mod_source_pid='' _mod_log_fd _mod_worker_pid
+    local -a _mod_options=(--output "$FIFO_FILE" --interval-ms "$_mod_interval")
+    if [[ ! $_mod_interval =~ ^[0-9]{1,10}$ ]] || ((10#$_mod_interval > 2147483647)) ||
+       [[ $_mod_mode != line && $_mod_mode != snapshot && $_mod_mode != timer ]] ||
+       { [[ $_mod_mode == timer ]] && ((10#$_mod_interval == 0)); }; then
+        echo 'Invalid mod_events interval or source mode' >&2
+        return 2
+    fi
+    exec {_mod_log_fd}>&1
+    if [[ $_mod_mode != timer ]]; then
+        exec {_mod_source_fd}< <(
+            trap - USR1 USR2
+            trap 'exit 0' TERM INT
+            trap mod_collector_cleanup EXIT
+            mod_collect
+        )
+        _mod_source_pid=$!
+        _mod_options+=(--source-fd "$_mod_source_fd" --source-pid "$_mod_source_pid")
+        [[ $_mod_mode != snapshot ]] || _mod_options+=(--nul-source)
+    fi
+    # $$ deliberately stays the original shell PID in this subshell. The
+    # original shell execs the broker below, so existing click bindings target C.
+    coproc MOD_WORKER {
+        trap - USR1 USR2
+        trap 'exit 0' TERM INT
+        trap mod_collector_cleanup EXIT
+        exec {g_mod_reply_fd}>&1
+        exec {g_mod_event_fd}<&0
+        exec 1>&"$_mod_log_fd"
+        exec {_mod_log_fd}>&-
+        [[ $_mod_mode == timer ]] || exec {_mod_source_fd}<&-
+        g_mod_source_pid=$_mod_source_pid
+        mod_event_dispatch
+    }
+    _mod_worker_pid=$MOD_WORKER_PID
+    # Once exec succeeds, C supervises both persistent children. Bash no longer
+    # forwards signals or blocks between noticing an action and entering read.
+    trap - EXIT USR1 USR2 TERM INT
+    exec nolifebar-module-loop "${_mod_options[@]}" --worker-pid "$_mod_worker_pid" \
+        <&"${MOD_WORKER[0]}" >&"${MOD_WORKER[1]}"
+}
+
+mod_render() { mod_draw; }
+mod_on_tick() { :; }
+mod_on_action() { :; }
+
+# Structured snapshots preserve arrays and dictionaries without shell code or
+# eval. Only explicitly listed destination variables may be assigned.
+mod_snapshot_emit() {
+    local _mod_snapshot_name _mod_snapshot_key _mod_snapshot_value
+    for _mod_snapshot_name in "$@"; do
+        local -n _mod_snapshot_ref=$_mod_snapshot_name
+        for _mod_snapshot_key in "${!_mod_snapshot_ref[@]}"; do
+            _mod_snapshot_value=${_mod_snapshot_ref[$_mod_snapshot_key]}
+            _mod_snapshot_value=${_mod_snapshot_value//'%'/'%25'}
+            _mod_snapshot_value=${_mod_snapshot_value//$'\t'/'%09'}
+            _mod_snapshot_value=${_mod_snapshot_value//$'\n'/'%0A'}
+            _mod_snapshot_value=${_mod_snapshot_value//$'\r'/'%0D'}
+            printf '%s\t%s\t%s\n' "$_mod_snapshot_name" "$_mod_snapshot_key" "$_mod_snapshot_value"
+        done
+    done
+    printf '\0'
+}
+
+mod_snapshot_read() {
+    local _mod_snapshot_payload=$1 _mod_snapshot_name _mod_snapshot_key _mod_snapshot_value
+    local -A _mod_snapshot_names=()
+    shift
+    for _mod_snapshot_name in "$@"; do
+        local -n _mod_snapshot_ref=$_mod_snapshot_name
+        _mod_snapshot_ref=()
+        _mod_snapshot_names[$_mod_snapshot_name]=1
+    done
+    while IFS=$'\t' read -r _mod_snapshot_name _mod_snapshot_key _mod_snapshot_value; do
+        [[ -n $_mod_snapshot_name ]] || continue
+        [[ ${_mod_snapshot_names[$_mod_snapshot_name]:-0} == 1 ]] || return 1
+        # Known module keys are simple identifiers or nonnegative array indices.
+        [[ $_mod_snapshot_key =~ ^[a-zA-Z0-9_.]+$ ]] || return 1
+        local -n _mod_snapshot_ref=$_mod_snapshot_name
+        [[ ${_mod_snapshot_ref@a} == *A* || $_mod_snapshot_key =~ ^[0-9]+$ ]] || return 1
+        _mod_snapshot_value=${_mod_snapshot_value//'%0D'/$'\r'}
+        _mod_snapshot_value=${_mod_snapshot_value//'%0A'/$'\n'}
+        _mod_snapshot_value=${_mod_snapshot_value//'%09'/$'\t'}
+        _mod_snapshot_value=${_mod_snapshot_value//'%25'/'%'}
+        _mod_snapshot_ref[$_mod_snapshot_key]=$_mod_snapshot_value
+    done <<< "$_mod_snapshot_payload"
+}

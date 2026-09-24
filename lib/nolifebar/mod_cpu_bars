@@ -32,6 +32,7 @@ mod_init_vars() {
 
 g_show_total_only=0
 g_cpu_bar_params=""  # Cached adaptive bar parameters
+g_cpu_draw_args=()
 
 mod_draw_dzen2() {
     local total_stats_dzen="$1"
@@ -66,9 +67,9 @@ mod_draw_dzen2() {
 }
 
 toggle_cpu_view() {
-  echo "Signal received: g_show_total_only=${g_show_total_only}"
+  echo "Signal received: g_show_total_only=${g_show_total_only}" >&2
   g_show_total_only=$((g_show_total_only ? 0 : 1))
-  update &
+  mod_request_redraw
 }
 
 dzen2_show_popup() {
@@ -299,21 +300,27 @@ calculate_and_print_usage() {
         fi
     fi
 
-    mod_draw \
-        "$total_stats_dzen" \
-        "$cores_stats_dzen" \
-        "$total_cpu_perc" \
-        "$total_nice_perc" \
-        "$total_user_perc" \
-        "$total_system_perc" \
-        "$total_virt_perc"
+    g_cpu_draw_args=(
+        "$total_stats_dzen" "$cores_stats_dzen" "$total_cpu_perc"
+        "$total_nice_perc" "$total_user_perc" "$total_system_perc" "$total_virt_perc"
+    )
+    if [[ ${g_mod_collecting:-0} == 1 ]]; then
+        mod_snapshot_emit g_cpu_draw_args
+    else
+        redraw
+    fi
+}
+
+redraw() {
+    # No complete CPU sample is available until the first interval finishes.
+    if (( ${#g_cpu_draw_args[@]} )); then mod_draw "${g_cpu_draw_args[@]}"; fi
 }
 
 update() {
-    mod_write calculate_and_print_usage
+    mod_publish calculate_and_print_usage
 }
 
-mod_loop() {
+mod_collect() {
     # Initialize adaptive bar parameters once at startup
     if [[ "$CFG_BACKEND" == dzen2 ]] && ((c_adaptive_bars)); then
         cpu_get_adaptive_bar_params g_cpu_bar_params \
@@ -327,14 +334,22 @@ mod_loop() {
             -freq_threshold "$c_freq_threshold"
     fi
 
+    g_mod_collecting=1
     while true; do
         declare -a g_previous_stats
         get_cpu_stats g_previous_stats
         read_sleep "$c_interval"
         declare -a g_current_stats
         get_cpu_stats g_current_stats
-        update
+        calculate_and_print_usage
     done
 }
+
+mod_on_data() { mod_snapshot_read "$1" g_cpu_draw_args; }
+mod_on_action() {
+    if [[ $1 == 1 ]]; then toggle_cpu_view; else dzen2_show_popup & fi
+}
+mod_render() { redraw; }
+mod_loop() { mod_events 0 snapshot; }
 
 mod_run

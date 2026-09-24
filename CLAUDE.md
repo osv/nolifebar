@@ -40,6 +40,7 @@ make install
 ### Core Components
 
 - **C Programs** (`src/`): Core utilities for X11 integration, multiplexing, and data processing
+  - `nolifebar-module-loop.c` - Persistent per-module event broker: signals, timers, bounded buffering and FIFO writes
   - `nolifebar-multiplexer.c` - Merges multiple named pipes and formats output
   - `nolifebar-xtitle.c` - Gets current window title
   - `nolifebar-xworkspaces.c` - Workspace status using XCB
@@ -59,13 +60,68 @@ make install
 
 ### Module System
 
-Each module must:
-1. Source `functions` and `$RESOURCE_FILE` (config)
-2. Implement `mod_init_vars()`, optional draw functions, and `mod_loop()`
-3. Call `mod_run` to start the lifecycle
-4. Write output to `$FIFO_FILE`
+New modules use the shared event API in `lib/nolifebar/events`, sourced through
+`functions`. See [Writing a module](README.md#writing-a-module) for complete,
+copyable examples and renderer precedence.
 
-Configuration is done in `cfg-top-bar.rc` where `CFG_MODULES` defines which modules to load and `MOD_*_init_vars()` functions customize behavior.
+1. Source `functions`, then `$RESOURCE_FILE`; define module functions and call
+   `mod_run` once at the end.
+2. Put defaults in `mod_init_vars`; config `MOD_<NAME>_init_vars` and backend
+   hooks override them. Prefer conventions over extra config declarations.
+3. Implement `mod_loop` using `mod_events`. For a stream, implement `mod_collect`
+   and `mod_on_data`; a timer-only module needs no collector.
+4. Render newline-terminated text to stdout through `mod_draw`/`mod_render`.
+   The broker alone writes `$FIFO_FILE`; event callbacks must not open it.
+5. Handle USR1/USR2 as `mod_on_action 1/2`, outside signal traps. Use `$$` in
+   backend click bindings: the original module PID becomes the C broker, while
+   a persistent Bash worker executes callbacks.
+
+The collector and worker have separate state. Transfer complete snapshots;
+perform delta calculations/history accumulation before publishing, because
+intermediate source records may coalesce. Render from cached state on a click.
+Renderer selection permits backend implementations in either the module or the
+config; config overrides take precedence. Preserve this and CAVA's legacy stream
+adapter when changing the API. Source EOF/worker failure stops the module and
+clears its value; never automatically restart failed modules or missing commands.
+
+### Module performance principles
+
+These are requirements for new code and refactors, not a claim that all existing
+helpers already meet them:
+
+- **No per-update forks/subshells for processing or transport.** Parsing,
+  formatting, rendering, waiting and publishing should use builtins or persistent
+  processes. Avoid `$(...)`, process substitutions, external `sleep`, and shell
+  pipelines in the update path when equivalent builtin operations suffice.
+- Start a streaming data source once, preferably with `exec`. Additional process
+  creation is acceptable when genuinely required to acquire data, or for explicit
+  user actions such as a popup; keep acquisition in the collector and explain
+  unavoidable recurring costs. Initialization/cleanup are separate from the
+  update path, but should still avoid unnecessary work.
+- **Minimize opens and resource creation unrelated to data acquisition.** Reuse
+  transport pipes and descriptors. Do not create temporary files, FIFOs, lock
+  files or pipes per frame to process strings already in memory. In particular,
+  `<<<` can allocate a pipe or a temporary file even without forking.
+- Keep a source FD open where its semantics permit it; reopening a changing or
+  special file may be necessary for fresh data. Do not trade correctness for
+  avoiding a necessary data-source open. Close unused inherited descriptors and
+  avoid redundant `dup`/restore cycles in frequently called functions.
+- Preserve one FIFO writer, bounded buffers and complete frames. No per-update
+  `flock`, unbounded queues, or periodic wakeups just to look for pending clicks.
+  Callbacks must remain short: the broker cannot preempt a slow Bash renderer.
+- Verify performance claims with syscall traces, separating initialization,
+  steady updates, source I/O and user actions. Use `strace -f -e trace=process`
+  for process creation (not just `trace=fork`), and trace `openat`, `pipe/pipe2`,
+  `dup/dup2/dup3`, `fcntl`, `close` and `unlink` for descriptor/file overhead.
+  Test partial records, slow consumers, clicks under load and child cleanup when
+  changing the transport; use the existing module-loop regression suite.
+
+Known current costs: snapshot decoding and several CSV/drawing helpers use
+here-strings; render redirections duplicate/restore FDs; `read_sleep` creates one
+short-lived helper on first use; some inherited FDs remain redundant. Treat these
+as optimization debt, not justification for adding the same overhead. Older
+modules may use direct FIFO writes or legacy wait/publish helpers; new modules
+should follow the event API.
 
 ### Build System
 

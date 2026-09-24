@@ -35,6 +35,9 @@ class Launcher(unittest.TestCase):
     def test_missing_dependency_stops_without_restart(self):
         self.exercise_failure('missing_dependency')
 
+    def test_event_worker_failure_clears_without_restart(self):
+        self.exercise_failure('event_worker')
+
     def exercise_failure(self, failure):
         with tempfile.TemporaryDirectory(prefix='nolifebar-launcher-') as tmp:
             path = Path(tmp)
@@ -49,6 +52,18 @@ printf '%s\\n' "$$" >> "$AUDIT_DIR/module-pids"
 if [[ "$AUDIT_FAILURE" == missing_dependency ]]; then
     source "$MODULE_CORE_DIR/functions"
     check_dependencies "__nolifebar_missing_${AUDIT_DIR##*/}"
+fi
+if [[ "$AUDIT_FAILURE" == event_worker ]]; then
+    source "$MODULE_CORE_DIR/functions"
+    mod_collect() {
+        printf '%s\\n' "$BASHPID" >> "$AUDIT_DIR/collector-pids"
+        exec sleep 300
+    }
+    mod_render() {
+        printf '%s\\n' "$BASHPID" > "$AUDIT_DIR/worker-pid"
+        printf 'stale\\n'
+    }
+    mod_events
 fi
 sleep 300 &
 printf '%s\\n' "$!" >> "$AUDIT_DIR/collector-pids"
@@ -79,10 +94,13 @@ done
                 p = subprocess.Popen(['bash', str(ROOT / 'bin/nolifebar-start'), str(config)],
                                      env=env, stdout=output, stderr=output, start_new_session=True)
                 try:
-                    if failure == 'crash':
+                    if failure in ('crash', 'event_worker'):
                         self.assertTrue(eventually(lambda: frames.exists() and '[stale|alive]\n' in frames.read_text()), log.read_text())
                         old_pid = int((path / 'module-pids').read_text().splitlines()[0])
-                        os.kill(old_pid, signal.SIGUSR2)
+                        if failure == 'event_worker':
+                            os.kill(int((path / 'worker-pid').read_text()), signal.SIGKILL)
+                        else:
+                            os.kill(old_pid, signal.SIGUSR2)
                     else:
                         self.assertTrue(eventually(lambda: 'Missing executables:' in log.read_text()), log.read_text())
                     self.assertTrue(eventually(lambda: 'module stopped' in log.read_text()), log.read_text())
