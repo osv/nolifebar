@@ -7,10 +7,10 @@ printf "Executing XKeyboard Plugin\n" >&2
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
-check_dependencies nolifebar-kbd
+com_util_check_dependencies nolifebar-kbd
 
 declare -gA c_metrics_formatted
-declare -gA c_metrics
+declare -gA g_xkbd_metrics
 
 mod_init_vars() {
     # Used for dzen2 draw
@@ -25,22 +25,22 @@ mod_init_vars() {
 
 mod_draw_default() {
 
-    local layout="${c_metrics["layout"]}"
+    local layout="${g_xkbd_metrics["layout"]}"
     local layout_short="${layout:0:3}"
-    local capslock="${c_metrics["capslock"]}"
+    local capslock="${g_xkbd_metrics["capslock"]}"
     local capslock_str=""
     if [[ $capslock == ON ]]; then capslock_str=" Caps Lock "; fi
     printf '%s\n' "${layout_short}${capslock_str}"
 }
 
 mod_draw_dzen2() {
-    local layout="${c_metrics["layout"]}"
+    local layout="${g_xkbd_metrics["layout"]}"
     local layout_short="${layout:0:3}"
 
     local widget
-    dzen2_draw_flags widget \
+    com_dzen2_draw_flags widget \
         c_metrics_formatted \
-        c_metrics \
+        g_xkbd_metrics \
         c_visible_metrics \
         -label "$layout_short" \
         "${CFG_DEFAULT_DRAW_FLAG_PARAMS[@]}" \
@@ -54,30 +54,31 @@ mod_draw_dzen2() {
 }
 
 mod_collect() {
+    local line
     while IFS= read -r line; do
         if [[ $line == Layout:* ]]; then
-            c_metrics["layout"]="${line#Layout: }"
+            g_xkbd_metrics["layout"]="${line#Layout: }"
         fi
         # nolifebar-kbd returns ON / OFF for caps/num locks
         if [[ $line == Caps\ Lock:* ]]; then
-            c_metrics["capslock"]="${line#Caps Lock: }"
+            g_xkbd_metrics["capslock"]="${line#Caps Lock: }"
         fi
         if [[ $line == Num\ Lock:* ]]; then
-            c_metrics["numlock"]="${line#Num Lock: }"
+            g_xkbd_metrics["numlock"]="${line#Num Lock: }"
         fi
 
         if [[ -z "$line" ]]; then
-            mod_snapshot_emit c_metrics
-            c_metrics=()
+            com_snapshot_emit g_xkbd_metrics
+            g_xkbd_metrics=()
         fi
-    done < <(exec nolifebar-kbd {g_mod_wait_fd}<&-)
+    done < <(exec nolifebar-kbd {_com_event_wait_fd}<&-)
 }
 
-mod_on_data() { mod_snapshot_read "$1" c_metrics; }
-mod_render() { if ((${#c_metrics[@]})); then mod_draw; fi; }
+mod_on_data() { com_snapshot_read "$1" g_xkbd_metrics; }
+mod_render() { if ((${#g_xkbd_metrics[@]})); then com_module_draw; fi; }
 mod_loop() {
-    [[ $CFG_BACKEND != dzen2 || $draw_fn != mod_draw_dzen2 ]] || check_dependencies xkb-switch
-    mod_events 0 snapshot
+    [[ $CFG_BACKEND != dzen2 || $_com_module_draw_fn != mod_draw_dzen2 ]] || com_util_check_dependencies xkb-switch
+    com_event_run 0 snapshot
 }
 
-mod_run
+com_module_run

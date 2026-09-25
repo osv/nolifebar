@@ -7,14 +7,14 @@ printf "Executing XWorkspaces Plugin\n" >&2
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
-check_dependencies nolifebar-xworkspaces
+com_util_check_dependencies nolifebar-xworkspaces
 
 # Declare arrays to store the data
-g_indexes=()
-g_actives=()
-g_urgents=()
-g_names=()
-g_counts=()
+g_xworkspaces_indexes=()
+g_xworkspaces_actives=()
+g_xworkspaces_urgents=()
+g_xworkspaces_names=()
+g_xworkspaces_counts=()
 
 mod_init_vars() {
     c_show_index=1                # Show workspace number
@@ -50,18 +50,19 @@ mod_init_vars() {
 }
 
 mod_draw_default() {
+    local i
     local out=""
     local current_desktop=0
-    local count=${#g_indexes[@]}
+    local count=${#g_xworkspaces_indexes[@]}
     for ((i=0; i<count; i++)); do
-        local name="${g_names[$i]}"
-        local index="${g_indexes[$i]}"
+        local name="${g_xworkspaces_names[$i]}"
+        local index="${g_xworkspaces_indexes[$i]}"
         local tmp=""
 
         if [ "$c_show_empty" -ne 1 ] && \
-            [ "${g_urgents[$i]}" != 'U' ] && \
-            [ "${g_counts[$i]}" -eq 0 ] && \
-            [ "${g_actives[$i]}" != 'A' ] ; then
+            [ "${g_xworkspaces_urgents[$i]}" != 'U' ] && \
+            [ "${g_xworkspaces_counts[$i]}" -eq 0 ] && \
+            [ "${g_xworkspaces_actives[$i]}" != 'A' ] ; then
             continue
         fi
 
@@ -70,17 +71,17 @@ mod_draw_default() {
         if ((!c_show_index & c_show_name)); then name="${name}"; fi
         tmp="$name"
         
-        if [[ "${g_urgents[$i]}" == "U" ]]; then
+        if [[ "${g_xworkspaces_urgents[$i]}" == "U" ]]; then
             printf -v name "$c_print_urgent" "$tmp"
-        elif [[ "${g_actives[$i]}" == "A" ]]; then
-            if ((g_counts[i] > 0)); then
+        elif [[ "${g_xworkspaces_actives[$i]}" == "A" ]]; then
+            if ((g_xworkspaces_counts[i] > 0)); then
                 printf -v name "$c_print_current_with_windows" "$tmp"
             else
                 printf -v name "$c_print_current_no_windows" "$tmp"
             fi
-        elif ((g_counts[i] > 0)); then
+        elif ((g_xworkspaces_counts[i] > 0)); then
             printf -v name "$c_print_with_windows" "$tmp"
-        elif ((g_counts[i] == 0)); then
+        elif ((g_xworkspaces_counts[i] == 0)); then
             printf -v name "$c_print_no_windows" "$tmp"
         fi
 
@@ -89,7 +90,7 @@ mod_draw_default() {
             name="$tmp"
         fi
 
-        if [[ "${g_actives[$i]}" == "A" && -n "$c_print_current_wrapped" ]]; then
+        if [[ "${g_xworkspaces_actives[$i]}" == "A" && -n "$c_print_current_wrapped" ]]; then
             current_desktop="$i"
             printf -v tmp "$c_print_current_wrapped" "$name"
             name="$tmp"
@@ -113,37 +114,38 @@ mod_draw_default() {
 
 
 mod_collect() {
+    local index active urgent count name
 
-    while IFS=" " read -r idx act urg count nm; do
+    while IFS=" " read -r index active urgent count name; do
         # Check for an empty new line (end of data)
-        if [[ -z "$idx" ]]; then
+        if [[ -z "$index" ]]; then
             # Call the processing function
-            mod_snapshot_emit g_indexes g_actives g_urgents g_names g_counts
+            com_snapshot_emit g_xworkspaces_indexes g_xworkspaces_actives g_xworkspaces_urgents g_xworkspaces_names g_xworkspaces_counts
 
             # Reset arrays for next data block if needed
-            g_indexes=()
-            g_actives=()
-            g_urgents=()
-            g_names=()
-            g_counts=()
+            g_xworkspaces_indexes=()
+            g_xworkspaces_actives=()
+            g_xworkspaces_urgents=()
+            g_xworkspaces_names=()
+            g_xworkspaces_counts=()
         else
             # Populate the arrays with the current line's data
-            g_indexes+=("$idx")
-            g_actives+=("$act")
-            g_urgents+=("$urg")
-            g_counts+=("$count")
-            g_names+=("$nm")
+            g_xworkspaces_indexes+=("$index")
+            g_xworkspaces_actives+=("$active")
+            g_xworkspaces_urgents+=("$urgent")
+            g_xworkspaces_counts+=("$count")
+            g_xworkspaces_names+=("$name")
         fi
-    done < <(exec nolifebar-xworkspaces {g_mod_wait_fd}<&-)
+    done < <(exec nolifebar-xworkspaces {_com_event_wait_fd}<&-)
 }
 
-mod_on_data() { mod_snapshot_read "$1" g_indexes g_actives g_urgents g_names g_counts; }
+mod_on_data() { com_snapshot_read "$1" g_xworkspaces_indexes g_xworkspaces_actives g_xworkspaces_urgents g_xworkspaces_names g_xworkspaces_counts; }
 mod_loop() {
-    if [[ "$CFG_BACKEND" == dzen2 && $draw_fn == mod_draw_default ]] &&
+    if [[ "$CFG_BACKEND" == dzen2 && $_com_module_draw_fn == mod_draw_default ]] &&
        [[ -n "$c_print_action_cmd$c_print_action_cmd_prev$c_print_action_cmd_next" ]]; then
-        check_dependencies xdotool
+        com_util_check_dependencies xdotool
     fi
-    mod_events 0 snapshot
+    com_event_run 0 snapshot
 }
 
-mod_run
+com_module_run

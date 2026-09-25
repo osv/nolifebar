@@ -33,6 +33,50 @@ state updates and rendering functions; the runtime handles waiting, signals,
 FIFO writes and child-process cleanup. Start with the timer example below, or
 use the streaming example when another program supplies the data.
 
+## Naming conventions
+
+Modules call `com_*` functions and implement `mod_*` hooks. Module-specific
+helpers use the filename without `mod_`, for example `nvidia_show_popup` and
+`network_get_network_data`. Configuration hooks use `MOD_<NAME>_*`.
+Shared CAVA helpers use `shared_cava_*` in `sc.functions`, which supports both
+frame and stream renderers.
+
+| Functions | Purpose |
+| --- | --- |
+| `com_module_run`, `com_module_draw` | Run the lifecycle and invoke the selected renderer |
+| `com_event_run`, `com_event_set_timer`, `com_event_collect_wait`, `com_event_register_collector` | Event loop, timers and collectors |
+| `com_snapshot_emit`, `com_snapshot_read` | Transfer complete arrays and dictionaries |
+| `com_util_str_split`, `com_util_str_split_fields` | Split strings without I/O |
+| `com_util_check_dependencies`, `com_util_generate_color_variables`, `com_util_build_replace_file` | Dependency checks, terminal colors and replacement configuration |
+| `com_util_is_array`, `com_util_is_array_not_empty` | Inspect arrays |
+| `com_util_apply_dictionary_value_format`, `com_util_update_threshold`, `com_util_extract_param_value` | Format metrics, evaluate thresholds and extract options |
+| `com_util_create_log_scale`, `com_util_find_scale_point`, `com_util_ceil_division`, `com_util_bytes_to_gigabytes_rounded`, `com_util_cpu_get_adaptive_bar_params` | Numeric and chart helpers |
+| `com_dzen2_draw_*`, `com_x11_*` | Drawing and X11 helpers |
+| `shared_cava_*` | Shared CAVA configuration, process control and renderer selection |
+| `com_legacy_publish`, `com_legacy_wait`, `com_legacy_read_line`, `com_legacy_request_redraw`, `com_legacy_read_sleep`, `com_legacy_sleep_forever` | Legacy external-module transport helpers; use the event API for new modules |
+
+| Variables | Purpose / examples |
+| --- | --- |
+| `CFG_*` | Bar-wide configuration, such as `CFG_BACKEND` and `CFG_HEIGHT` |
+| `c_*` | Module settings, such as `c_interval`, `c_visible_metrics_short` and `c_fn_create_file` |
+| `g_<module>_*` | Module state, such as `g_nvidia_metric_values`, `g_cpu_bars_draw_args`, `g_mem_stats`, `g_battery_info` and `g_xkbd_metrics` |
+| `g_network_*`, `g_disk_io_*` | Metric dictionaries, history arrays, chart scales and current view state |
+| `g_shared_cava_*` | Shared CAVA samples, renderer mode, process IDs and control descriptors |
+| `_com_<subsystem>_*` | Private library state, such as `_com_module_draw_fn` and `_com_event_wait_fd` |
+
+Network/disk `c_dzen2_show_short_metric` configures the initial view;
+clicks update `g_network_show_short_metric` / `g_disk_io_show_short_metric`.
+Keyboard labels belong to `c_metrics_formatted`; the current keyboard snapshot
+belongs to `g_xkbd_metrics`.
+
+Declare scratch variables with `local` and descriptive `snake_case` names.
+Use `_ref` for namerefs, `_fd` for descriptors and `_pid` for process IDs.
+Library locals use `_com_<subsystem>_<operation>_*`; CAVA locals use
+`_shared_cava_<operation>_*`. These reserved namespaces prevent Bash dynamic-scope
+and nameref collisions; callers must not use them as output variables.
+Private library functions use `_com_*`. Intentional scope sharing, such as the
+snapshot decoder cursor or popup descriptors, belongs within the owning operation.
+
 ## A complete timer module
 
 Save this as `mod_clock` beside your bar configuration and make it executable
@@ -52,10 +96,10 @@ mod_draw_default() {
 }
 
 mod_loop() {
-    mod_events 1000 timer
+    com_event_run 1000 timer
 }
 
-mod_run
+com_module_run
 ```
 
 Add it to your existing bar config:
@@ -75,10 +119,10 @@ It looks for `mod_clock` beside the config first, then in the installed module
 directory. `clock` automatically maps to `MOD_CLOCK` configuration hooks and the
 `{out_clock}` template placeholder; no additional registration is needed.
 
-`mod_run` applies initialization and config hooks, selects the renderer, and
-calls `mod_loop`. `mod_events 1000 timer` requests a tick every 1000 milliseconds,
+`com_module_run` applies initialization and config hooks, selects the renderer, and
+calls `mod_loop`. `com_event_run 1000 timer` requests a tick every 1000 milliseconds,
 without starting a collector. The runtime renders once at startup and again after
-each event. `mod_events` takes over the process and does not return during normal
+each event. `com_event_run` takes over the process and does not return during normal
 operation. The example uses Bash's builtin time formatting, so it does not launch
 `date` on every tick.
 
@@ -92,9 +136,9 @@ MOD_CLOCK_init_vars() {
 }
 ```
 
-The `c_` prefix denotes configuration values; `g_` denotes runtime state. These
+The `c_` prefix denotes configuration values; `g_<module>_` denotes runtime state. These
 are naming conventions, not mandatory config declarations. Source the config
-before calling `mod_run`; init hooks run after the module's defaults are set.
+before calling `com_module_run`; init hooks run after the module's defaults are set.
 
 A module can supply `mod_draw_dzen2`, `mod_draw_OTHER_BACKEND` and a plain-text
 `mod_draw_default`. A config can supply a renderer without editing the module:
@@ -116,10 +160,10 @@ For `CFG_BACKEND=dzen2`, the first defined renderer wins:
 | 3        | `mod_draw_dzen2`       | Module                  |
 | 4        | `mod_draw_default`     | Module fallback         |
 
-`mod_draw` invokes the selected function. The default `mod_render` calls
-`mod_draw` with no arguments. Keep data in worker state, or define `mod_render`
+`com_module_draw` invokes the selected function. The default `mod_render` calls
+`com_module_draw` with no arguments. Keep data in worker state, or define `mod_render`
 when your renderer needs arguments; for example,
-`mod_render() { mod_draw "$g_sample"; }`. All renderers for that module must accept
+`mod_render() { com_module_draw "$g_sensor_sample"; }`. All renderers for that module must accept
 the same arguments. Do not make collection depend on the selected backend.
 
 ## Handle clicks
@@ -127,13 +171,16 @@ the same arguments. Do not make collection depend on the selected backend.
 Add an action handler to the clock module:
 
 ```bash
+mod_init_draw() { g_clock_format=$c_format; }
+mod_draw_default() { printf "${g_clock_format}\n" -1; }
+
 mod_on_action() {
     case "$1" in
         1)
-            if [[ $c_format == '%(%H:%M)T' ]]; then
-                c_format='%(%H:%M:%S)T'
+            if [[ $g_clock_format == '%(%H:%M)T' ]]; then
+                g_clock_format='%(%H:%M:%S)T'
             else
-                c_format='%(%H:%M)T'
+                g_clock_format='%(%H:%M)T'
             fi
             ;;
     esac
@@ -145,7 +192,7 @@ Replace the configured dzen2 renderer above with this clickable version:
 ```bash
 MOD_CLOCK_draw_dzen2() {
     printf '^ca(1, kill -USR1 %s)' "$$"
-    printf "$c_format" -1
+    printf "$g_clock_format" -1
     printf '^ca()\n'
 }
 ```
@@ -171,7 +218,7 @@ source "$MODULE_CORE_DIR/functions"
 
 mod_init_vars() {
     c_source=(sensor-program --stream)
-    g_sample=waiting
+    g_sensor_sample=waiting
 }
 
 mod_collect() {
@@ -179,19 +226,19 @@ mod_collect() {
 }
 
 mod_on_data() {
-    g_sample=$1
+    g_sensor_sample=$1
 }
 
 mod_draw_default() {
-    printf '%s\n' "$g_sample"
+    printf '%s\n' "$g_sensor_sample"
 }
 
 mod_loop() {
-    check_dependencies "${c_source[0]}"
-    mod_events
+    com_util_check_dependencies "${c_source[0]}"
+    com_event_run
 }
 
-mod_run
+com_module_run
 ```
 
 Enable `sensor` and `{out_sensor}` in your config just like the clock. Dependency
@@ -211,47 +258,47 @@ broker; `mod_nvidia` does this with `nvidia-smi -i`.
 
 For periodic file-based collection and structured snapshots, see
 [mod_disk_io](lib/nolifebar/mod_disk_io) and
-[mod_network](lib/nolifebar/mod_network). They use `mod_events 0 snapshot`,
-`mod_snapshot_emit` and `mod_snapshot_read` to transfer arrays and dictionaries
+[mod_network](lib/nolifebar/mod_network). They use `com_event_run 0 snapshot`,
+`com_snapshot_emit` and `com_snapshot_read` to transfer arrays and dictionaries
 without `eval`. Declare destination arrays in shared module state before the
 collector starts. Dictionary keys use letters, digits, underscores and dots;
-array indices are decimal numbers. These helpers currently use here-strings
-while decoding; see the performance notes below.
+array indices are decimal numbers. Encoding and decoding use Bash builtins
+without per-frame pipes or temporary files.
 
 ## Callback reference and output rules
 
 | Function                                            | When / purpose                                                                       |
 |-----------------------------------------------------|--------------------------------------------------------------------------------------|
 | `mod_init_vars`                                     | Optional module defaults, before config overrides.                                   |
-| `mod_loop`                                          | Required entry point; usually calls `mod_events`.                                    |
+| `mod_loop`                                          | Required entry point; usually calls `com_event_run`.                                    |
 | `mod_collect`                                       | Required for `line`/`snapshot` modes; runs once in a child. Its stdout carries data. |
 | `mod_on_data "$record"`                             | Required for a source; updates worker state from a complete record.                  |
 | `mod_on_action 1\|2`                                | Optional action handler; defaults to doing nothing.                                  |
 | `mod_on_tick`                                       | Optional timer handler; defaults to doing nothing.                                   |
-| `mod_render`                                        | Prints the frame; defaults to `mod_draw`. Keep it short and use cached state.        |
-| `mod_events [milliseconds] [line\|snapshot\|timer\|idle]` | Defaults: `0 line`. `timer` requires a positive interval; `0 idle` has neither a collector nor periodic wakeups.       |
+| `mod_render`                                        | Prints the frame; defaults to `com_module_draw`. Keep it short and use cached state.        |
+| `com_event_run [milliseconds] [line\|snapshot\|timer\|idle]` | Defaults: `0 line`. `timer` requires a positive interval; `0 idle` has neither a collector nor periodic wakeups.       |
 
-`mod_set_timer milliseconds` changes/rearms the worker timer from `mod_on_data`,
+`com_event_set_timer milliseconds` changes/rearms the worker timer from `mod_on_data`,
 `mod_on_action` or `mod_on_tick`; `0` disables it. Use it for animations and
 scheduled actions. The renderer itself only prints the frame.
 
-A periodic collector uses `mod_collect_wait seconds` after publishing, preserving
+A periodic collector uses `com_event_collect_wait seconds` after publishing, preserving
 the interval after collection completes. This helper is for snapshot collectors;
 it requests a monotonic deadline from the broker and blocks on a permanent
 notification pipe. For example:
 
 ```bash
-declare -A values=()
+declare -A g_sensor_values=()
 mod_collect() {
     while true; do
-        IFS= read -r values[load] < /proc/loadavg
-        mod_snapshot_emit values
-        mod_collect_wait 2 || return 1
+        IFS= read -r g_sensor_values[load] < /proc/loadavg
+        com_snapshot_emit g_sensor_values
+        com_event_collect_wait 2 || return 1
     done
 }
-mod_on_data() { mod_snapshot_read "$1" values; }
-mod_draw_default() { printf '%s\n' "${values[load]:-...}"; }
-mod_loop() { mod_events 0 snapshot; }
+mod_on_data() { com_snapshot_read "$1" g_sensor_values; }
+mod_draw_default() { printf '%s\n' "${g_sensor_values[load]:-...}"; }
+mod_loop() { com_event_run 0 snapshot; }
 ```
 
 Snapshots contain length-prefixed array names, counts, keys and values. Names
@@ -263,8 +310,8 @@ The 64 KiB limit includes the snapshot envelope. This is an internal format:
 install the Bash library and broker together, rather than mixing versions.
 
 For additional collectors, define `mod_collectors_init` and call
-`mod_register_collector function_name` for each (up to eight). Each function
-publishes snapshots and has its own `mod_collect_wait` channel. The primary
+`com_event_register_collector function_name` for each (up to eight). Each function
+publishes snapshots and has its own `com_event_collect_wait` channel. The primary
 collector receives the latest auxiliary snapshots through
 `mod_collect_on_aux "$snapshot"` before its next wait completes. Maintain its
 cached auxiliary values there; see the network module. Auxiliary EOF stops the
@@ -375,32 +422,26 @@ at startup. External streams and the Xft title formatter remain persistent.
 Popups, volume commands and explicit CAVA start/stop are user actions with their
 own process/I/O costs. Legacy helpers also retain their old costs.
 
-## Existing modules and renderer migration
+## Module renderer interfaces
 
-All 15 shipped modules use the event loop. `mod_publish`, `mod_wait`,
-`mod_read_line`, `read_sleep` and `sleep_forever` remain only for compatibility
+All 15 shipped modules use the event loop. `com_legacy_publish`, `com_legacy_wait`,
+`com_legacy_read_line`, `com_legacy_read_sleep` and `com_legacy_sleep_forever` remain only for compatibility
 with external modules; do not use them in new event callbacks or collectors.
-Initialization hooks, backend names and config renderer precedence are unchanged.
-
-Update external renderers that previously accepted a FIFO or returned a result
-through a variable. Remove that first parameter and print a complete frame:
+Renderers receive module data as arguments or read cached module state, and
+print a complete frame to stdout. For example:
 
 ```bash
-# Before: MOD_PULSE_draw_plain result_var volume muted sink
-# After:
 MOD_PULSE_draw_plain() {
     local volume=$1 muted=$2 sink=$3
     printf '%s: %s%% (%s)\n' "$sink" "$volume" "$muted"
 }
 ```
 
-Keyboard renderers now take no arguments and read cached `c_metrics`. OpenVPN
-renderers take no arguments and read `g_services_status`. UA Alerts renderers
-take no arguments. Title renderers receive one title argument instead of starting
-a source; the built-in dzen2 source truncates/escapes the title and runs the
+Keyboard renderers take no arguments and read cached `g_xkbd_metrics`. OpenVPN
+renderers take no arguments and read `g_openvpn_services_status`. UA Alerts renderers
+take no arguments. Title renderers receive one title argument; the built-in dzen2 source truncates/escapes the title and runs the
 persistent Xft formatter with `c_dzen2_fonts`. Keep diagnostics on stderr and
-remove all renderer writes to `$FIFO_FILE`. Existing CPU/disk/network/memory,
-battery/time/NVIDIA renderer arguments remain unchanged.
+let the broker own all writes to `$FIFO_FILE`.
 
 CAVA retains its separate streaming compatibility adapter, which normalizes
 samples using Bash builtins. Its control pipe is allocated by the broker at

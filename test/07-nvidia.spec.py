@@ -10,7 +10,7 @@ from module_fixture import BROKER, Fixture, until
 class NvidiaTests(Fixture):
     def test_nvidia_csv_to_real_dzen2_renderer_through_worker_and_broker(self):
         # Only the hardware boundary is stubbed. Launch the actual module,
-        # including mod_run/backend selection, callbacks and drawing helpers.
+        # including com_module_run/backend selection, callbacks and drawing helpers.
         self.env.update(CFG_BACKEND='dzen2', CFG_HEIGHT='24', MOD_NAME='MOD_NVIDIA')
         (self.path / 'config').write_text('''CFG_DEFAULT_DRAW_FLAG_PARAMS=()
 MOD_NVIDIA_init_vars() {

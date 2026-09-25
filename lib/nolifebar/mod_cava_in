@@ -7,21 +7,21 @@ printf "Executing CAVA Input Plugin\n" >&2
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
-check_dependencies cava
+com_util_check_dependencies cava
 
 # shared cava code
 . "$MODULE_CORE_DIR/sc.functions"
 
-cava_cfg="$TMP_DIR/cava_in.cfg"
+g_cava_in_config_file="$TMP_DIR/cava_in.cfg"
 
-g_sc_base_dzen2_bar_params=(-text "Mic")
+g_shared_cava_base_dzen2_bar_params=(-text "Mic")
 
 mod_init_vars() {
     c_sensitivity=4400
     c_framerate=15
     c_bars=30
     c_height=$((CFG_HEIGHT - 2)) # Raw sample range, also needed by other backends.
-    c_fn_create_file="default_create_config"
+    c_fn_create_file="cava_in_default_create_config"
 }
 
 mod_init_dzen2_vars() {
@@ -31,10 +31,11 @@ mod_init_dzen2_vars() {
     c_additional_bar_params=(-fg_colors "<BAR4>")
 }
 
-default_create_config() {
+cava_in_default_create_config() {
+    local default_source
     local config="$1"
 
-    check_dependencies pactl
+    com_util_check_dependencies pactl
 
     default_source=$(pactl info | grep "Default Source" | cut -d ' ' -f3)
 
@@ -72,7 +73,7 @@ EOF
 }
 
 mod_loop() {
-    sc_run_cava_and_print_to_file "$cava_cfg" "$FIFO_FILE"
+    shared_cava_run_cava_and_print_to_file "$g_cava_in_config_file" "$FIFO_FILE"
 }
 
-mod_run
+com_module_run

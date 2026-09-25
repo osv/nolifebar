@@ -7,7 +7,7 @@ source "$MODULE_CORE_DIR/functions"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 
 declare -A c_popup_cities=()
-g_show_short=0
+g_time_show_short=0
 
 mod_init_vars() {
     # Cities for popup
@@ -36,14 +36,15 @@ mod_draw_default() {
     printf "${time_format}\n" -1
 }
 
-dzen2_show_popup() {
+time_show_popup() {
+    local city timezone time time_addon
     local width=$((c_popup_line_height * 21))
     local cities="${#c_popup_cities[@]}"
     local rows=$(echo "$c_popup_cities" | wc -l)
 
     local x
     local y
-    x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1+rows)))
+    com_x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1+rows)))
 
     {
         cat <<EOS
@@ -68,37 +69,37 @@ EOS
     -e 'onstart=uncollapse;button1=exit;button3=exit'
 }
 
-handle_toggle_short() {
-    g_show_short=$((g_show_short ? 0 : 1))
-    printf "Signal received: g_show_short=%s\n" "${g_show_short}"
+time_handle_toggle_short() {
+    g_time_show_short=$((g_time_show_short ? 0 : 1))
+    printf "Signal received: g_time_show_short=%s\n" "${g_time_show_short}"
 }
 
-trap 'handle_toggle_short' SIGUSR1
-trap 'dzen2_show_popup&' SIGUSR2
+trap 'time_handle_toggle_short' SIGUSR1
+trap 'time_show_popup&' SIGUSR2
 
 g_time_phase=0
 mod_on_action() {
     if [[ $1 == 1 ]]; then
-        handle_toggle_short >&2
+        time_handle_toggle_short >&2
         g_time_phase=0
     else
-        dzen2_show_popup </dev/null >&2 &
+        time_show_popup </dev/null >&2 &
     fi
 }
 mod_on_tick() {
     g_time_phase=$((1 - g_time_phase))
-    if ((g_show_short == 0 && g_time_phase)); then g_time_skip=1; fi
+    if ((g_time_show_short == 0 && g_time_phase)); then g_time_skip=1; fi
 }
 mod_render() {
     if [[ ${g_time_skip:-0} == 1 ]]; then g_time_skip=0; return 0; fi
-    if ((g_show_short == 0)); then
-        mod_draw "%(%H:%M)T"
+    if ((g_time_show_short == 0)); then
+        com_module_draw "%(%H:%M)T"
     elif ((g_time_phase)); then
-        mod_draw '%(%Y-%m-%d %H:%M %S)T'
+        com_module_draw '%(%Y-%m-%d %H:%M %S)T'
     else
-        mod_draw '%(%Y-%m-%d %H:%M:%S)T'
+        com_module_draw '%(%Y-%m-%d %H:%M:%S)T'
     fi
 }
-mod_loop() { mod_events 500 timer; }
+mod_loop() { com_event_run 500 timer; }
 
-mod_run
+com_module_run

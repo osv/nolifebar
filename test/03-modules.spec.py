@@ -18,8 +18,8 @@ CORE = ROOT / 'lib/nolifebar'
 def definitions(name):
     source = (CORE / ('mod_' + name)).read_text()
     # Load the real functions and traps, leaving lifecycle control to the test.
-    assert source.rstrip().endswith('\nmod_run')
-    return source[:source.rfind('\nmod_run')] + '\n'
+    assert source.rstrip().endswith('\ncom_module_run')
+    return source[:source.rfind('\ncom_module_run')] + '\n'
 
 
 class Modules(unittest.TestCase):
@@ -71,7 +71,7 @@ mod_draw_default 42 yes default
 ''')
         self.assertIn('Vol: 42%\nMuted   \n', out)
         out = self.run_module('network', '''
-g_metric_values=([rx]=10 [tx]=20 [ping]=47)
+g_network_metric_values=([rx]=10 [tx]=20 [ping]=47)
 mod_draw_default
 ''')
         self.assertEqual(out.splitlines(), ['Down:   10KB, Up:   20KB, Ping: 47ms'])
@@ -79,7 +79,7 @@ mod_draw_default
         out = self.run_module('xtitle', '''
 mod_init_vars
 c_max_length=8
-nolifebar-xtitle | truncate_text "$c_ellipsis" "$c_max_length"
+nolifebar-xtitle | xtitle_truncate_text "$c_ellipsis" "$c_max_length"
 ''')
         self.assertEqual(out.splitlines(), ['abcdef', 'abcdefg…'])
 
@@ -113,12 +113,12 @@ MAIN_format_template
         self.env['CFG_BACKEND'] = 'plain'
         out = self.run_module('cpu_bars', '''
 mod_init_vars
-dzen2_draw_h_stacked_bars() { echo WRONG_BACKEND; exit 11; }
+com_dzen2_draw_h_stacked_bars() { echo WRONG_BACKEND; exit 11; }
 plain_draw() { printf 'CPU %s\\n' "$3"; }
-draw_fn=plain_draw
-g_previous_stats=('cpu 10 0 0 90 0 0 0 0 0 0')
-g_current_stats=('cpu 20 0 0 180 0 0 0 0 0 0')
-calculate_and_print_usage
+_com_module_draw_fn=plain_draw
+g_cpu_bars_previous_stats=('cpu 10 0 0 90 0 0 0 0 0 0')
+g_cpu_bars_current_stats=('cpu 20 0 0 180 0 0 0 0 0 0')
+cpu_bars_calculate_and_print_usage
 ''')
         self.assertIn('CPU 10\n', out)
 
@@ -126,10 +126,10 @@ calculate_and_print_usage
         out = self.run_module('battery', '''
 mod_init_vars
 c_battery_path="$TMP_DIR/batteries"
-draw_fn=mod_draw_default
+_com_module_draw_fn=mod_draw_default
 steps=0
-mod_snapshot_emit() { mod_render; }
-mod_collect_wait() {
+com_snapshot_emit() { mod_render; }
+com_event_collect_wait() {
     steps=$((steps + 1))
     case "$steps" in
         1) [[ ${g_battery_info[missing]} == 1 ]] || exit 11
@@ -150,13 +150,13 @@ exit 13
 
     def test_disk_clicks_keep_process_alive(self):
         code = definitions('disk_io') + '''
-c_dzen2_show_short_metric=1
+g_disk_io_show_short_metric=1
 c_visible_metrics_short=()
 c_visible_metrics_long=()
-mod_draw_dzen2_log_scaled_bar() { printf -v "$1" 'history-%s' "$c_dzen2_show_short_metric"; }
-draw_fn=mod_draw_dzen2
-mod_draw
-while :; do mod_wait .05 mod_draw; done
+disk_io_draw_dzen2_log_scaled_bar() { printf -v "$1" 'history-%s' "$g_disk_io_show_short_metric"; }
+_com_module_draw_fn=mod_draw_dzen2
+com_module_draw
+while :; do com_legacy_wait .05 com_module_draw; done
 '''
         p = subprocess.Popen(['bash', '-c', code], env=self.env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
@@ -168,7 +168,7 @@ while :; do mod_wait .05 mod_draw; done
                 p.send_signal(sig)
                 self.assertTrue(select.select([p.stderr], [], [], 3)[0], 'missing click response')
                 self.assertEqual(p.stderr.readline().strip(),
-                                 f'Signal received: c_dzen2_show_short_metric={expected}')
+                                 f'Signal received: g_disk_io_show_short_metric={expected}')
                 deadline = time.monotonic() + 2
                 frame = Path(self.env['FIFO_FILE'])
                 while time.monotonic() < deadline:
@@ -191,17 +191,17 @@ while :; do mod_wait .05 mod_draw; done
             reader = subprocess.Popen(['cat'], stdin=fd, stdout=out)
             try:
                 output = self.run_module('disk_io', '''
-c_dzen2_show_short_metric=1
+g_disk_io_show_short_metric=1
 calls=0
 render() {
-    local mode="$c_dzen2_show_short_metric"
+    local mode="$g_disk_io_show_short_metric"
     calls=$((calls + 1))
     printf '%s:%s:' "$BASHPID" "$mode"
     printf '%05000d' 0
     if ((calls == 1)); then kill -USR1 "$$"; fi
     printf ':%s\\n' "$mode"
 }
-mod_publish render
+com_legacy_publish render
 printf 'WRITER %s CALLS %s\\n' "$$" "$calls"
 ''')
                 end = time.monotonic() + 2
@@ -219,15 +219,15 @@ printf 'WRITER %s CALLS %s\\n' "$$" "$calls"
 
     def test_wait_handles_click_without_advancing_sampling_deadline(self):
         out = self.run_module('disk_io', '''
-c_dzen2_show_short_metric=1
-render() { printf '%s\\n' "$c_dzen2_show_short_metric"; }
+g_disk_io_show_short_metric=1
+render() { printf '%s\\n' "$g_disk_io_show_short_metric"; }
 # An already pending click must be serviced even before entering read.
 kill -USR1 "$$"
 start=${EPOCHREALTIME/./}
-mod_wait .1 render
+com_legacy_wait .1 render
 elapsed=$(( ${EPOCHREALTIME/./} - start ))
 [[ "$elapsed" -ge 90000 && "$elapsed" -lt 1000000 ]] || exit 11
-[[ "$g_mod_redraw_pending" == 0 ]] || exit 12
+[[ "$_com_legacy_redraw_pending" == 0 ]] || exit 12
 cat "$FIFO_FILE"
 ''')
         self.assertEqual(out.splitlines()[-1], '0')
@@ -236,27 +236,27 @@ cat "$FIFO_FILE"
         self.env['CFG_BACKEND'] = 'plain'
         out = self.run_module('cpu_bars', '''
 mod_init_vars
-g_previous_stats=('cpu 10 0 0 90 0 0 0 0 0 0')
-g_current_stats=('cpu 20 0 0 180 0 0 0 0 0 0')
-render() { printf '%s %s\\n' "$3" "$g_show_total_only"; }
-draw_fn=render
-calculate_and_print_usage
+g_cpu_bars_previous_stats=('cpu 10 0 0 90 0 0 0 0 0 0')
+g_cpu_bars_current_stats=('cpu 20 0 0 180 0 0 0 0 0 0')
+render() { printf '%s %s\\n' "$3" "$g_cpu_bars_show_total_only"; }
+_com_module_draw_fn=render
+cpu_bars_calculate_and_print_usage
 # The next sampling interval may have a new baseline but no new final sample.
-g_previous_stats=('cpu 40 0 0 360 0 0 0 0 0 0')
+g_cpu_bars_previous_stats=('cpu 40 0 0 360 0 0 0 0 0 0')
 kill -USR1 "$$"
-mod_wait .01 redraw
+com_legacy_wait .01 cpu_bars_redraw
 cat "$FIFO_FILE"
 ''')
         self.assertEqual(out.splitlines()[-2:], ['10 0', '10 1'])
 
     def test_stream_read_preserves_partial_lines_across_clicks_and_timeouts(self):
         code = definitions('disk_io') + '''
-c_dzen2_show_short_metric=1
+g_disk_io_show_short_metric=1
 sample=initial
-render() { printf '%s|%s\\n' "$sample" "$c_dzen2_show_short_metric"; }
-while mod_read_line record render; do
+render() { printf '%s|%s\\n' "$sample" "$g_disk_io_show_short_metric"; }
+while com_legacy_read_line record render; do
     sample="$record"
-    mod_publish render
+    com_legacy_publish render
 done
 printf 'EOF\\n'
 '''
@@ -296,10 +296,10 @@ printf 'EOF\\n'
             with self.subTest(module=name):
                 self.run_module(name, '''
 mod_init_vars
-mod_draw() { exit 90; }
+com_module_draw() { exit 90; }
 update() { exit 91; }
 kill -USR1 "$$"
-[[ "$g_mod_redraw_pending" == 1 && ! -e "$FIFO_FILE" ]] || exit 92
+[[ "$_com_legacy_redraw_pending" == 1 && ! -e "$FIFO_FILE" ]] || exit 92
 ''')
 
     def test_nvidia_idle_click_keeps_collector_and_latest_sample(self):
@@ -307,8 +307,8 @@ kill -USR1 "$$"
         Path(self.env['FIFO_FILE']).touch()
         code = definitions('nvidia') + '''
 mod_init_vars
-render() { printf '%s|%s\\n' "${g_gpu_metrics_value[power.draw]:-none}" "$g_dzen2_show_short_metric"; }
-draw_fn=render
+render() { printf '%s|%s\\n' "${g_nvidia_metric_values[power.draw]:-none}" "$g_nvidia_dzen2_show_short_metric"; }
+_com_module_draw_fn=render
 mod_loop
 printf 'EOF\\n'
 '''
@@ -349,19 +349,19 @@ mod_init_vars
 [[ "$c_height" -gt 0 ]] || exit 11
 c_fn_create_file=write_config
 write_config() { : > "$1"; }
-g_config_file="$TMP_DIR/cava.cfg"
-g_fifo="$FIFO_FILE"
-draw_fn=cat
-sc_start_cava
-pids=("$CAVA_SOURCE_PID" "$CAVA_FILTER_PID" "$CAVA_PID")
-sc_stop_cava
+g_shared_cava_config_file="$TMP_DIR/cava.cfg"
+g_shared_cava_fifo="$FIFO_FILE"
+_com_module_draw_fn=cat
+shared_cava_start_cava
+pids=("$g_shared_cava_source_pid" "$g_shared_cava_filter_pid" "$g_shared_cava_pid")
+shared_cava_stop_cava
 for pid in "${pids[@]}"; do
     if kill -0 "$pid" 2>/dev/null; then exit 12; fi
 done
-[[ -z "$CAVA_PID" ]] || exit 13
-printf 'CAVA_OK\\n'
+[[ -z "$g_shared_cava_pid" ]] || exit 13
+printf 'g_shared_cava_ok\\n'
 ''')
-            self.assertIn('CAVA_OK', out)
+            self.assertIn('g_shared_cava_ok', out)
 
     def test_dependency_checks_follow_renderer(self):
         # Give Bash a controlled PATH with collectors but no backend tools.
@@ -371,12 +371,12 @@ printf 'CAVA_OK\\n'
         self.config.write_text('CFG_BACKEND=plain\nMOD_XTITLE_draw_plain() { printf "custom\\n"; }\n')
         out = self.run_module('xtitle', '''
 MOD_NAME=MOD_XTITLE
-mod_loop() { mod_draw title; exit 0; }
-mod_run
+mod_loop() { com_module_draw title; exit 0; }
+com_module_run
 ''')
         self.assertIn('custom', out)
         out = self.run_module('xkbd', '''
-c_metrics=([layout]=English [capslock]=OFF)
+g_xkbd_metrics=([layout]=English [capslock]=OFF)
 mod_draw_default
 ''')
         self.assertIn('Eng', out)

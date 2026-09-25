@@ -67,8 +67,8 @@ mod_collect() {
         # Keep monitoring so hot-plugged batteries can appear again.
         if [ ! -d "$battery_full_path" ]; then
             g_battery_info=([missing]=1)
-            mod_snapshot_emit g_battery_info
-            mod_collect_wait 30
+            com_snapshot_emit g_battery_info
+            com_event_collect_wait 30
             continue
         fi
 
@@ -86,8 +86,8 @@ mod_collect() {
             g_battery_info[status]="Unknown"
         fi
 
-        mod_snapshot_emit g_battery_info
-        mod_collect_wait "$c_interval"
+        com_snapshot_emit g_battery_info
+        com_event_collect_wait "$c_interval"
     done
 }
 
@@ -104,17 +104,17 @@ mod_draw_dzen2() {
     # Determine color based on status and level
     local color="<FG>"
     local battery_char=""
-    local -n icon_array
+    local -n icon_array_ref
 
     # Select which icon array to use based on charging status
     if [[ "$status" == "Full" ]]; then
         color="<WIDGET_INACTIVE>"
-        icon_array=c_battery_charging_chars
+        icon_array_ref=c_battery_charging_chars
     elif [[ "$status" == "Charging" ]]; then
         color="<WIDGET_ACTIVE>"
-        icon_array=c_battery_charging_chars
+        icon_array_ref=c_battery_charging_chars
     else
-        icon_array=c_battery_discharging_chars
+        icon_array_ref=c_battery_discharging_chars
         # Set warning colors based on thresholds
         if [[ "$capacity" -lt "$c_critical_battery_threshold" ]]; then
             color="<BAR1>"
@@ -124,7 +124,7 @@ mod_draw_dzen2() {
     fi
 
     # Select icon from array based on capacity
-    local num_levels="${#icon_array[@]}"
+    local num_levels="${#icon_array_ref[@]}"
     local level_index=0
 
     if [[ "$num_levels" -gt 1 ]]; then
@@ -137,7 +137,7 @@ mod_draw_dzen2() {
         fi
     fi
 
-    battery_char="${icon_array[$level_index]}"
+    battery_char="${icon_array_ref[$level_index]}"
 
     # Format with configurable battery character and percentage
     local formatted
@@ -148,7 +148,7 @@ mod_draw_dzen2() {
 }
 
 # Helper to read sysfs file safely (strips trailing whitespace)
-_read_sysfs() {
+battery_read_sysfs() {
     local file="$1"
     local default="${2:-}"
     local value
@@ -162,7 +162,7 @@ _read_sysfs() {
 }
 
 # Format a single battery's info for popup
-_format_battery_info() {
+battery_format_battery_info() {
     local bat_path="$1"
     local bat_name
     bat_name=$(basename "$bat_path")
@@ -173,21 +173,21 @@ _format_battery_info() {
     local charge_start charge_end
 
     # Read all available info
-    capacity=$(_read_sysfs "$bat_path/capacity" "?")
-    status=$(_read_sysfs "$bat_path/status" "Unknown")
-    technology=$(_read_sysfs "$bat_path/technology" "")
-    manufacturer=$(_read_sysfs "$bat_path/manufacturer" "")
-    model=$(_read_sysfs "$bat_path/model_name" "")
-    charge_full=$(_read_sysfs "$bat_path/charge_full" "0")
-    charge_full_design=$(_read_sysfs "$bat_path/charge_full_design" "0")
-    charge_now=$(_read_sysfs "$bat_path/charge_now" "0")
-    cycle_count=$(_read_sysfs "$bat_path/cycle_count" "")
-    voltage_now=$(_read_sysfs "$bat_path/voltage_now" "0")
-    voltage_min_design=$(_read_sysfs "$bat_path/voltage_min_design" "0")
-    current_now=$(_read_sysfs "$bat_path/current_now" "0")
-    temp=$(_read_sysfs "$bat_path/temp" "")
-    charge_start=$(_read_sysfs "$bat_path/charge_control_start_threshold" "")
-    charge_end=$(_read_sysfs "$bat_path/charge_control_end_threshold" "")
+    capacity=$(battery_read_sysfs "$bat_path/capacity" "?")
+    status=$(battery_read_sysfs "$bat_path/status" "Unknown")
+    technology=$(battery_read_sysfs "$bat_path/technology" "")
+    manufacturer=$(battery_read_sysfs "$bat_path/manufacturer" "")
+    model=$(battery_read_sysfs "$bat_path/model_name" "")
+    charge_full=$(battery_read_sysfs "$bat_path/charge_full" "0")
+    charge_full_design=$(battery_read_sysfs "$bat_path/charge_full_design" "0")
+    charge_now=$(battery_read_sysfs "$bat_path/charge_now" "0")
+    cycle_count=$(battery_read_sysfs "$bat_path/cycle_count" "")
+    voltage_now=$(battery_read_sysfs "$bat_path/voltage_now" "0")
+    voltage_min_design=$(battery_read_sysfs "$bat_path/voltage_min_design" "0")
+    current_now=$(battery_read_sysfs "$bat_path/current_now" "0")
+    temp=$(battery_read_sysfs "$bat_path/temp" "")
+    charge_start=$(battery_read_sysfs "$bat_path/charge_control_start_threshold" "")
+    charge_end=$(battery_read_sysfs "$bat_path/charge_control_end_threshold" "")
 
     # Calculate health percentage
     local health="--"
@@ -234,7 +234,7 @@ EOS
     [[ -n "$hw_info" ]] && echo "^fg(<WIDGET_INACTIVE>)  ${hw_info}^fg()"
 }
 
-dzen2_show_popup() {
+battery_show_popup() {
     local width=300
     local batteries=()
     local bat
@@ -251,7 +251,7 @@ dzen2_show_popup() {
     # Build content first to count actual lines
     local content=""
     for bat in "${batteries[@]}"; do
-        content+="$(_format_battery_info "$bat")"
+        content+="$(battery_format_battery_info "$bat")"
         content+=$'\n'
     done
 
@@ -260,7 +260,7 @@ dzen2_show_popup() {
     rows=$(echo -n "$content" | grep -c '^')
 
     local x y
-    x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1 + rows)))
+    com_x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1 + rows)))
 
     (
         cat <<EOS
@@ -279,14 +279,14 @@ EOS
         -e 'onstart=uncollapse;button1=exit;button3=exit'
 }
 
-mod_on_action() { [[ $1 != 1 ]] || { dzen2_show_popup </dev/null >&2 & }; }
-mod_on_data() { mod_snapshot_read "$1" g_battery_info; }
+mod_on_action() { [[ $1 != 1 ]] || { battery_show_popup </dev/null >&2 & }; }
+mod_on_data() { com_snapshot_read "$1" g_battery_info; }
 mod_render() {
     ((${#g_battery_info[@]})) || return 0
     if [[ ${g_battery_info[missing]} == 1 ]]; then
         if ((c_show_no_battery)); then printf 'No Battery\n'; else printf '\n'; fi
-    else mod_draw; fi
+    else com_module_draw; fi
 }
-mod_loop() { mod_events 0 snapshot; }
+mod_loop() { com_event_run 0 snapshot; }
 
-mod_run
+com_module_run

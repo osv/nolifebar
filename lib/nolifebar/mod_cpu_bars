@@ -30,9 +30,9 @@ mod_init_vars() {
     c_adaptive_bars=1             # Enable adaptive bar widths/paddings (0=disable)
 }
 
-g_show_total_only=0
-g_cpu_bar_params=""  # Cached adaptive bar parameters
-g_cpu_draw_args=()
+g_cpu_bars_show_total_only=0
+g_cpu_bars_bar_params=""  # Cached adaptive bar parameters
+g_cpu_bars_draw_args=()
 
 mod_draw_dzen2() {
     local total_stats_dzen="$1"
@@ -43,14 +43,14 @@ mod_draw_dzen2() {
     local total_system_perc="$6"
     local total_virt_perc="$7"
     local txt=""
-    if ((g_show_total_only)); then
+    if ((g_cpu_bars_show_total_only)); then
         local colors=()
-        #extract_param_value "-fg_colors" "${c_additional_total_params[@]}")
-        extract_param_value colors "-fg_colors" "${c_additional_total_params[@]}"
+        #com_util_extract_param_value "-fg_colors" "${c_additional_total_params[@]}")
+        com_util_extract_param_value colors "-fg_colors" "${c_additional_total_params[@]}"
         if [ -z "$colors" ]; then
             colors=("${CFG_DEFAULT_STACK_COLORS[@]}")
         else
-            mod_split colors "$colors" ,
+            com_util_str_split colors "$colors" ,
         fi
         printf -v txt "CPU: ^fg(%s)Low %s%%^fg(%s)  Normal %s%%^fg(%s)  System %s%%^fg(%s)  Guest %s%%" \
             "${colors[0]}" "$total_nice_perc" \
@@ -66,32 +66,36 @@ mod_draw_dzen2() {
     printf "^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$txt"
 }
 
-toggle_cpu_view() {
-  echo "Signal received: g_show_total_only=${g_show_total_only}" >&2
-  g_show_total_only=$((g_show_total_only ? 0 : 1))
-  mod_request_redraw
+cpu_bars_toggle_cpu_view() {
+  echo "Signal received: g_cpu_bars_show_total_only=${g_cpu_bars_show_total_only}" >&2
+  g_cpu_bars_show_total_only=$((g_cpu_bars_show_total_only ? 0 : 1))
+  com_legacy_request_redraw
 }
 
-dzen2_show_popup() {
+cpu_bars_show_popup() {
+    local dzen_in_fd dzen_out_fd command process_pid
+    # Bash creates the named coprocess array and its special *_PID variable.
+    local -a popup
+    local popup_PID
     local width="$c_popup_line_width"
     local rows="$c_popup_rows"
 
-    kill_process() {
-        local PID=$1
-        if [[ -n "$PID" ]]; then
-            if kill -9 "$PID"; then
-                notify-send "Process $PID killed"
+    cpu_bars_kill_process() {
+        local process_pid=$1
+        if [[ -n "$process_pid" ]]; then
+            if kill -9 "$process_pid"; then
+                notify-send "Process $process_pid killed"
             else
-                notify-send "Failed to kill $PID"
+                notify-send "Failed to kill $process_pid"
             fi
         fi
     }
 
     local x y
-    x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1+rows)))
+    com_x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1+rows)))
 
     # Start dzen2 as a coprocess without subshells
-    coproc DZEN2_PROC {
+    coproc popup {
         "${CFG_DZEN2_POPUP_CMD[@]}" \
             -x "$x" -y "$y" -w "$width" -h "$c_popup_line_height" \
             -l "$rows" -p "$c_popup_delay" \
@@ -99,17 +103,17 @@ dzen2_show_popup() {
             -e 'onstart=uncollapse;button1=exec:print REFRESH;button3=exit'
     }
     # Assign the coprocess file descriptors to variables
-    exec {DZEN_IN}>&"${DZEN2_PROC[1]}"
-    exec {DZEN_OUT}<&"${DZEN2_PROC[0]}"
+    exec {dzen_in_fd}>&"${popup[1]}"
+    exec {dzen_out_fd}<&"${popup[0]}"
 
     # Ensure the coprocess started successfully
-    if [[ -z "${DZEN2_PROC_PID}" ]]; then
+    if [[ -z "${popup_PID}" ]]; then
         echo "Failed to start dzen2 coprocess"
         return 1
     fi
 
     # Function to generate and send the process list to dzen2
-    send_process_list() {
+    cpu_bars_send_process_list() {
         {
             printf "^cs()\n"
             printf "     Command         CPU    MEM  Arguments\n"
@@ -124,7 +128,7 @@ dzen2_show_popup() {
                 printf " ^ca(1, echo KILL %s)[X]^ca() ^fg(<POPUP_BAR1>)%-15s ^fg(<POPUP_BAR2>)%4s%% ^fg(<POPUP_BAR3>)%4s%% ^fn(<POPUP_FN_SMALL>)^fg(<POPUP_BAR4>)%-s\n", $1, $2, $3, $4, cmd;
             }'
             printf "^fn(<POPUP_FN_SMALL>)^fg(<POPUP_BAR4>)  Click \"[X]\" to kill -9. Left Mouse Click - refresh, Right Mouse Click - quit\n"
-        } | nolifebar-replacer "$CFG_REPLACER_FILE" >&$DZEN_IN
+        } | nolifebar-replacer "$CFG_REPLACER_FILE" >&$dzen_in_fd
     }
 
     # Send initial settings and process list to dzen2
@@ -136,21 +140,21 @@ dzen2_show_popup() {
 ^tw()^fn(<POPUP_FN_BIG>)Process list
 ^cs
 EOS
-    } | nolifebar-replacer "$CFG_REPLACER_FILE" >&$DZEN_IN
-    send_process_list
+    } | nolifebar-replacer "$CFG_REPLACER_FILE" >&$dzen_in_fd
+    cpu_bars_send_process_list
 
     while true; do
         # Wait for a command from dzen2
-        if read -r command <&$DZEN_OUT; then
+        if read -r command <&$dzen_out_fd; then
             case "$command" in
                 KILL\ *)
-                    # Extract PID and kill the process
-                    PID=${command#KILL }
-                    kill_process "$PID"
-                    send_process_list
+                    # Extract process_pid and kill the process
+                    process_pid=${command#KILL }
+                    cpu_bars_kill_process "$process_pid"
+                    cpu_bars_send_process_list
                     ;;
                 REFRESH)
-                    send_process_list
+                    cpu_bars_send_process_list
                     ;;
                 *)
                     echo "Unknown command: $command"
@@ -163,29 +167,31 @@ EOS
     done
 
     # Close file descriptors and wait for the coprocess to exit
-    exec {DZEN_IN}>&-
-    exec {DZEN_OUT}<&-
-    wait "${DZEN2_PROC_PID}"
+    exec {dzen_in_fd}>&-
+    exec {dzen_out_fd}<&-
+    wait "${popup_PID}"
 }
 
-trap 'toggle_cpu_view' SIGUSR1
-trap 'dzen2_show_popup&' SIGUSR2
+trap 'cpu_bars_toggle_cpu_view' SIGUSR1
+trap 'cpu_bars_show_popup&' SIGUSR2
 
-declare -a g_previous_stats
-declare -a g_current_stats
+declare -a g_cpu_bars_previous_stats
+declare -a g_cpu_bars_current_stats
 
-get_cpu_stats() {
-    local -n cpu_stats=$1
-    cpu_stats=()
+cpu_bars_get_cpu_stats() {
+    local line
+    local -n cpu_stats_ref=$1
+    cpu_stats_ref=()
     while read -r line; do
         if [[ $line =~ ^cpu ]]; then
-            cpu_stats+=("$line")
+            cpu_stats_ref+=("$line")
         fi
     done < /proc/stat
 }
 
 # Function to calculate and print CPU usage
-calculate_and_print_usage() {
+cpu_bars_calculate_and_print_usage() {
+    local i
     local result_cores=""
     local result_total=""
     local total_cpu_perc=0
@@ -194,11 +200,11 @@ calculate_and_print_usage() {
     local total_system_perc=0
     local total_virt_perc=0
 
-    for i in "${!g_previous_stats[@]}"; do
+    for i in "${!g_cpu_bars_previous_stats[@]}"; do
         local -a previous
-        mod_fields previous "${g_previous_stats[i]}"
+        com_util_str_split_fields previous "${g_cpu_bars_previous_stats[i]}"
         local -a current
-        mod_fields current "${g_current_stats[i]}"
+        com_util_str_split_fields current "${g_cpu_bars_current_stats[i]}"
         local cpu_identifier="${current[0]}"
 
         local prev_user="${previous[1]}"
@@ -271,7 +277,7 @@ calculate_and_print_usage() {
 
     local total_stats_dzen="" cores_stats_dzen=""
     if [[ "$CFG_BACKEND" == dzen2 ]]; then
-        dzen2_draw_h_stacked_bars total_stats_dzen \
+        com_dzen2_draw_h_stacked_bars total_stats_dzen \
             "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
             -bar_width 5 \
             "${c_additional_total_params[@]}" \
@@ -281,17 +287,17 @@ calculate_and_print_usage() {
 
         if ((c_adaptive_bars)); then
             # Use cached adaptive bar parameters
-            dzen2_draw_h_stacked_bars cores_stats_dzen \
+            com_dzen2_draw_h_stacked_bars cores_stats_dzen \
                 "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
                 -text "CPU ${total_cpu_perc}%" \
                 "${c_additional_core_params[@]}" \
                 -max_value 1000 \
                 -stacks 4 \
                 -values "$result_cores" \
-                -bar_params "$g_cpu_bar_params"
+                -bar_params "$g_cpu_bars_bar_params"
         else
             # Use uniform bar width and padding
-            dzen2_draw_h_stacked_bars cores_stats_dzen \
+            com_dzen2_draw_h_stacked_bars cores_stats_dzen \
                 "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
                 -bar_width 3 \
                 -text "CPU ${total_cpu_perc}%" \
@@ -302,26 +308,26 @@ calculate_and_print_usage() {
         fi
     fi
 
-    g_cpu_draw_args=(
+    g_cpu_bars_draw_args=(
         "$total_stats_dzen" "$cores_stats_dzen" "$total_cpu_perc"
         "$total_nice_perc" "$total_user_perc" "$total_system_perc" "$total_virt_perc"
     )
-    if [[ ${g_mod_collecting:-0} == 1 ]]; then
-        mod_snapshot_emit g_cpu_draw_args
+    if [[ ${g_cpu_bars_collecting:-0} == 1 ]]; then
+        com_snapshot_emit g_cpu_bars_draw_args
     else
-        redraw
+        cpu_bars_redraw
     fi
 }
 
-redraw() {
+cpu_bars_redraw() {
     # No complete CPU sample is available until the first interval finishes.
-    if (( ${#g_cpu_draw_args[@]} )); then mod_draw "${g_cpu_draw_args[@]}"; fi
+    if (( ${#g_cpu_bars_draw_args[@]} )); then com_module_draw "${g_cpu_bars_draw_args[@]}"; fi
 }
 
 mod_collect() {
     # Initialize adaptive bar parameters once at startup
     if [[ "$CFG_BACKEND" == dzen2 ]] && ((c_adaptive_bars)); then
-        cpu_get_adaptive_bar_params g_cpu_bar_params \
+        com_util_cpu_get_adaptive_bar_params g_cpu_bars_bar_params \
             -pcore_width "$c_pcore_width" \
             -ecore_width "$c_ecore_width" \
             -same_pcore_padding "$c_same_pcore_padding" \
@@ -332,22 +338,22 @@ mod_collect() {
             -freq_threshold "$c_freq_threshold"
     fi
 
-    g_mod_collecting=1
+    g_cpu_bars_collecting=1
     while true; do
-        declare -a g_previous_stats
-        get_cpu_stats g_previous_stats
-        mod_collect_wait "$c_interval"
-        declare -a g_current_stats
-        get_cpu_stats g_current_stats
-        calculate_and_print_usage
+        declare -a g_cpu_bars_previous_stats
+        cpu_bars_get_cpu_stats g_cpu_bars_previous_stats
+        com_event_collect_wait "$c_interval"
+        declare -a g_cpu_bars_current_stats
+        cpu_bars_get_cpu_stats g_cpu_bars_current_stats
+        cpu_bars_calculate_and_print_usage
     done
 }
 
-mod_on_data() { mod_snapshot_read "$1" g_cpu_draw_args; }
+mod_on_data() { com_snapshot_read "$1" g_cpu_bars_draw_args; }
 mod_on_action() {
-    if [[ $1 == 1 ]]; then toggle_cpu_view; else dzen2_show_popup </dev/null >&2 & fi
+    if [[ $1 == 1 ]]; then cpu_bars_toggle_cpu_view; else cpu_bars_show_popup </dev/null >&2 & fi
 }
-mod_render() { redraw; }
-mod_loop() { mod_events 0 snapshot; }
+mod_render() { cpu_bars_redraw; }
+mod_loop() { com_event_run 0 snapshot; }
 
-mod_run
+com_module_run

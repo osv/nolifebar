@@ -7,17 +7,17 @@ printf "Executing OpenVPN Plugin\n" >&2
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
-check_dependencies systemctl journalctl
+com_util_check_dependencies systemctl journalctl
 
 declare -A c_services_name_map
 # Dictionary for service status: ON/OFF value, for using in draw fn
-declare -A g_services_status
+declare -A g_openvpn_services_status
 
 mod_init_vars() {
-    service_prefix="openvpn-" # systemd openvpn prefix
+    c_service_prefix="openvpn-" # systemd openvpn prefix
     c_services=() # openvpn systemd services
     c_services_name_map=()
-    c_additional_render_params=() # dzen2_draw_flags
+    c_additional_render_params=() # com_dzen2_draw_flags
 }
 
 # Render cached service state; animation belongs to the worker timer.
@@ -25,28 +25,28 @@ mod_draw_default() {
     local result='' service service_name
     for service in "${c_services[@]}"; do
         service_name=${c_services_name_map[$service]:-$service}
-        result+=" $service_name: ${g_services_status[$service]}"
+        result+=" $service_name: ${g_openvpn_services_status[$service]}"
     done
     printf 'VPN: [%s]\n' "$result"
 }
 mod_draw_dzen2() {
     local out
-    dzen2_draw_flags out c_services_name_map g_services_status c_services \
+    com_dzen2_draw_flags out c_services_name_map g_openvpn_services_status c_services \
         -label VPN "${CFG_DEFAULT_DRAW_FLAG_PARAMS[@]}" \
-        "${c_additional_render_params[@]}" -label_highlight "$(( ${g_blink_steps:-0} % 2 ))"
+        "${c_additional_render_params[@]}" -label_highlight "$(( ${g_openvpn_blink_steps:-0} % 2 ))"
     printf '%s\n' "$out"
 }
 mod_collect() {
     local service service_name status line
     local -a journalctl_cmd=(journalctl -f --since now --output cat)
     for service in "${c_services[@]}"; do
-        service_name=${service_prefix}${service}.service
+        service_name=${c_service_prefix}${service}.service
         status=$(systemctl show -p ActiveState --value "$service_name") || return 1
         if [[ $status == active ]]; then status=ON; else status=OFF; fi
-        g_services_status[$service]=$status
+        g_openvpn_services_status[$service]=$status
         journalctl_cmd+=(-u "$service_name")
     done
-    mod_snapshot_emit g_services_status
+    com_snapshot_emit g_openvpn_services_status
     while IFS= read -r line; do
         case $line in
             *'Stopped OpenVPN instance'*) status=OFF ;;
@@ -54,28 +54,28 @@ mod_collect() {
             *) continue ;;
         esac
         service=${line#*‘}; service=${service%%’*}
-        [[ -n $service && ${g_services_status[$service]+set} ]] || continue
-        g_services_status[$service]=$status
-        mod_snapshot_emit g_services_status
+        [[ -n $service && ${g_openvpn_services_status[$service]+set} ]] || continue
+        g_openvpn_services_status[$service]=$status
+        com_snapshot_emit g_openvpn_services_status
     done < <("${journalctl_cmd[@]}")
 }
 mod_on_data() {
-    mod_snapshot_read "$1" g_services_status || return 1
-    g_blink_steps=9
-    mod_set_timer 250
+    com_snapshot_read "$1" g_openvpn_services_status || return 1
+    g_openvpn_blink_steps=9
+    com_event_set_timer 250
 }
 mod_on_tick() {
-    if ((g_blink_steps > 0)); then ((g_blink_steps-=1)); fi
-    ((g_blink_steps > 0)) || mod_set_timer 0
+    if ((g_openvpn_blink_steps > 0)); then ((g_openvpn_blink_steps-=1)); fi
+    ((g_openvpn_blink_steps > 0)) || com_event_set_timer 0
     return 0
 }
-mod_render() { if ((${#g_services_status[@]})); then mod_draw; fi; }
+mod_render() { if ((${#g_openvpn_services_status[@]})); then com_module_draw; fi; }
 mod_loop() {
     if ((${#c_services[@]} == 0)); then
         echo 'No OpenVPN services configured; set c_services to enable monitoring' >&2
         return 1
     fi
-    mod_events 0 snapshot
+    com_event_run 0 snapshot
 }
 
-mod_run
+com_module_run

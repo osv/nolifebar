@@ -6,13 +6,13 @@ printf "Executing Network Plugin\n" >&2
 source "$MODULE_CORE_DIR/functions"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 
-check_dependencies bc awk
+com_util_check_dependencies bc awk
 
 declare -A c_metric_alert_treshold
-declare -A g_metric_alerts # ON/OFF if value > treshold in c_metric_alert_treshold
-declare -A g_metric_values # raw values of all metrics
+declare -A g_network_metric_alerts # ON/OFF if value > treshold in c_metric_alert_treshold
+declare -A g_network_metric_values # raw values of all metrics
 declare -A c_metric_fmt # how to format value
-declare -A g_metric_formatted # Formatted metric values
+declare -A g_network_metric_formatted # Formatted metric values
 
 mod_init_vars() {
     c_interval=2                # delay for rx/tx check
@@ -79,87 +79,90 @@ mod_init_vars() {
 }
 
 # Stored history
-g_rx_history_values=()
-g_tx_history_values=()
+g_network_rx_history_values=()
+g_network_tx_history_values=()
 # Added history arrays for 60-second averages
-g_rx_history_60=()
-g_tx_history_60=()
+g_network_rx_history_60=()
+g_network_tx_history_60=()
 
 mod_init_draw() {
+    local i
     for ((i=0; i < c_history_size; i++)); do
-        g_rx_history_values+=(0)
-        g_tx_history_values+=(0)
+        g_network_rx_history_values+=(0)
+        g_network_tx_history_values+=(0)
     done
     # Initialize 60-second history arrays with 0
     for ((i=0; i < 60 / c_interval; i++)); do
-        g_rx_history_60+=(0)
-        g_tx_history_60+=(0)
+        g_network_rx_history_60+=(0)
+        g_network_tx_history_60+=(0)
     done
 
-    log_scale_max_value=$(((c_chart_height / 2) - c_chart_stack_padding))
-    printf "Log scale: %s points\n" "$log_scale_max_value"
-    rx_scales=()
-    create_log_scale rx_scales "$c_rx_min_log_scale" "$c_rx_max_log_scale" "$log_scale_max_value"
-    tx_scales=()
-    create_log_scale tx_scales "$c_tx_min_log_scale" "$c_tx_max_log_scale" "$log_scale_max_value"
+    g_network_log_scale_max_value=$(((c_chart_height / 2) - c_chart_stack_padding))
+    printf "Log scale: %s points\n" "$g_network_log_scale_max_value"
+    g_network_rx_scales=()
+    com_util_create_log_scale g_network_rx_scales "$c_rx_min_log_scale" "$c_rx_max_log_scale" "$g_network_log_scale_max_value"
+    g_network_tx_scales=()
+    com_util_create_log_scale g_network_tx_scales "$c_tx_min_log_scale" "$c_tx_max_log_scale" "$g_network_log_scale_max_value"
 
     printf "Using interface for TX RX: %s\n" "$c_interface"
-    interfaces=("/sys/class/net/$c_interface/statistics")
+    g_network_interfaces=("/sys/class/net/$c_interface/statistics")
 
-    if ((c_ping_interval)); then check_dependencies ping; fi
-    if ((c_monitor_ssid_enable)); then check_dependencies iwgetid iwevent; fi
+    if ((c_ping_interval)); then com_util_check_dependencies ping; fi
+    if ((c_monitor_ssid_enable)); then com_util_check_dependencies iwgetid iwevent; fi
 
     printf "Using wifi interface: %s\n" "${c_monitor_ssid_interface:-First active}"
 }
 
-mod_draw_dzen2_log_scaled_bar() {
-    local -n ref_var="$1"
+network_draw_dzen2_log_scaled_bar() {
+    local value
+    local -n result_ref="$1"
 
     local output
 
     # Dynamically calculate scaled values on the fly
     local scaled_rx=()
     local scaled_tx=()
-    for value in "${g_rx_history_values[@]}"; do
+    for value in "${g_network_rx_history_values[@]}"; do
         local scaled
-        find_scale_point scaled rx_scales "$value"
+        com_util_find_scale_point scaled g_network_rx_scales "$value"
         scaled_rx+=("$scaled")
     done
 
-    for value in "${g_tx_history_values[@]}"; do
+    for value in "${g_network_tx_history_values[@]}"; do
         local scaled
-        find_scale_point scaled tx_scales "$value"
+        com_util_find_scale_point scaled g_network_tx_scales "$value"
         scaled_tx+=("$scaled")
     done
 
-    dzen2_draw_centered_bars output \
+    com_dzen2_draw_centered_bars output \
         scaled_rx \
         scaled_tx \
         "${CFG_DEFAULT_CENTERED_BARS_PARAMS[@]}" \
         -text "NetIO" \
         "${c_additional_chart_params[@]}" \
         -height "$c_chart_height" \
-        -max_value "$log_scale_max_value" \
+        -max_value "$g_network_log_scale_max_value" \
         -stack_padding "$c_chart_stack_padding"
 
-    ref_var="$output"
+    result_ref="$output"
 }
 
 mod_draw_dzen2() {
+    local selected_metrics
     local log_scaled_history_bar
-    mod_draw_dzen2_log_scaled_bar \
+    network_draw_dzen2_log_scaled_bar \
         log_scaled_history_bar
 
     local metrics=""
-    if (( c_dzen2_show_short_metric == 1 )); then
+    if (( g_network_show_short_metric == 1 )); then
         selected_metrics=c_visible_metrics_short
     else
         selected_metrics=c_visible_metrics_long
     fi
-    if is_array_not_empty "$selected_metrics"; then
-        dzen2_draw_flags metrics \
-            g_metric_formatted \
-            g_metric_alerts \
+    if com_util_is_array_not_empty "$selected_metrics"; then
+        com_dzen2_draw_flags metrics \
+            g_network_metric_formatted \
+            g_network_metric_alerts \
             "${selected_metrics}" \
             -label "NET" \
             "${CFG_DEFAULT_DRAW_FLAG_PARAMS[@]}" \
@@ -172,16 +175,16 @@ mod_draw_dzen2() {
 }
 
 mod_draw_default() {
-    printf "Down: %4dKB, Up: %4dKB, Ping: %sms\n" "${g_metric_values['rx']}" "${g_metric_values['tx']}" "${g_metric_values['ping']}"
+    printf "Down: %4dKB, Up: %4dKB, Ping: %sms\n" "${g_network_metric_values['rx']}" "${g_network_metric_values['tx']}" "${g_network_metric_values['ping']}"
 }
 
-dzen2_show_popup() {
+network_show_popup() {
     local width=$((c_popup_line_height * 18))
     local rows=9
 
     local x
     local y
-    x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1+rows)))
+    com_x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1+rows)))
 
     (
         cat <<EOS
@@ -191,13 +194,13 @@ dzen2_show_popup() {
 ^tw()^fn(<POPUP_FN_BIG>)Network
 ^cs()
   TX/RX Interface: ^fg(<POPUP_BAR3>)$c_interface
-  Ping to $c_ping_host: ^fg(<POPUP_BAR3>)${g_metric_values[ping]}ms
-  Wifi interface    : ^fg(<POPUP_BAR3>)${g_metric_values[wifi_active_interface]} ^fg(<POPUP_BAR1>)(${g_metric_values[wifi_status]})
-  Wifi signal       : ^fg(<POPUP_BAR3>)-${g_metric_values[wifi_signal_level]}db
-  SSID              : ^fg(<POPUP_BAR3>)${g_metric_values[wifi_ssid]}
-  Torrent app       : ^fg(<POPUP_BAR3>)${g_metric_values[torrent_running]}
+  Ping to $c_ping_host: ^fg(<POPUP_BAR3>)${g_network_metric_values[ping]}ms
+  Wifi interface    : ^fg(<POPUP_BAR3>)${g_network_metric_values[wifi_active_interface]} ^fg(<POPUP_BAR1>)(${g_network_metric_values[wifi_status]})
+  Wifi signal       : ^fg(<POPUP_BAR3>)-${g_network_metric_values[wifi_signal_level]}db
+  SSID              : ^fg(<POPUP_BAR3>)${g_network_metric_values[wifi_ssid]}
+  Torrent app       : ^fg(<POPUP_BAR3>)${g_network_metric_values[torrent_running]}
 
-  ^fg(<POPUP_BAR2>)Download: ${g_metric_values[rx_60]}KB ^right()^fg(<POPUP_BAR1>)Upload: ${g_metric_values[tx_60]}KB .
+  ^fg(<POPUP_BAR2>)Download: ${g_network_metric_values[rx_60]}KB ^right()^fg(<POPUP_BAR1>)Upload: ${g_network_metric_values[tx_60]}KB .
   ^center()^fn(<POPUP_FN_SMALL>)*Network activity in the last 60 seconds
 EOS
     )   | nolifebar-replacer "$CFG_REPLACER_FILE" \
@@ -209,61 +212,63 @@ EOS
 
 }
 
-dzen2_toggle_short_metric() {
-    c_dzen2_show_short_metric=$((c_dzen2_show_short_metric ? 0 : 1))
-    printf "Signal received: c_dzen2_show_short_metric=%s\n" "$c_dzen2_show_short_metric" >&2
-    mod_request_redraw
+network_toggle_short_metric() {
+    g_network_show_short_metric=$((g_network_show_short_metric ? 0 : 1))
+    printf "Signal received: g_network_show_short_metric=%s\n" "$g_network_show_short_metric" >&2
+    com_legacy_request_redraw
 }
 
-trap dzen2_toggle_short_metric SIGUSR1
-trap 'dzen2_show_popup&' SIGUSR2
+trap network_toggle_short_metric SIGUSR1
+trap 'network_show_popup&' SIGUSR2
 
-get_wireless_interface_and_signal() {
+network_get_wireless_interface_and_signal() {
+    local line signal_dbm
+    local -a fields
     local -n interface_ref="$1"
     local -n signal_ref="$2"
-    local _interface="$3"
+    local interface_name="$3"
 
     # Check if /proc/net/wireless exists
     # Static variable to track if the file check message has been printed
-    local -g file_check_done
+    declare -g g_network_file_check_done
     if [ ! -f /proc/net/wireless ]; then
-        if [ -z "$file_check_done" ]; then
+        if [ -z "$g_network_file_check_done" ]; then
             printf "File /proc/net/wireless does not exist or is not accessible.\n" >&2
-            file_check_done=1
+            g_network_file_check_done=1
         fi
         return 1
     fi
 
     # If interface is not provided, find the first wireless interface
-    if [ -z "$_interface" ]; then
+    if [ -z "$interface_name" ]; then
         while IFS= read -r line; do
             # Check if the first word ends with a colon
             if [[ "$line" =~ ^[[:alnum:]]+[:] ]]; then
                 # Extract the interface name before the first colon
-                _interface="${line%%:*}"
+                interface_name="${line%%:*}"
                 break
             fi
         done < /proc/net/wireless
 
-        if [ -z "$_interface" ]; then
+        if [ -z "$interface_name" ]; then
             return 1
         fi
     fi
-    interface_ref="$_interface"
+    interface_ref="$interface_name"
 
     # Now that we have the interface, find its signal level
     while IFS= read -r line; do
-        if [[ "$line" =~ ^"$_interface:" ]]; then
+        if [[ "$line" =~ ^"$interface_name:" ]]; then
             # Split the line into an array by spaces
-            mod_fields fields "$line"
+            com_util_str_split_fields fields "$line"
 
             # Signal level is the 4th field (index 3 in array)
-            signal_level="${fields[3]}"
+            signal_dbm="${fields[3]}"
 
             # Remove any decimal part if present
-            signal_level="${signal_level%.*}"
+            signal_dbm="${signal_dbm%.*}"
             # negate value, "-" will be added at format time
-            signal_ref=$((-signal_level))
+            signal_ref=$((-signal_dbm))
             return 0
         fi
     done < /proc/net/wireless
@@ -271,51 +276,52 @@ get_wireless_interface_and_signal() {
     return 1
 }
 
-get_wifi_ssid() {
+network_get_wifi_ssid() {
     local -n ssid_ref="$1"
     ssid_ref=$(iwgetid -r "$c_monitor_ssid_interface")
 }
 
-run_wifi_ssid_monitor_cmd() {
+network_run_wifi_ssid_monitor_cmd() {
     local line
     local -A g_network_aux=()
-    g_network_aux[wifi_ssid]=$(iwgetid -r ${c_monitor_ssid_interface:+$c_monitor_ssid_interface} {g_mod_wait_fd}<&-)
-    mod_snapshot_emit g_network_aux
+    g_network_aux[wifi_ssid]=$(iwgetid -r ${c_monitor_ssid_interface:+$c_monitor_ssid_interface} {_com_event_wait_fd}<&-)
+    com_snapshot_emit g_network_aux
     while IFS= read -r line; do
         [[ $line == *'New Access Point/Cell address'* ]] || continue
-        mod_collect_wait 2 || return 1
-        g_network_aux[wifi_ssid]=$(iwgetid -r ${c_monitor_ssid_interface:+$c_monitor_ssid_interface} {g_mod_wait_fd}<&-)
-        mod_snapshot_emit g_network_aux
-    done < <(exec iwevent </dev/null {g_mod_wait_fd}<&-)
+        com_event_collect_wait 2 || return 1
+        g_network_aux[wifi_ssid]=$(iwgetid -r ${c_monitor_ssid_interface:+$c_monitor_ssid_interface} {_com_event_wait_fd}<&-)
+        com_snapshot_emit g_network_aux
+    done < <(exec iwevent </dev/null {_com_event_wait_fd}<&-)
 }
 
-run_ping_cmd() {
+network_run_ping_cmd() {
     local line ping_time
     local -A g_network_aux=()
     while IFS= read -r line; do
         [[ $line == *time=* ]] || continue
         ping_time=${line#*time=}; ping_time=${ping_time%%.*}; ping_time=${ping_time%% *}
         g_network_aux[ping]=$ping_time
-        mod_snapshot_emit g_network_aux
-    done < <(exec ping "$c_ping_host" -i "$c_ping_interval" "${c_ping_params[@]}" </dev/null {g_mod_wait_fd}<&-)
+        com_snapshot_emit g_network_aux
+    done < <(exec ping "$c_ping_host" -i "$c_ping_interval" "${c_ping_params[@]}" </dev/null {_com_event_wait_fd}<&-)
 }
 
 mod_collectors_init() {
-    if ((c_ping_interval > 0)); then mod_register_collector run_ping_cmd || return $?; fi
-    if ((c_monitor_ssid_enable)); then mod_register_collector run_wifi_ssid_monitor_cmd || return $?; fi
+    if ((c_ping_interval > 0)); then com_event_register_collector network_run_ping_cmd || return $?; fi
+    if ((c_monitor_ssid_enable)); then com_event_register_collector network_run_wifi_ssid_monitor_cmd || return $?; fi
     return 0
 }
 mod_collect_on_aux() {
     local -A g_network_aux=()
     local key
-    mod_snapshot_read "$1" g_network_aux || return 1
+    com_snapshot_read "$1" g_network_aux || return 1
     for key in "${!g_network_aux[@]}"; do
-        case $key in ping|wifi_ssid) g_metric_values[$key]=${g_network_aux[$key]} ;; *) return 1 ;; esac
+        case $key in ping|wifi_ssid) g_network_metric_values[$key]=${g_network_aux[$key]} ;; *) return 1 ;; esac
     done
 }
 
 # Function to get network data in KB, returns (received transmitted)
-get_network_data() {
+network_get_network_data() {
+    local rx_file tx_file value rx_kb tx_kb
     local -n rx_var_ref="$1"
     local -n tx_var_ref="$2"
 
@@ -323,7 +329,7 @@ get_network_data() {
     local tx_bytes=0
 
     local interface
-    for interface in "${interfaces[@]}"; do
+    for interface in "${g_network_interfaces[@]}"; do
         for rx_file in $interface/rx_bytes; do
             if [ -f "$rx_file" ]; then
                 read -r value < "$rx_file"
@@ -347,103 +353,107 @@ get_network_data() {
 }
 
 mod_collect() {
+    local rx tx val
     local initial_rx=0
     local initial_tx=0
 
-    g_metric_values[ping]='--'
-    g_metric_values[wifi_ssid]='-'
+    g_network_metric_values[ping]='--'
+    g_network_metric_values[wifi_ssid]='-'
 
-    get_network_data initial_rx initial_tx
+    network_get_network_data initial_rx initial_tx
 
     while true; do
         local current_rx=0
         local current_tx=0
-        get_network_data current_rx current_tx
+        network_get_network_data current_rx current_tx
 
         rx=$(((current_rx - initial_rx) / c_interval))
         tx=$(((current_tx - initial_tx) / c_interval))
 
         # Update current history
-        g_rx_history_values+=("$rx")
-        g_tx_history_values+=("$tx")
+        g_network_rx_history_values+=("$rx")
+        g_network_tx_history_values+=("$tx")
         # Maintain c_history_size for drawing
-        g_rx_history_values=("${g_rx_history_values[@]:1}")
-        g_tx_history_values=("${g_tx_history_values[@]:1}")
+        g_network_rx_history_values=("${g_network_rx_history_values[@]:1}")
+        g_network_tx_history_values=("${g_network_tx_history_values[@]:1}")
 
         # Update 60-second history
-        g_rx_history_60+=("$rx")
-        g_tx_history_60+=("$tx")
+        g_network_rx_history_60+=("$rx")
+        g_network_tx_history_60+=("$tx")
 
         # Ensure 60-second history does not exceed 60/interval entries
-        if [ "${#g_rx_history_60[@]}" -gt $((60 / c_interval)) ]; then
-            g_rx_history_60=("${g_rx_history_60[@]:1}")
-            g_tx_history_60=("${g_tx_history_60[@]:1}")
+        if [ "${#g_network_rx_history_60[@]}" -gt $((60 / c_interval)) ]; then
+            g_network_rx_history_60=("${g_network_rx_history_60[@]:1}")
+            g_network_tx_history_60=("${g_network_tx_history_60[@]:1}")
         fi
 
         # Calculate average over the last 60 seconds
         local sum_rx=0
         local sum_tx=0
-        for val in "${g_rx_history_60[@]}"; do
+        for val in "${g_network_rx_history_60[@]}"; do
             sum_rx=$((sum_rx + val))
         done
-        for val in "${g_tx_history_60[@]}"; do
+        for val in "${g_network_tx_history_60[@]}"; do
             sum_tx=$((sum_tx + val))
         done
 
         local avg_rx=0
         local avg_tx=0
-        if [ "${#g_rx_history_60[@]}" -gt 0 ]; then
-            avg_rx=$((sum_rx / ${#g_rx_history_60[@]}))
+        if [ "${#g_network_rx_history_60[@]}" -gt 0 ]; then
+            avg_rx=$((sum_rx / ${#g_network_rx_history_60[@]}))
         fi
-        if [ "${#g_tx_history_60[@]}" -gt 0 ]; then
-            avg_tx=$((sum_tx / ${#g_tx_history_60[@]}))
+        if [ "${#g_network_tx_history_60[@]}" -gt 0 ]; then
+            avg_tx=$((sum_tx / ${#g_network_tx_history_60[@]}))
         fi
 
         initial_rx=$current_rx
         initial_tx=$current_tx
 
-        g_metric_values["tx"]="$tx"
-        g_metric_values["rx"]="$rx"
+        g_network_metric_values["tx"]="$tx"
+        g_network_metric_values["rx"]="$rx"
 
         # Assign average metrics
-        g_metric_values["tx_60"]="$avg_tx"
-        g_metric_values["rx_60"]="$avg_rx"
+        g_network_metric_values["tx_60"]="$avg_tx"
+        g_network_metric_values["rx_60"]="$avg_rx"
 
         # read files for wifi interface and signal level
         local active_wifi_interface="--"
         local signal_level="-"
-        get_wireless_interface_and_signal active_wifi_interface signal_level "$c_monitor_ssid_interface"
-        g_metric_values["wifi_active_interface"]="$active_wifi_interface"
-        g_metric_values["wifi_signal_level"]="$signal_level"
+        network_get_wireless_interface_and_signal active_wifi_interface signal_level "$c_monitor_ssid_interface"
+        g_network_metric_values["wifi_active_interface"]="$active_wifi_interface"
+        g_network_metric_values["wifi_signal_level"]="$signal_level"
         if [ "$active_wifi_interface" == "--" ]; then
-            g_metric_values['wifi_status']="Off"
+            g_network_metric_values['wifi_status']="Off"
         else
-            g_metric_values['wifi_status']="On"
+            g_network_metric_values['wifi_status']="On"
         fi
 
         # Check for running torrent
         if [ -n "$c_check_torrent_lock_file" ]; then
             if [ -f "$c_check_torrent_lock_file" ]; then
-                g_metric_values['torrent_running']="On"
+                g_network_metric_values['torrent_running']="On"
             else
-                g_metric_values['torrent_running']="--"
+                g_network_metric_values['torrent_running']="--"
             fi
         fi
 
-        update_threshold g_metric_alerts g_metric_values c_metric_alert_treshold
-        apply_dictionary_value_format g_metric_formatted g_metric_values c_metric_fmt
+        com_util_update_threshold g_network_metric_alerts g_network_metric_values c_metric_alert_treshold
+        com_util_apply_dictionary_value_format g_network_metric_formatted g_network_metric_values c_metric_fmt
 
-        mod_snapshot_emit g_metric_values g_metric_formatted g_metric_alerts g_rx_history_values g_tx_history_values g_rx_history_60 g_tx_history_60
-        mod_collect_wait "$c_interval"
+        com_snapshot_emit g_network_metric_values g_network_metric_formatted g_network_metric_alerts g_network_rx_history_values g_network_tx_history_values g_network_rx_history_60 g_network_tx_history_60
+        com_event_collect_wait "$c_interval"
     done
 }
 
 mod_on_data() {
-    mod_snapshot_read "$1" g_metric_values g_metric_formatted g_metric_alerts g_rx_history_values g_tx_history_values g_rx_history_60 g_tx_history_60
+    com_snapshot_read "$1" g_network_metric_values g_network_metric_formatted g_network_metric_alerts g_network_rx_history_values g_network_tx_history_values g_network_rx_history_60 g_network_tx_history_60
 }
 mod_on_action() {
-    if [[ $1 == 1 ]]; then dzen2_toggle_short_metric; else dzen2_show_popup </dev/null >&2 & fi
+    if [[ $1 == 1 ]]; then network_toggle_short_metric; else network_show_popup </dev/null >&2 & fi
 }
-mod_loop() { mod_events 0 snapshot; }
+mod_loop() {
+    g_network_show_short_metric=$c_dzen2_show_short_metric
+    com_event_run 0 snapshot
+}
 
-mod_run
+com_module_run

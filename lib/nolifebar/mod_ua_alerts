@@ -20,12 +20,12 @@ mod_draw_dzen2() {
     printf "^ca(1, kill -SIGUSR1 $$)$c_text^ca()\n"
 }
 
-dzen2_show_popup() {
-    check_dependencies convert curl
+ua_alerts_show_popup() {
+    com_util_check_dependencies convert curl
     local height=$((c_popup_height + 20))
     local x
     local y
-    x11_get_good_tooltip_position x y $c_popup_width $height
+    com_x11_get_good_tooltip_position x y $c_popup_width $height
 
     {
         cat <<EOS
@@ -33,7 +33,7 @@ dzen2_show_popup() {
 ^normbg(<POPUP_BG>)
 ^normfn(<POPUP_FN_SMALL>)
 EOS
-        fetch_and_display_xpm_image
+        ua_alerts_fetch_and_display_xpm_image
     }   | nolifebar-replacer "$CFG_REPLACER_FILE" \
         | "${CFG_DZEN2_POPUP_CMD[@]}" -p $c_popup_delay \
             -ta 'c' \
@@ -42,7 +42,7 @@ EOS
             -e 'onstart=uncollapse;button1=exit;button3=exit'
 }
 
-fetch_and_display_xpm_image() {
+ua_alerts_fetch_and_display_xpm_image() {
     # Configuration
     local url="$c_popup_telegram_url"
     local temp_dir="$TMP_DIR/ua_alert"
@@ -121,9 +121,9 @@ fetch_and_display_xpm_image() {
     echo "^i($xpm_image)"
 }
 
-mod_on_action() { [[ $1 != 1 ]] || { dzen2_show_popup </dev/null >&2 & }; }
+mod_on_action() { [[ $1 != 1 ]] || { ua_alerts_show_popup </dev/null >&2 & }; }
 
 mod_draw_default() { printf '%s\n' "$c_text"; }
-mod_loop() { mod_events 0 idle; }
+mod_loop() { com_event_run 0 idle; }
 
-mod_run
+com_module_run

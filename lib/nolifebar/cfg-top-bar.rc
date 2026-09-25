@@ -133,21 +133,21 @@ MOD_MEM_init_vars() {
 
 # draw mem and swap bars
 MOD_MEM_draw_dzen2() {
-  local used_percentage="${g_memstat[used_percentage]}"
-  local mem_total="${g_memstat[mem_total]}"
-  local mem_used="${g_memstat[mem_used]}"
-  local mem_buffers="${g_memstat[mem_buffers]}"
-  local mem_cached="${g_memstat[mem_cached]}"
-  local mem_shared="${g_memstat[mem_shared]}"
-  local mem_swap_total="${g_memstat[mem_swap_total]}"
-  local mem_used_swap="${g_memstat[mem_used_swap]}"
-  local zfs_arc_size="${g_memstat[zfs_arc_size]}"
+  local used_percentage="${g_mem_stats[used_percentage]}"
+  local mem_total="${g_mem_stats[mem_total]}"
+  local mem_used="${g_mem_stats[mem_used]}"
+  local mem_buffers="${g_mem_stats[mem_buffers]}"
+  local mem_cached="${g_mem_stats[mem_cached]}"
+  local mem_shared="${g_mem_stats[mem_shared]}"
+  local mem_swap_total="${g_mem_stats[mem_swap_total]}"
+  local mem_used_swap="${g_mem_stats[mem_used_swap]}"
+  local zfs_arc_size="${g_mem_stats[zfs_arc_size]}"
   local mem_buf_and_shared=$((mem_buffers + mem_shared))
   local mem_used_without_arc=$((mem_used - zfs_arc_size))
 
   local bar_size=104
   local mem_bar
-  dzen2_draw_stacked_bar mem_bar \
+  com_dzen2_draw_stacked_bar mem_bar \
     -width "$bar_size" \
     -height 7 \
     -draw_outline \
@@ -156,7 +156,7 @@ MOD_MEM_draw_dzen2() {
     -padding 1 \
     -max_value "${mem_total}"
 
-  dzen2_draw_stacked_bar swap_bar \
+  com_dzen2_draw_stacked_bar swap_bar \
     -width "$bar_size" \
     -height 7 \
     -draw_outline \
@@ -210,7 +210,7 @@ MOD_CAVA_OUT_init_vars() {
 
   # c_fn_create_file="MOD_CAVA_OUT_custom_create_config" # override create cava config file function
 
-  # dzen2_draw_h_stacked_bars additional params
+  # com_dzen2_draw_h_stacked_bars additional params
   c_additional_bar_params=(
     -bar_width 1
     -bar_padding 1
@@ -246,7 +246,7 @@ MOD_CAVA_IN_init_vars() {
 
   # c_fn_create_file="MOD_CAVA_IN_custom_create_config" # override create cava config file function
 
-  # # dzen2_draw_h_stacked_bars additional params
+  # # com_dzen2_draw_h_stacked_bars additional params
   # c_additional_bar_params=(
   #   -bar_width 1
   #   -bar_padding 1
@@ -257,7 +257,7 @@ MOD_CAVA_IN_init_vars() {
 # Custom create cava config
 MOD_CAVA_IN_custom_create_config() {
     local config="$1"
-    check_dependencies pactl
+    com_util_check_dependencies pactl
     default_source=$(pactl info | grep "Default Source" | cut -d ' ' -f3)
 
     cat << EOF > "$config"
@@ -303,7 +303,7 @@ MOD_NVIDIA_init_vars() {
   c_interval=6
   c_gpu_index=0
 
-  # additional dzen2_draw_flags params
+  # additional com_dzen2_draw_flags params
   c_additional_render_params=()
 
   c_gpu_metrics_alert_treshold=(
@@ -356,11 +356,11 @@ MOD_BATTERY_init_vars() {
 
 # Arguments: name fan_speed power_draw memory_total memory_free memory_used gpu_utilization temperature
 MOD_NVIDIA_draw_dzen2() {
-  memory_total="${g_gpu_metrics_value[memory.total]}"
-  memory_used="${g_gpu_metrics_value[memory.used]}"
+  local memory_total="${g_nvidia_metric_values[memory.total]}"
+  local memory_used="${g_nvidia_metric_values[memory.used]}"
 
   local mem_bar
-  dzen2_draw_stacked_bar mem_bar \
+  com_dzen2_draw_stacked_bar mem_bar \
     -width 104 \
     -height 7 \
     -draw_outline \
@@ -371,7 +371,7 @@ MOD_NVIDIA_draw_dzen2() {
     -max_value "${memory_total}"
 
   local widget
-  mod_nvidia_draw_flags widget
+  nvidia_draw_flags widget
 
   local out="^p(-104)${mem_bar}^p(2)^r(10x1)^r(1x20)^p(4)^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)${widget}^ca()^ca()"
   printf "%s\n" "$out"

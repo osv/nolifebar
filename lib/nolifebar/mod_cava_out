@@ -7,20 +7,20 @@ printf "Executing CAVA Output Plugin\n" >&2
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
-check_dependencies cava pactl
+com_util_check_dependencies cava pactl
 
 # shared cava
 . "$MODULE_CORE_DIR/sc.functions"
 
-cava_cfg="$TMP_DIR/cava_out.cfg"
+g_cava_out_config_file="$TMP_DIR/cava_out.cfg"
 
-g_sc_base_dzen2_bar_params=(-text 'Audio-Out')
+g_shared_cava_base_dzen2_bar_params=(-text 'Audio-Out')
 
 mod_init_vars() {
     c_framerate=15
     c_bars=30
     c_height=$((CFG_HEIGHT - 2)) # Raw sample range, also needed by other backends.
-    c_fn_create_file="default_create_config"
+    c_fn_create_file="cava_out_default_create_config"
 }
 
 mod_init_dzen2_vars() {
@@ -30,7 +30,7 @@ mod_init_dzen2_vars() {
     c_additional_bar_params=(-fg_colors "<BAR4>")
 }
 
-default_create_config() {
+cava_out_default_create_config() {
     local config="$1"
     cat << EOF > "$config"
 [general]
@@ -57,7 +57,7 @@ EOF
 }
 
 mod_loop() {
-    sc_run_cava_and_print_to_file "$cava_cfg" "$FIFO_FILE"
+    shared_cava_run_cava_and_print_to_file "$g_cava_out_config_file" "$FIFO_FILE"
 }
 
-mod_run
+com_module_run

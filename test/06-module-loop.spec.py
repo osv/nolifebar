@@ -150,7 +150,7 @@ mod_collect() { exec cat; }
 mod_on_data() { sample=$1; }
 mod_on_action() { view=$((1-view)); }
 mod_render() { printf '%s:%s:%s\\n' "$sample" "$view" "$$"; }
-mod_events
+com_event_run
 ''')
         self.frame(f'initial:0:{p.pid}\n'.encode())
         children_file = Path(f'/proc/{p.pid}/task/{p.pid}/children')
@@ -176,7 +176,7 @@ mod_collect() { exec cat; }
 mod_on_data() { sample=$1; }
 mod_on_action() { view=$((1-view)); }
 mod_render() { printf '%s:%s:%s\\n' "$sample" "$view" "$$"; }
-mod_events
+com_event_run
 ''')
         self.frame(f'initial:0:{p.pid}\n'.encode())
         pending = b''
@@ -198,7 +198,7 @@ mod_events
 mod_collect() { exec cat; }
 mod_on_data() { :; }
 mod_render() { printf '%s\\n' "$BASHPID"; }
-mod_events
+com_event_run
 ''')
         until(lambda: b'\n' in self.output_bytes())
         worker = int(self.bytes.splitlines()[0])
@@ -223,7 +223,7 @@ sample=initial
 mod_collect() { exec cat; }
 mod_on_data() { sample=$1; }
 mod_render() { printf '%s\\n' "$sample"; }
-mod_events
+com_event_run
 ''')
         self.frame(b'initial\n')
         p.stdin.write('Київ 🐈\n'.encode()); p.stdin.flush()
@@ -243,7 +243,7 @@ mod_render() {
     if ((view == 0)); then kill -USR1 "$$"; fi
     printf ':%s\\n' "$view"
 }
-mod_events
+com_event_run
 ''')
         self.frame(b'1:' + b'0' * 5000 + b':1\n')
         self.assertEqual(self.bytes, b'0:' + b'0' * 5000 + b':0\n1:' + b'0' * 5000 + b':1\n')
@@ -254,10 +254,10 @@ mod_events
         code = '''source "$MODULE_CORE_DIR/functions"
 declare -A values=([empty]='' [spaces]=' a b ' [escape]=$'one\\ttwo\\nthree%0A' [code]='$(touch MARKER)')
 array=('' ' a ' $'b\\nc')
-exec {snapshot_fd}< <(mod_snapshot_emit values array)
+exec {snapshot_fd}< <(com_snapshot_emit values array)
 IFS= read -r -d '' snapshot <&$snapshot_fd
 values=([stale]=old); array=(old stale)
-mod_snapshot_read "$snapshot" values array || exit 11
+com_snapshot_read "$snapshot" values array || exit 11
 [[ ${values[spaces]} == ' a b ' && ${values[empty]+set} == set && ! ${values[stale]+set} ]] || exit 12
 [[ ${values[escape]} == $'one\\ttwo\\nthree%0A' && ${array[2]} == $'b\\nc' && ${#array[@]} == 3 ]] || exit 13
 '''.replace('MARKER', str(marker))
@@ -273,7 +273,7 @@ mod_snapshot_read "$snapshot" values array || exit 11
         os.close(replacement)
         p = self.shell(modules.definitions('time') + '''
 mod_init_vars
-draw_fn=mod_draw_dzen2
+_com_module_draw_fn=mod_draw_dzen2
 mod_loop
 ''')
         # Wait for the broker to open the FIFO, without creating a reader here.
@@ -302,7 +302,7 @@ mod_loop
     def test_time_toggle_without_waiting_for_timer(self):
         p = self.shell(modules.definitions('time') + '''
 mod_init_vars
-draw_fn=mod_draw_default
+_com_module_draw_fn=mod_draw_default
 mod_loop
 ''')
         until(lambda: b'\n' in self.output_bytes())
@@ -349,14 +349,14 @@ mod_init_vars
 c_adaptive_bars=0
 c_interval=.02
 counter=0
-get_cpu_stats() {
+cpu_bars_get_cpu_stats() {
     counter=$((counter + 1))
     local -n result=$1
     result=("cpu $((counter*10)) 0 0 $((counter*90)) 0 0 0 0 0 0")
     printf '%s\\n' "$BASHPID" > "$TMP_DIR/sampler-pid"
 }
-render() { printf 'cpu:%s:%s\\n' "$3" "$g_show_total_only"; }
-draw_fn=render
+render() { printf 'cpu:%s:%s\\n' "$3" "$g_cpu_bars_show_total_only"; }
+_com_module_draw_fn=render
 mod_loop
 ''')
         self.frame(b'cpu:10:0\n')
@@ -376,19 +376,19 @@ c_monitor_ssid_enable=0
 c_check_torrent_lock_file=''
 mod_init_draw
 counter=0
-get_network_data() {
+network_get_network_data() {
     local -n r=$1 t=$2
     counter=$((counter+1)); r=$((counter*10)); t=$((counter*20))
 }
-get_wireless_interface_and_signal() { return 0; }
-mod_collect_wait() { IFS= read -r -t .01 -u "$delay_fd" unused || :; }
+network_get_wireless_interface_and_signal() { return 0; }
+com_event_collect_wait() { IFS= read -r -t .01 -u "$delay_fd" unused || :; }
 exec {delay_fd}<> <(:)
 render() {
     # Slow renderer forces coalescing, while history stays in the collector.
     IFS= read -r -t .06 -u "$delay_fd" unused || :
-    printf 'history:%s:%s\\n' "${g_rx_history_values[*]}" "${g_metric_values[rx_60]}"
+    printf 'history:%s:%s\\n' "${g_network_rx_history_values[*]}" "${g_network_metric_values[rx_60]}"
 }
-draw_fn=render
+_com_module_draw_fn=render
 mod_loop
 ''')
         self.frame(b'history:10 10 10 10 10:10\n')
@@ -404,8 +404,8 @@ exec sleep 30
         p = self.shell(modules.definitions('nvidia') + '''
 mod_init_vars
 c_gpu_index=3
-render() { printf 'gpu:%s:%s\\n' "${g_gpu_metrics_value[power.draw]:-none}" "$g_dzen2_show_short_metric"; }
-draw_fn=render
+render() { printf 'gpu:%s:%s\\n' "${g_nvidia_metric_values[power.draw]:-none}" "$g_nvidia_dzen2_show_short_metric"; }
+_com_module_draw_fn=render
 mod_loop
 ''')
         self.frame(b'gpu:24:1\n')
@@ -432,7 +432,7 @@ mod_loop
 mod_collect() { printf 'start\\n' >> "$TMP_DIR/starts"; return 17; }
 mod_on_data() { :; }
 mod_render() { :; }
-mod_events
+com_event_run
 ''')
         _, err = p.communicate(timeout=3)
         self.assertEqual(p.returncode, 1, err)
@@ -495,29 +495,29 @@ class OptimizedIntegrationTests(Fixture):
         p = self.shell(r'''source "$MODULE_CORE_DIR/functions"
 declare -A values=([z]='Київ 🐈' [a]=$' :,%\t\n\\*?' ['odd key:[]']='value')
 array=('' ' a ')
-exec {fd}< <(mod_snapshot_emit values array)
+exec {fd}< <(com_snapshot_emit values array)
 IFS= read -r -d '' snapshot <&$fd
 values=([a]=$' :,%\t\n\\*?' ['odd key:[]']='value' [z]='Київ 🐈')
-exec {fd2}< <(mod_snapshot_emit values array)
+exec {fd2}< <(com_snapshot_emit values array)
 IFS= read -r -d '' same <&$fd2
 [[ $snapshot == "$same" ]] || exit 10
 values=([old]=unchanged)
-mod_snapshot_read "${snapshot%?}" values array && exit 11
+com_snapshot_read "${snapshot%?}" values array && exit 11
 [[ ${values[old]} == unchanged ]] || exit 12
-mod_snapshot_read "$snapshot" values array || exit 13
+com_snapshot_read "$snapshot" values array || exit 13
 [[ ${values[z]} == 'Київ 🐈' && ${values['odd key:[]']} == value && ${array[0]+set} ]] || exit 14
-mod_snapshot_read '6:values1:11:x99999:oops' values && exit 15
-mod_snapshot_read '6:values1:11:x1:a6:values1:0' values && exit 16
+com_snapshot_read '6:values1:11:x99999:oops' values && exit 15
+com_snapshot_read '6:values1:11:x1:a6:values1:0' values && exit 16
 # The exact 65536-byte envelope includes names/counts/keys/length fields.
 values=([x]='')
 printf -v 'values[x]' '%065516d' 0
-exec {fd3}< <(mod_snapshot_emit values)
+exec {fd3}< <(com_snapshot_emit values)
 IFS= read -r -d '' boundary <&$fd3
 LC_ALL=C
 [[ ${#boundary} == 65536 ]] || exit 17
-mod_snapshot_read "$boundary" values || exit 18
+com_snapshot_read "$boundary" values || exit 18
 values[x]+=x
-mod_snapshot_emit values && exit 19
+com_snapshot_emit values && exit 19
 exit 0
 ''')
         _, err = p.communicate(timeout=5)
@@ -530,26 +530,26 @@ auxiliary() {
     local -A aux=([value]=0)
     while :; do
         aux[value]=$((aux[value]+1))
-        mod_snapshot_emit aux
-        mod_collect_wait .007 || return 1
+        com_snapshot_emit aux
+        com_event_collect_wait .007 || return 1
     done
 }
-mod_collectors_init() { mod_register_collector auxiliary; }
+mod_collectors_init() { com_event_register_collector auxiliary; }
 mod_collect_on_aux() {
     local -A aux
-    mod_snapshot_read "$1" aux || return 1
+    com_snapshot_read "$1" aux || return 1
     data[aux]=${aux[value]}
 }
 mod_collect() {
     while :; do
         data[counter]=$((data[counter]+1))
-        mod_snapshot_emit data
-        mod_collect_wait .005 || return 1
+        com_snapshot_emit data
+        com_event_collect_wait .005 || return 1
     done
 }
-mod_on_data() { mod_snapshot_read "$1" data; }
+mod_on_data() { com_snapshot_read "$1" data; }
 mod_render() { printf '%s:%s\n' "${data[counter]}" "${data[aux]}"; }
-mod_events 0 snapshot
+com_event_run 0 snapshot
 ''')
         self.frame(b'10:')
         def tree():
@@ -567,7 +567,7 @@ mod_events 0 snapshot
         self.command('nolifebar-kbd', 'exec cat\n')
         p = self.shell(modules.definitions('xkbd') + r'''
 mod_init_vars
-draw_fn=mod_draw_default
+_com_module_draw_fn=mod_draw_default
 mod_loop
 ''')
         p.stdin.write(b'Layout: English\nCaps Lock: OFF\n'); p.stdin.flush()
@@ -584,8 +584,8 @@ mod_loop
         p = self.shell(modules.definitions('openvpn') + r'''
 mod_init_vars
 c_services=(office)
-render() { printf 'blink:%s\n' "${g_blink_steps:-0}"; }
-draw_fn=render
+render() { printf 'blink:%s\n' "${g_openvpn_blink_steps:-0}"; }
+_com_module_draw_fn=render
 mod_loop
 ''')
         self.frame(b'blink:0\n')
@@ -600,26 +600,26 @@ declare -A data=([value]=0)
 auxiliary() {
     local -A auxiliary_data=([value]=0)
     while IFS= read -r line; do
-        mod_collect_wait .01 || return 1
+        com_event_collect_wait .01 || return 1
         auxiliary_data[value]=$line
-        mod_snapshot_emit auxiliary_data
+        com_snapshot_emit auxiliary_data
     done < <(printf '1\n2\n'; exec sleep 30)
 }
-mod_collectors_init() { mod_register_collector auxiliary; }
+mod_collectors_init() { com_event_register_collector auxiliary; }
 mod_collect_on_aux() {
     local -A auxiliary_data
-    mod_snapshot_read "$1" auxiliary_data || return 1
+    com_snapshot_read "$1" auxiliary_data || return 1
     data[value]=${auxiliary_data[value]}
 }
 mod_collect() {
     while :; do
-        mod_collect_wait .01 || return 1
-        mod_snapshot_emit data
+        com_event_collect_wait .01 || return 1
+        com_snapshot_emit data
     done
 }
-mod_on_data() { mod_snapshot_read "$1" data; }
+mod_on_data() { com_snapshot_read "$1" data; }
 mod_render() { printf 'aux:%s\n' "${data[value]}"; }
-mod_events 0 snapshot
+com_event_run 0 snapshot
 ''')
         self.frame(b'aux:2\n')
         self.assertIsNone(p.poll())
@@ -628,8 +628,8 @@ mod_events 0 snapshot
         self.command('nolifebar-xworkspaces', 'exec cat\n')
         p = self.shell(modules.definitions('xworkspaces') + r'''
 mod_init_vars
-render() { printf 'ws:%s\n' "${g_names[*]}"; }
-draw_fn=render
+render() { printf 'ws:%s\n' "${g_xworkspaces_names[*]}"; }
+_com_module_draw_fn=render
 mod_loop
 ''')
         self.frame(b'ws:\n')
@@ -641,11 +641,11 @@ mod_loop
 
     def test_auxiliary_eof_stops_module_and_all_children(self):
         p = self.shell(r'''source "$MODULE_CORE_DIR/functions"
-auxiliary() { mod_collect_wait .05; }
-mod_collectors_init() { mod_register_collector auxiliary; }
-mod_collect() { while :; do mod_collect_wait .01 || return 1; done; }
+auxiliary() { com_event_collect_wait .05; }
+mod_collectors_init() { com_event_register_collector auxiliary; }
+mod_collect() { while :; do com_event_collect_wait .01 || return 1; done; }
 mod_render() { :; }
-mod_events 0 snapshot
+com_event_run 0 snapshot
 ''')
         _, err = p.communicate(timeout=3)
         self.assertEqual(p.returncode, 1, err)

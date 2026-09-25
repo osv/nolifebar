@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 
-# sc_ is prefix for shared cava functions and vars
+# Shared CAVA helpers use shared_cava_*; shared state uses g_shared_cava_*.
 
-g_sc_base_dzen2_bar_params=()
+g_shared_cava_base_dzen2_bar_params=()
 
 mod_init_vars() {
     c_sensitivity=4400
     c_framerate=15
     c_bars=15
-    c_fn_create_file="default_create_config"
+    c_fn_create_file="shared_cava_default_create_config"
 }
 
 mod_init_dzen2_vars() {
@@ -20,177 +20,178 @@ mod_init_dzen2_vars() {
 
 # Frame renderers receive a normalized comma-separated sample.
 mod_draw_frame_dzen2() {
-    local line=$1 out=''
-    dzen2_draw_h_stacked_bars out \
+    local _shared_cava_draw_frame_dzen2_line=$1 _shared_cava_draw_frame_dzen2_out=''
+    com_dzen2_draw_h_stacked_bars _shared_cava_draw_frame_dzen2_out \
         "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
         -bar_width 1 -bar_padding 1 -bottom_margin "$c_padding" \
-        "${g_sc_base_dzen2_bar_params[@]}" "${c_additional_bar_params[@]}" \
-        -stacks 1 -height "$c_height" -max_value "$c_height" -values "$line"
-    printf "^ca(3, kill -SIGUSR2 $$)^ca(1, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$out"
+        "${g_shared_cava_base_dzen2_bar_params[@]}" "${c_additional_bar_params[@]}" \
+        -stacks 1 -height "$c_height" -max_value "$c_height" -values "$_shared_cava_draw_frame_dzen2_line"
+    printf "^ca(3, kill -SIGUSR2 $$)^ca(1, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$_shared_cava_draw_frame_dzen2_out"
 }
 
 # Compatibility for existing callers and stream renderers in configuration.
 mod_draw_dzen2() {
-    local line last_line=''
-    while IFS= read -r line; do
-        [[ $line != "$last_line" ]] || continue
-        last_line=$line
-        mod_draw_frame_dzen2 "$line"
+    local _shared_cava_draw_dzen2_line _shared_cava_draw_dzen2_last_line=''
+    while IFS= read -r _shared_cava_draw_dzen2_line; do
+        [[ $_shared_cava_draw_dzen2_line != "$_shared_cava_draw_dzen2_last_line" ]] || continue
+        _shared_cava_draw_dzen2_last_line=$_shared_cava_draw_dzen2_line
+        mod_draw_frame_dzen2 "$_shared_cava_draw_dzen2_line"
     done
 }
 
-sc_exec_cava() {
-    [[ -z ${g_mod_wait_fd:-} ]] || exec {g_mod_wait_fd}<&-
-    exec cava -p "$g_config_file"
+shared_cava_exec_cava() {
+    [[ -z ${_com_event_wait_fd:-} ]] || exec {_com_event_wait_fd}<&-
+    exec cava -p "$g_shared_cava_config_file"
 }
 
-sc_start_cava() {
+shared_cava_start_cava() {
     echo "Starting Cava." >&2
     # Delimit any interrupted sample from a previous explicit stop/start.
-    if [[ ${g_sc_event_source:-0} == 1 ]]; then printf '\n'; fi
+    if [[ ${g_shared_cava_event_source:-0} == 1 ]]; then printf '\n'; fi
 
-    "$c_fn_create_file" "$g_config_file" >&2 || return $? # Create config file for cava
+    "$c_fn_create_file" "$g_shared_cava_config_file" >&2 || return $? # Create config file for cava
 
-    if [[ ${g_sc_frame_mode:-0} == 1 ]]; then
-        sc_exec_cava &
-        CAVA_SOURCE_PID=$!
-        CAVA_PID=$CAVA_SOURCE_PID
-        CAVA_FILTER_PID=''
+    if [[ ${g_shared_cava_frame_mode:-0} == 1 ]]; then
+        shared_cava_exec_cava &
+        g_shared_cava_source_pid=$!
+        g_shared_cava_pid=$g_shared_cava_source_pid
+        g_shared_cava_filter_pid=''
         return
     fi
 
     # Track every stage, rather than only the last process in a pipeline.
-    local cava_fd filter_fd
-    exec {cava_fd}< <(sc_exec_cava)
-    CAVA_SOURCE_PID=$!
-    exec {filter_fd}< <(
-        while IFS= read -r line; do
-            line=${line%;}; printf '%s\n' "${line//;/,}"
-        done <&"$cava_fd"
+    local _shared_cava_start_cava_cava_fd _shared_cava_start_cava_filter_fd _shared_cava_start_cava_line
+    exec {_shared_cava_start_cava_cava_fd}< <(shared_cava_exec_cava)
+    g_shared_cava_source_pid=$!
+    exec {_shared_cava_start_cava_filter_fd}< <(
+        while IFS= read -r _shared_cava_start_cava_line; do
+            _shared_cava_start_cava_line=${_shared_cava_start_cava_line%;}; printf '%s\n' "${_shared_cava_start_cava_line//;/,}"
+        done <&"$_shared_cava_start_cava_cava_fd"
     )
-    CAVA_FILTER_PID=$!
-    mod_draw <&"$filter_fd" &
-    CAVA_PID=$!
-    exec {cava_fd}<&-
-    exec {filter_fd}<&-
+    g_shared_cava_filter_pid=$!
+    com_module_draw <&"$_shared_cava_start_cava_filter_fd" &
+    g_shared_cava_pid=$!
+    exec {_shared_cava_start_cava_cava_fd}<&-
+    exec {_shared_cava_start_cava_filter_fd}<&-
 }
 
-sc_stop_cava() {
-    if [[ -n "$CAVA_PID" ]]; then
-        local pid
-        for pid in "$CAVA_SOURCE_PID" "$CAVA_FILTER_PID" "$CAVA_PID"; do
-            [[ -z $pid ]] || mod_stop_tree "$pid"
+shared_cava_stop_cava() {
+    if [[ -n "$g_shared_cava_pid" ]]; then
+        local _shared_cava_stop_cava_pid
+        for _shared_cava_stop_cava_pid in "$g_shared_cava_source_pid" "$g_shared_cava_filter_pid" "$g_shared_cava_pid"; do
+            [[ -z $_shared_cava_stop_cava_pid ]] || _com_event_stop_tree "$_shared_cava_stop_cava_pid"
         done
-        for pid in "$CAVA_SOURCE_PID" "$CAVA_FILTER_PID" "$CAVA_PID"; do
-            [[ -z $pid ]] || wait "$pid" 2>/dev/null || true
+        for _shared_cava_stop_cava_pid in "$g_shared_cava_source_pid" "$g_shared_cava_filter_pid" "$g_shared_cava_pid"; do
+            [[ -z $_shared_cava_stop_cava_pid ]] || wait "$_shared_cava_stop_cava_pid" 2>/dev/null || true
         done
-        CAVA_SOURCE_PID=""
-        CAVA_FILTER_PID=""
-        CAVA_PID=""
+        g_shared_cava_source_pid=""
+        g_shared_cava_filter_pid=""
+        g_shared_cava_pid=""
         echo "Stopped Cava." >&2
     fi
 }
 
-handle_sigusr2() {
-    if [[ -n "$CAVA_PID" ]]; then
-        sc_stop_cava
+shared_cava_handle_sigusr2() {
+    if [[ -n "$g_shared_cava_pid" ]]; then
+        shared_cava_stop_cava
     else
-        sc_start_cava || exit $?
+        shared_cava_start_cava || exit $?
     fi
 }
 
-sc_select_renderer() {
-    local prefix candidate
-    g_sc_frame_mode=0
-    for prefix in "${MOD_NAME}_draw" mod_draw; do
-        for candidate in "${prefix}_frame_${CFG_BACKEND}" "${prefix}_${CFG_BACKEND}" \
-                         "${prefix}_frame" "$prefix"; do
-            [[ $candidate != mod_draw ]] || continue
-            if declare -F "$candidate" >/dev/null; then
-                draw_fn=$candidate
-                [[ $candidate != *'_frame' && $candidate != *"_frame_${CFG_BACKEND}" ]] || g_sc_frame_mode=1
+shared_cava_select_renderer() {
+    local _shared_cava_select_renderer_prefix _shared_cava_select_renderer_candidate
+    g_shared_cava_frame_mode=0
+    for _shared_cava_select_renderer_prefix in "$MOD_NAME" mod; do
+        for _shared_cava_select_renderer_candidate in "${_shared_cava_select_renderer_prefix}_draw_frame_${CFG_BACKEND}" "${_shared_cava_select_renderer_prefix}_draw_${CFG_BACKEND}" \
+                         "${_shared_cava_select_renderer_prefix}_draw_frame" "${_shared_cava_select_renderer_prefix}_draw"; do
+            [[ $_shared_cava_select_renderer_prefix != mod ||
+               $_shared_cava_select_renderer_candidate != "${_shared_cava_select_renderer_prefix}_draw" ]] || continue
+            if declare -F "$_shared_cava_select_renderer_candidate" >/dev/null; then
+                _com_module_draw_fn=$_shared_cava_select_renderer_candidate
+                [[ $_shared_cava_select_renderer_candidate != *'_frame' && $_shared_cava_select_renderer_candidate != *"_frame_${CFG_BACKEND}" ]] || g_shared_cava_frame_mode=1
                 return
             fi
         done
     done
-    for candidate in mod_draw_frame_default mod_draw_default; do
-        if declare -F "$candidate" >/dev/null; then
-            draw_fn=$candidate
-            [[ $candidate != mod_draw_frame_default ]] || g_sc_frame_mode=1
+    for _shared_cava_select_renderer_candidate in mod_draw_frame_default mod_draw_default; do
+        if declare -F "$_shared_cava_select_renderer_candidate" >/dev/null; then
+            _com_module_draw_fn=$_shared_cava_select_renderer_candidate
+            [[ $_shared_cava_select_renderer_candidate != mod_draw_frame_default ]] || g_shared_cava_frame_mode=1
             return
         fi
     done
     return 1
 }
 
-sc_apply_control() {
+shared_cava_apply_control() {
     if [[ $1 == 1 ]]; then
-        sc_stop_cava
-    elif [[ -z $CAVA_PID ]]; then
-        sc_start_cava || return $?
+        shared_cava_stop_cava
+    elif [[ -z $g_shared_cava_pid ]]; then
+        shared_cava_start_cava || return $?
     fi
 }
 
 mod_collect() {
     # Control bytes survive a notification arriving just before a wait. Signals
     # only interrupt wait; the desired state is read from the persistent pipe.
-    g_sc_event_source=1
-    g_sc_control_fd=$g_mod_wait_fd
-    trap 'sc_stop_cava' EXIT
+    g_shared_cava_event_source=1
+    g_shared_cava_control_fd=$_com_event_wait_fd
+    trap 'shared_cava_stop_cava' EXIT
     trap 'exit 0' TERM INT
     trap ':' USR2
-    sc_start_cava || return $?
-    local observed_pid status command
+    shared_cava_start_cava || return $?
+    local _shared_cava_collect_observed_pid _shared_cava_collect_status _shared_cava_collect_command
     while true; do
-        if [[ -n $CAVA_PID ]]; then
-            observed_pid=$CAVA_PID
-            status=0
-            wait "$observed_pid" || status=$?
-            while IFS= read -r -t 0 -u "$g_sc_control_fd"; do
-                command=''
-                IFS= read -r -N 1 -u "$g_sc_control_fd" command || :
-                [[ -z $command ]] || sc_apply_control "$command" || return $?
+        if [[ -n $g_shared_cava_pid ]]; then
+            _shared_cava_collect_observed_pid=$g_shared_cava_pid
+            _shared_cava_collect_status=0
+            wait "$_shared_cava_collect_observed_pid" || _shared_cava_collect_status=$?
+            while IFS= read -r -t 0 -u "$g_shared_cava_control_fd"; do
+                _shared_cava_collect_command=''
+                IFS= read -r -N 1 -u "$g_shared_cava_control_fd" _shared_cava_collect_command || :
+                [[ -z $_shared_cava_collect_command ]] || shared_cava_apply_control "$_shared_cava_collect_command" || return $?
             done
-            if [[ $CAVA_PID == "$observed_pid" ]] && ! kill -0 "$observed_pid" 2>/dev/null; then
-                echo "CAVA worker exited ($status); no restart" >&2
+            if [[ $g_shared_cava_pid == "$_shared_cava_collect_observed_pid" ]] && ! kill -0 "$_shared_cava_collect_observed_pid" 2>/dev/null; then
+                echo "CAVA worker exited ($_shared_cava_collect_status); no restart" >&2
                 return 1
             fi
         else
-            command=''
-            IFS= read -r -N 1 -u "$g_sc_control_fd" command || :
-            [[ -z $command ]] || sc_apply_control "$command" || return $?
+            _shared_cava_collect_command=''
+            IFS= read -r -N 1 -u "$g_shared_cava_control_fd" _shared_cava_collect_command || :
+            [[ -z $_shared_cava_collect_command ]] || shared_cava_apply_control "$_shared_cava_collect_command" || return $?
         fi
     done
 }
 
 mod_on_data() {
-    ((g_sc_paused == 0)) || return 0
-    if ((g_sc_frame_mode)); then
-        g_sc_sample=${1%;}
-        g_sc_sample=${g_sc_sample//;/,}
+    ((g_shared_cava_paused == 0)) || return 0
+    if ((g_shared_cava_frame_mode)); then
+        g_shared_cava_sample=${1%;}
+        g_shared_cava_sample=${g_shared_cava_sample//;/,}
     else
-        g_sc_sample=$1
+        g_shared_cava_sample=$1
     fi
 }
 mod_on_action() {
-    g_sc_paused=$((1 - g_sc_paused))
-    g_mod_discard_pending=$g_sc_paused
-    printf 'C%s\0' "$g_sc_paused"
+    g_shared_cava_paused=$((1 - g_shared_cava_paused))
+    _com_event_discard_pending=$g_shared_cava_paused
+    printf 'C%s\0' "$g_shared_cava_paused"
 }
 mod_render() {
-    [[ -n $g_sc_sample ]] || return 0
-    if ((g_sc_frame_mode)); then
-        mod_draw "$g_sc_sample"
+    [[ -n $g_shared_cava_sample ]] || return 0
+    if ((g_shared_cava_frame_mode)); then
+        com_module_draw "$g_shared_cava_sample"
     else
-        printf '%s\n' "$g_sc_sample"
+        printf '%s\n' "$g_shared_cava_sample"
     fi
 }
-sc_run_cava_and_print_to_file() {
-    g_config_file=$1
-    g_fifo=/dev/stdout
+shared_cava_run_cava_and_print_to_file() {
+    g_shared_cava_config_file=$1
+    g_shared_cava_fifo=/dev/stdout
     c_source_control=1
-    g_sc_paused=0
-    g_sc_sample=''
-    sc_select_renderer || return 1
-    mod_events
+    g_shared_cava_paused=0
+    g_shared_cava_sample=''
+    shared_cava_select_renderer || return 1
+    com_event_run
 }

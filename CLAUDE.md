@@ -52,11 +52,11 @@ make install
 
 - **Bash Modules** (`lib/nolifebar/mod_*`): Individual status modules that output data
   - Each module is a self-contained bash script
-  - Modules follow a lifecycle: `mod_init_vars` → `mod_init_draw` → `mod_loop` → `mod_draw`
+  - Modules follow a lifecycle: `mod_init_vars` → `mod_init_draw` → `mod_loop` → `com_module_draw`
   - Configuration overrides via `MOD_*_init_vars()` functions
 
 - **Core Library** (`lib/nolifebar/functions`): Shared bash functions and dzen2 drawing utilities
-  - Drawing functions: `dzen2_draw_stacked_bar`, `dzen2_draw_h_stacked_bars`, `dzen2_draw_centered_bars`, `dzen2_draw_flags`
+  - Drawing functions: `com_dzen2_draw_stacked_bar`, `com_dzen2_draw_h_stacked_bars`, `com_dzen2_draw_centered_bars`, `com_dzen2_draw_flags`
   - Utility functions: color generation, dependencies checking, positioning
 
 ### Module System
@@ -66,12 +66,12 @@ New modules use the shared event API in `lib/nolifebar/events`, sourced through
 copyable examples and renderer precedence.
 
 1. Source `functions`, then `$RESOURCE_FILE`; define module functions and call
-   `mod_run` once at the end.
+   `com_module_run` once at the end.
 2. Put defaults in `mod_init_vars`; config `MOD_<NAME>_init_vars` and backend
    hooks override them. Prefer conventions over extra config declarations.
-3. Implement `mod_loop` using `mod_events`. For a stream, implement `mod_collect`
+3. Implement `mod_loop` using `com_event_run`. For a stream, implement `mod_collect`
    and `mod_on_data`; a timer-only module needs no collector.
-4. Render newline-terminated text to stdout through `mod_draw`/`mod_render`.
+4. Render newline-terminated text to stdout through `com_module_draw`/`mod_render`.
    The broker alone writes `$FIFO_FILE`; event callbacks must not open it.
 5. Handle USR1/USR2 as `mod_on_action 1/2`, outside signal traps. Use `$$` in
    backend click bindings: the original module PID becomes the C broker, while
@@ -84,6 +84,37 @@ Renderer selection permits backend implementations in either the module or the
 config; config overrides take precedence. Preserve this and CAVA's legacy stream
 adapter when changing the API. Source EOF/worker failure stops the module and
 clears its value; never automatically restart failed modules or missing commands.
+
+### Naming contract
+
+Modules call `com_*` and implement `mod_*`; shared CAVA helpers use
+`shared_cava_*` in `sc.functions`. Internal module functions use the module's
+filename prefix without `mod_`. Preserve all lifecycle/event/frame hooks and
+`MOD_<NAME>_*` configuration hooks and renderer precedence.
+
+Settings use `c_*`, module state `g_<module>_*`, and shared CAVA state
+`g_shared_cava_*`. Private library state/functions use `_com_*`. Declare scratch
+variables `local`; use `_ref`, `_fd` and `_pid` suffixes for namerefs, descriptors
+and process IDs. Library locals must use unique
+`_com_<subsystem>_<operation>_*` names; CAVA locals use
+`_shared_cava_<operation>_*` to avoid dynamic-scope collisions. Keep `CFG_*`,
+launcher exports, Bash special variables, metric keys and units unchanged.
+
+| Functions / variables | Purpose |
+| --- | --- |
+| `com_module_run`, `com_module_draw` | Module lifecycle and renderer dispatch |
+| `com_event_run`, `com_event_set_timer`, `com_event_collect_wait`, `com_event_register_collector` | Event transport, timers and collectors |
+| `com_snapshot_emit`, `com_snapshot_read` | Structured snapshots |
+| `com_util_*`, `com_dzen2_draw_*`, `com_x11_*` | Utilities, drawing and X11 helpers |
+| `shared_cava_*` | Shared CAVA helpers, including frame and stream renderer selection |
+| `com_legacy_*` | Legacy external-module transport helpers |
+| `c_interval`, `c_visible_metrics_short`, `c_fn_create_file` | Module settings |
+| `g_nvidia_metric_values`, `g_cpu_bars_draw_args`, `g_xkbd_metrics` | Module state |
+| `g_shared_cava_*` | Shared CAVA state |
+| `_com_module_draw_fn`, `_com_event_*`, `_com_snapshot_*`, `_com_legacy_*` | Private library implementation |
+
+See the [naming conventions and function reference](README.md#naming-conventions)
+for details. Preserve CAVA stream renderer support.
 
 ### Module performance principles
 
@@ -122,10 +153,10 @@ stdout, never to a FIFO or a result variable (CAVA's explicitly supported legacy
 stream adapter is the exception to the frame callback shape). Diagnostics go to
 stderr. Preserve config/backend precedence and init hooks when changing this.
 
-Use `mod_collect_wait seconds` in snapshot collectors and `mod_set_timer ms` in
-worker event hooks (`0` disables). `mod_events 0 idle` is for static clickable
+Use `com_event_collect_wait seconds` in snapshot collectors and `com_event_set_timer ms` in
+worker event hooks (`0` disables). `com_event_run 0 idle` is for static clickable
 modules. Network registers auxiliary snapshot collectors with
-`mod_collectors_init` / `mod_register_collector`; each has a separate wait channel,
+`mod_collectors_init` / `com_event_register_collector`; each has a separate wait channel,
 and the primary collector merges values via `mod_collect_on_aux` before its next
 wait completes. Unexpected source EOF stops the module without restarting it.
 
@@ -167,13 +198,13 @@ external-module helpers retain their old costs and are not the event API.
 
 The core library provides four main drawing functions for creating dzen2-compatible visual elements:
 
-### `dzen2_draw_stacked_bar`
+### `com_dzen2_draw_stacked_bar`
 
 Creates horizontal stacked progress bars. Used for memory usage, disk usage, etc.
 
 **Function signature:**
 ```bash
-dzen2_draw_stacked_bar result_var [options]
+com_dzen2_draw_stacked_bar result_var [options]
 ```
 
 **Parameters:**
@@ -189,7 +220,7 @@ dzen2_draw_stacked_bar result_var [options]
 **Example usage:**
 ```bash
 # From mod_mem - memory usage bar
-dzen2_draw_stacked_bar mem_bar \
+com_dzen2_draw_stacked_bar mem_bar \
     -width $((width - c_popup_line_height)) \
     -height $((c_popup_line_height / 2)) \
     -draw_outline \
@@ -199,13 +230,13 @@ dzen2_draw_stacked_bar mem_bar \
     -max_value "${mem_total}"
 ```
 
-### `dzen2_draw_h_stacked_bars`
+### `com_dzen2_draw_h_stacked_bars`
 
 Creates vertical stacked bars arranged horizontally. Used for CPU usage per core.
 
 **Function signature:**
 ```bash
-dzen2_draw_h_stacked_bars result_var [options]
+com_dzen2_draw_h_stacked_bars result_var [options]
 ```
 
 **Parameters:**
@@ -227,7 +258,7 @@ dzen2_draw_h_stacked_bars result_var [options]
 **Example usage:**
 ```bash
 # From mod_cpu_bars - CPU core usage
-dzen2_draw_h_stacked_bars cores_stats_dzen \
+com_dzen2_draw_h_stacked_bars cores_stats_dzen \
     "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
     -bar_width 3 \
     -text "CPU ${total_cpu_perc}%" \
@@ -237,13 +268,13 @@ dzen2_draw_h_stacked_bars cores_stats_dzen \
     -values "$result_cores"
 ```
 
-### `dzen2_draw_centered_bars`
+### `com_dzen2_draw_centered_bars`
 
 Creates Y-centered bars with upper and lower sections. Used for network I/O visualization.
 
 **Function signature:**
 ```bash
-dzen2_draw_centered_bars result_var upper_values_array lower_values_array [options]
+com_dzen2_draw_centered_bars result_var upper_values_array lower_values_array [options]
 ```
 
 **Parameters:**
@@ -262,24 +293,24 @@ dzen2_draw_centered_bars result_var upper_values_array lower_values_array [optio
 **Example usage:**
 ```bash
 # From mod_network - network I/O history
-dzen2_draw_centered_bars output \
+com_dzen2_draw_centered_bars output \
     scaled_rx \
     scaled_tx \
     "${CFG_DEFAULT_CENTERED_BARS_PARAMS[@]}" \
     -text "NetIO" \
     "${c_additional_chart_params[@]}" \
     -height "$c_chart_height" \
-    -max_value "$log_scale_max_value" \
+    -max_value "$g_network_log_scale_max_value" \
     -stack_padding "$c_chart_stack_padding"
 ```
 
-### `dzen2_draw_flags`
+### `com_dzen2_draw_flags`
 
 Creates flag-style indicators with ON/OFF states. Used for status indicators.
 
 **Function signature:**
 ```bash
-dzen2_draw_flags result_var short_names_dict status_dict keys_array [options]
+com_dzen2_draw_flags result_var short_names_dict status_dict keys_array [options]
 ```
 
 **Parameters:**
@@ -301,9 +332,9 @@ dzen2_draw_flags result_var short_names_dict status_dict keys_array [options]
 **Example usage:**
 ```bash
 # From mod_network - network status flags
-dzen2_draw_flags metrics \
-    g_metric_formatted \
-    g_metric_alerts \
+com_dzen2_draw_flags metrics \
+    g_network_metric_formatted \
+    g_network_metric_alerts \
     "${selected_metrics}" \
     -label "NET" \
     "${CFG_DEFAULT_DRAW_FLAG_PARAMS[@]}" \

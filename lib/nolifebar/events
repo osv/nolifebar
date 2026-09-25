@@ -1,28 +1,28 @@
 #!/usr/bin/env bash
 # Private transport: length-prefixed events, NUL-delimited replies; one callback at a time.
 # Public hooks: mod_collect, mod_on_data, mod_on_action, mod_on_tick,
-# mod_render. Call mod_events [interval_ms] [line|snapshot|timer|idle].
+# mod_render. Call com_event_run [interval_ms] [line|snapshot|timer|idle].
 
 # Only used at shutdown, never on the update path. Stop descendants before
 # their parents, including external programs started by shell callbacks.
-mod_stop_tree() {
-    local pid=$1 child children=''
-    [[ $pid =~ ^[0-9]+$ ]] || return 0
-    if [[ -r /proc/$pid/task/$pid/children ]]; then
-        { read -r children < "/proc/$pid/task/$pid/children"; } 2>/dev/null || :
-        for child in $children; do mod_stop_tree "$child"; done
+_com_event_stop_tree() {
+    local _com_event_stop_tree_pid=$1 _com_event_stop_tree_child _com_event_stop_tree_children=''
+    [[ $_com_event_stop_tree_pid =~ ^[0-9]+$ ]] || return 0
+    if [[ -r /proc/$_com_event_stop_tree_pid/task/$_com_event_stop_tree_pid/children ]]; then
+        { read -r _com_event_stop_tree_children < "/proc/$_com_event_stop_tree_pid/task/$_com_event_stop_tree_pid/children"; } 2>/dev/null || :
+        for _com_event_stop_tree_child in $_com_event_stop_tree_children; do _com_event_stop_tree "$_com_event_stop_tree_child"; done
     fi
-    kill -TERM "$pid" 2>/dev/null || :
-    kill -KILL "$pid" 2>/dev/null || :
+    kill -TERM "$_com_event_stop_tree_pid" 2>/dev/null || :
+    kill -KILL "$_com_event_stop_tree_pid" 2>/dev/null || :
 }
 
-mod_collector_cleanup() {
-    local children='' child
+_com_event_collector_cleanup() {
+    local _com_event_collector_cleanup_children='' _com_event_collector_cleanup_child
     if [[ -r /proc/$BASHPID/task/$BASHPID/children ]]; then
-        { read -r children < "/proc/$BASHPID/task/$BASHPID/children"; } 2>/dev/null || :
-        for child in $children; do
-            mod_stop_tree "$child"
-            wait "$child" 2>/dev/null || :
+        { read -r _com_event_collector_cleanup_children < "/proc/$BASHPID/task/$BASHPID/children"; } 2>/dev/null || :
+        for _com_event_collector_cleanup_child in $_com_event_collector_cleanup_children; do
+            _com_event_stop_tree "$_com_event_collector_cleanup_child"
+            wait "$_com_event_collector_cleanup_child" 2>/dev/null || :
         done
     fi
 }
@@ -30,38 +30,38 @@ mod_collector_cleanup() {
 # read can be interrupted even after consuming the final byte. Count bytes
 # rather than trusting its exit status to indicate message completion. Use the
 # C locale only inside this helper, preserving callback/date locale settings.
-mod_event_read_bytes() {
-    local LC_ALL=C _mod_read_target=$1 _mod_read_length=$2
-    local _mod_read_buffer='' _mod_read_chunk _mod_read_status
-    while (( ${#_mod_read_buffer} < _mod_read_length )); do
-        _mod_read_chunk=''
-        _mod_read_status=0
-        IFS= read -r -N "$((_mod_read_length - ${#_mod_read_buffer}))" \
-            -u "$g_mod_event_fd" _mod_read_chunk || _mod_read_status=$?
-        _mod_read_buffer+=$_mod_read_chunk
-        if (( ${#_mod_read_buffer} < _mod_read_length && _mod_read_status > 0 && _mod_read_status <= 128 )); then
+_com_event_read_bytes() {
+    local LC_ALL=C _com_event_read_bytes_target=$1 _com_event_read_bytes_length=$2
+    local _com_event_read_bytes_buffer='' _com_event_read_bytes_chunk _com_event_read_bytes_status
+    while (( ${#_com_event_read_bytes_buffer} < _com_event_read_bytes_length )); do
+        _com_event_read_bytes_chunk=''
+        _com_event_read_bytes_status=0
+        IFS= read -r -N "$((_com_event_read_bytes_length - ${#_com_event_read_bytes_buffer}))" \
+            -u "$_com_event_input_fd" _com_event_read_bytes_chunk || _com_event_read_bytes_status=$?
+        _com_event_read_bytes_buffer+=$_com_event_read_bytes_chunk
+        if (( ${#_com_event_read_bytes_buffer} < _com_event_read_bytes_length && _com_event_read_bytes_status > 0 && _com_event_read_bytes_status <= 128 )); then
             return 1
         fi
     done
-    printf -v "$_mod_read_target" '%s' "$_mod_read_buffer"
+    printf -v "$_com_event_read_bytes_target" '%s' "$_com_event_read_bytes_buffer"
 }
 
-mod_event_dispatch() {
-    local _mod_length _mod_event=''
+_com_event_dispatch() {
+    local _com_event_dispatch_length _com_event_dispatch_event=''
     while true; do
-        if ! mod_event_read_bytes _mod_length 8; then
+        if ! _com_event_read_bytes _com_event_dispatch_length 8; then
             echo 'Module event broker closed unexpectedly' >&2
             return 1
         fi
-        if [[ ! $_mod_length =~ ^[0-9]{8}$ ]] || ((10#$_mod_length < 1 || 10#$_mod_length > 65537)); then
+        if [[ ! $_com_event_dispatch_length =~ ^[0-9]{8}$ ]] || ((10#$_com_event_dispatch_length < 1 || 10#$_com_event_dispatch_length > 65537)); then
             echo 'Invalid module event length' >&2
             return 1
         fi
-        mod_event_read_bytes _mod_event "$((10#$_mod_length))" || return 1
-        case ${_mod_event:0:1} in
+        _com_event_read_bytes _com_event_dispatch_event "$((10#$_com_event_dispatch_length))" || return 1
+        case ${_com_event_dispatch_event:0:1} in
             R) : ;;
-            D) mod_on_data "${_mod_event:1}" || return $? ;;
-            1|2) mod_on_action "${_mod_event:0:1}" || return $? ;;
+            D) mod_on_data "${_com_event_dispatch_event:1}" || return $? ;;
+            1|2) mod_on_action "${_com_event_dispatch_event:0:1}" || return $? ;;
             T) mod_on_tick || return $? ;;
             E)
                 printf 'F\0'
@@ -69,126 +69,126 @@ mod_event_dispatch() {
                 return 1 ;;
             *) echo 'Invalid module event' >&2; return 1 ;;
         esac
-        if [[ ${g_mod_discard_pending:-0} == 1 ]]; then
+        if [[ ${_com_event_discard_pending:-0} == 1 ]]; then
             printf 'X'
-            g_mod_discard_pending=0
+            _com_event_discard_pending=0
         else
             printf 'F'
         fi
         # No command substitution or process per frame; renderer retains state.
         mod_render || return $?
         printf '\0' || return 1
-        _mod_event=''
+        _com_event_dispatch_event=''
     done
 }
 
-mod_events() {
-    check_dependencies nolifebar-module-loop
-    local _mod_interval=${1:-0} _mod_mode=${2:-line}
-    local _mod_source_fd _mod_source_pid='' _mod_worker_pid _mod_wait_fd
-    local -a _mod_options=(--output "$FIFO_FILE" --interval-ms "$_mod_interval")
-    if [[ ! $_mod_interval =~ ^[0-9]{1,10}$ ]] || ((10#$_mod_interval > 2147483647)) ||
-       [[ $_mod_mode != line && $_mod_mode != snapshot && $_mod_mode != timer && $_mod_mode != idle ]] ||
-       { [[ $_mod_mode == timer ]] && ((10#$_mod_interval == 0)); }; then
-        echo 'Invalid mod_events interval or source mode' >&2
+com_event_run() {
+    com_util_check_dependencies nolifebar-module-loop
+    local _com_event_run_interval=${1:-0} _com_event_run_mode=${2:-line}
+    local _com_event_run_source_fd _com_event_run_source_pid='' _com_event_run_worker_pid _com_event_run_wait_fd
+    local -a _com_event_run_options=(--output "$FIFO_FILE" --interval-ms "$_com_event_run_interval")
+    if [[ ! $_com_event_run_interval =~ ^[0-9]{1,10}$ ]] || ((10#$_com_event_run_interval > 2147483647)) ||
+       [[ $_com_event_run_mode != line && $_com_event_run_mode != snapshot && $_com_event_run_mode != timer && $_com_event_run_mode != idle ]] ||
+       { [[ $_com_event_run_mode == timer ]] && ((10#$_com_event_run_interval == 0)); }; then
+        echo 'Invalid com_event_run interval or source mode' >&2
         return 2
     fi
-    trap mod_collector_cleanup EXIT
-    local -a _mod_aux_fds=()
+    trap _com_event_collector_cleanup EXIT
+    local -a _com_event_run_aux_fds=()
     if declare -F mod_collectors_init >/dev/null; then mod_collectors_init || return $?; fi
-    [[ ${c_deduplicate_data:-1} != 0 ]] || _mod_options+=(--no-deduplicate-data)
-    if [[ $_mod_mode != timer && $_mod_mode != idle ]]; then
-        if [[ $_mod_mode == line && ${c_source_control:-0} != 1 ]]; then
-            exec {_mod_source_fd}< <(
+    [[ ${c_deduplicate_data:-1} != 0 ]] || _com_event_run_options+=(--no-deduplicate-data)
+    if [[ $_com_event_run_mode != timer && $_com_event_run_mode != idle ]]; then
+        if [[ $_com_event_run_mode == line && ${c_source_control:-0} != 1 ]]; then
+            exec {_com_event_run_source_fd}< <(
                 trap - USR1 USR2
                 trap 'exit 0' TERM INT
-                trap mod_collector_cleanup EXIT
+                trap _com_event_collector_cleanup EXIT
                 mod_collect
             )
-            _mod_source_pid=$!
-            _mod_options+=(--source-fd "$_mod_source_fd" --source-pid "$_mod_source_pid")
+            _com_event_run_source_pid=$!
+            _com_event_run_options+=(--source-fd "$_com_event_run_source_fd" --source-pid "$_com_event_run_source_pid")
         else
             # A duplex collector has a permanent notification channel. Keep the
             # original stdin available for sources that consume launcher input.
-            local _mod_input_fd
-            exec {_mod_input_fd}<&0
-            coproc MOD_SOURCE {
+            local _com_event_run_input_fd
+            exec {_com_event_run_input_fd}<&0
+            coproc _com_event_source {
                 trap - USR1 USR2
                 trap 'exit 0' TERM INT
-                trap mod_collector_cleanup EXIT
-                local _mod_aux_fd
-                for _mod_aux_fd in "${_mod_aux_fds[@]}"; do exec {_mod_aux_fd}>&-; done
-                exec {g_mod_wait_fd}<&0
-                exec 0<&"$_mod_input_fd"
-                exec {_mod_input_fd}<&-
+                trap _com_event_collector_cleanup EXIT
+                local _com_event_run_aux_fd
+                for _com_event_run_aux_fd in "${_com_event_run_aux_fds[@]}"; do exec {_com_event_run_aux_fd}>&-; done
+                exec {_com_event_wait_fd}<&0
+                exec 0<&"$_com_event_run_input_fd"
+                exec {_com_event_run_input_fd}<&-
                 mod_collect
             }
-            _mod_source_pid=$MOD_SOURCE_PID
-            exec {_mod_source_fd}<"/dev/fd/${MOD_SOURCE[0]}"
-            exec {_mod_wait_fd}>"/dev/fd/${MOD_SOURCE[1]}"
-            exec {MOD_SOURCE[0]}<&- {MOD_SOURCE[1]}>&-
-            exec {_mod_input_fd}<&-
-            _mod_options+=(--source-fd "$_mod_source_fd" --source-pid "$_mod_source_pid"
-                           --wait-fd "$_mod_wait_fd")
-            [[ $_mod_mode != snapshot ]] || _mod_options+=(--nul-source)
+            _com_event_run_source_pid=$_com_event_source_PID
+            exec {_com_event_run_source_fd}<"/dev/fd/${_com_event_source[0]}"
+            exec {_com_event_run_wait_fd}>"/dev/fd/${_com_event_source[1]}"
+            exec {_com_event_source[0]}<&- {_com_event_source[1]}>&-
+            exec {_com_event_run_input_fd}<&-
+            _com_event_run_options+=(--source-fd "$_com_event_run_source_fd" --source-pid "$_com_event_run_source_pid"
+                           --wait-fd "$_com_event_run_wait_fd")
+            [[ $_com_event_run_mode != snapshot ]] || _com_event_run_options+=(--nul-source)
         fi
     fi
     # $$ deliberately stays the original shell PID in this subshell. The
     # original shell execs the broker below, so existing click bindings target C.
-    coproc MOD_WORKER {
+    coproc _com_event_worker {
         trap - USR1 USR2
         trap 'exit 0' TERM INT
-        trap mod_collector_cleanup EXIT
-        g_mod_event_fd=0
-        if [[ -n $_mod_source_pid ]]; then
-            exec {_mod_source_fd}<&-
-            [[ -z $_mod_wait_fd ]] || exec {_mod_wait_fd}>&-
+        trap _com_event_collector_cleanup EXIT
+        _com_event_input_fd=0
+        if [[ -n $_com_event_run_source_pid ]]; then
+            exec {_com_event_run_source_fd}<&-
+            [[ -z $_com_event_run_wait_fd ]] || exec {_com_event_run_wait_fd}>&-
         fi
-        local _mod_aux_fd
-        for _mod_aux_fd in "${_mod_aux_fds[@]}"; do exec {_mod_aux_fd}>&-; done
-        g_mod_source_pid=$_mod_source_pid
-        mod_event_dispatch
+        local _com_event_run_aux_fd
+        for _com_event_run_aux_fd in "${_com_event_run_aux_fds[@]}"; do exec {_com_event_run_aux_fd}>&-; done
+        _com_event_source_pid=$_com_event_run_source_pid
+        _com_event_dispatch
     }
-    _mod_worker_pid=$MOD_WORKER_PID
-    [[ -n $_mod_source_pid ]] || _mod_options+=(--idle)
+    _com_event_run_worker_pid=$_com_event_worker_PID
+    [[ -n $_com_event_run_source_pid ]] || _com_event_run_options+=(--idle)
     # Once exec succeeds, C supervises both persistent children. Bash no longer
     # forwards signals or blocks between noticing an action and entering read.
     trap - USR1 USR2 TERM INT
-    exec nolifebar-module-loop "${_mod_options[@]}" --worker-pid "$_mod_worker_pid" \
-        <&"${MOD_WORKER[0]}" >&"${MOD_WORKER[1]}"
+    exec nolifebar-module-loop "${_com_event_run_options[@]}" --worker-pid "$_com_event_run_worker_pid" \
+        <&"${_com_event_worker[0]}" >&"${_com_event_worker[1]}"
 }
 
-mod_render() { mod_draw; }
+mod_render() { com_module_draw; }
 mod_on_tick() { :; }
 mod_on_action() { :; }
 
 # Set/rearm a worker timer; callbacks call this before rendering. Zero disables.
-mod_set_timer() {
+com_event_set_timer() {
     [[ $1 =~ ^[0-9]{1,10}$ ]] && ((10#$1 <= 2147483647)) || return 2
     printf 'T%d\0' "$((10#$1))"
 }
 
 # Snapshot collectors alone use this private control record. Their stdout must
-# contain only mod_snapshot_emit / mod_collect_wait records.
-mod_collect_wait() {
-    local _mod_seconds=${1%%.*} _mod_fraction=0 _mod_notice
-    [[ $1 =~ ^[0-9]*([.][0-9]+)?$ && -n $1 && ${#_mod_seconds} -le 7 ]] || return 2
+# contain only com_snapshot_emit / com_event_collect_wait records.
+com_event_collect_wait() {
+    local _com_event_collect_wait_seconds=${1%%.*} _com_event_collect_wait_fraction=0 _com_event_collect_wait_notice
+    [[ $1 =~ ^[0-9]*([.][0-9]+)?$ && -n $1 && ${#_com_event_collect_wait_seconds} -le 7 ]] || return 2
     if [[ $1 == *.* ]]; then
-        _mod_fraction=${1#*.}000
-        _mod_fraction=${_mod_fraction:0:3}
+        _com_event_collect_wait_fraction=${1#*.}000
+        _com_event_collect_wait_fraction=${_com_event_collect_wait_fraction:0:3}
     fi
-    local _mod_ms=$((10#${_mod_seconds:-0} * 1000 + 10#$_mod_fraction))
-    ((_mod_ms <= 2147483647)) || return 2
-    printf '\001W%d\0' "$_mod_ms"
-    local g_mod_event_fd=$g_mod_wait_fd _mod_notice_length
+    local _com_event_collect_wait_ms=$((10#${_com_event_collect_wait_seconds:-0} * 1000 + 10#$_com_event_collect_wait_fraction))
+    ((_com_event_collect_wait_ms <= 2147483647)) || return 2
+    printf '\001W%d\0' "$_com_event_collect_wait_ms"
+    local _com_event_input_fd=$_com_event_wait_fd _com_event_collect_wait_notice_length
     while true; do
-        mod_event_read_bytes _mod_notice_length 8 || return 1
-        [[ $_mod_notice_length =~ ^[0-9]{8}$ ]] || return 1
-        ((10#$_mod_notice_length>=1 && 10#$_mod_notice_length<=65537)) || return 1
-        mod_event_read_bytes _mod_notice "$((10#$_mod_notice_length))" || return 1
-        case ${_mod_notice:0:1} in
+        _com_event_read_bytes _com_event_collect_wait_notice_length 8 || return 1
+        [[ $_com_event_collect_wait_notice_length =~ ^[0-9]{8}$ ]] || return 1
+        ((10#$_com_event_collect_wait_notice_length>=1 && 10#$_com_event_collect_wait_notice_length<=65537)) || return 1
+        _com_event_read_bytes _com_event_collect_wait_notice "$((10#$_com_event_collect_wait_notice_length))" || return 1
+        case ${_com_event_collect_wait_notice:0:1} in
             '!') return 0 ;;
-            A) mod_collect_on_aux "${_mod_notice:1}" || return $? ;;
+            A) mod_collect_on_aux "${_com_event_collect_wait_notice:1}" || return $? ;;
             *) return 1 ;;
         esac
     done
@@ -197,125 +197,125 @@ mod_collect_wait() {
 # Register an independent snapshot collector before the primary collector starts.
 # Each receives its own wait channel; auxiliary snapshots reach the primary
 # collector before its next wait completes, through mod_collect_on_aux.
-mod_register_collector() {
-    local _mod_aux_read _mod_aux_write _mod_aux_fn=$1 _mod_aux_fd
-    ((${#_mod_aux_fds[@]} < 16)) || return 2
-    coproc MOD_AUX {
+com_event_register_collector() {
+    local _com_event_register_collector_read_fd _com_event_register_collector_write_fd _com_event_register_collector_aux_fn=$1 _com_event_register_collector_aux_fd
+    ((${#_com_event_run_aux_fds[@]} < 16)) || return 2
+    coproc _com_event_aux {
         trap - USR1 USR2
         trap 'exit 0' TERM INT
-        trap mod_collector_cleanup EXIT
-        for _mod_aux_fd in "${_mod_aux_fds[@]}"; do exec {_mod_aux_fd}>&-; done
-        exec {g_mod_wait_fd}<&0
+        trap _com_event_collector_cleanup EXIT
+        for _com_event_register_collector_aux_fd in "${_com_event_run_aux_fds[@]}"; do exec {_com_event_register_collector_aux_fd}>&-; done
+        exec {_com_event_wait_fd}<&0
         exec 0</dev/null
-        "$_mod_aux_fn"
+        "$_com_event_register_collector_aux_fn"
     }
-    exec {_mod_aux_read}<"/dev/fd/${MOD_AUX[0]}"
-    exec {_mod_aux_write}>"/dev/fd/${MOD_AUX[1]}"
-    exec {MOD_AUX[0]}<&- {MOD_AUX[1]}>&-
-    _mod_aux_fds+=("$_mod_aux_read" "$_mod_aux_write")
-    _mod_options+=(--aux-source "$_mod_aux_read,$_mod_aux_write")
+    exec {_com_event_register_collector_read_fd}<"/dev/fd/${_com_event_aux[0]}"
+    exec {_com_event_register_collector_write_fd}>"/dev/fd/${_com_event_aux[1]}"
+    exec {_com_event_aux[0]}<&- {_com_event_aux[1]}>&-
+    _com_event_run_aux_fds+=("$_com_event_register_collector_read_fd" "$_com_event_register_collector_write_fd")
+    _com_event_run_options+=(--aux-source "$_com_event_register_collector_read_fd,$_com_event_register_collector_write_fd")
 }
 
 # Split a literal separator without I/O, expansion, or loss of empty fields.
-mod_split() {
-    local -n _mod_split_result=$1
-    local _mod_split_text=$2 _mod_split_separator=$3
-    [[ -n $_mod_split_separator ]] || return 2
-    _mod_split_result=()
-    while [[ $_mod_split_text == *"$_mod_split_separator"* ]]; do
-        _mod_split_result+=("${_mod_split_text%%"$_mod_split_separator"*}")
-        _mod_split_text=${_mod_split_text#*"$_mod_split_separator"}
+com_util_str_split() {
+    local -n _com_util_str_split_result_ref=$1
+    local _com_util_str_split_text=$2 _com_util_str_split_separator=$3
+    [[ -n $_com_util_str_split_separator ]] || return 2
+    _com_util_str_split_result_ref=()
+    while [[ $_com_util_str_split_text == *"$_com_util_str_split_separator"* ]]; do
+        _com_util_str_split_result_ref+=("${_com_util_str_split_text%%"$_com_util_str_split_separator"*}")
+        _com_util_str_split_text=${_com_util_str_split_text#*"$_com_util_str_split_separator"}
     done
-    _mod_split_result+=("$_mod_split_text")
+    _com_util_str_split_result_ref+=("$_com_util_str_split_text")
 }
 
 # Whitespace fields (like read -a), without globbing or a here-string.
-mod_fields() {
-    local -n _mod_fields_result=$1
-    local _mod_fields_text=$2 _mod_field
-    _mod_fields_result=()
-    while [[ $_mod_fields_text =~ ^[[:space:]]*([^[:space:]]+)(.*)$ ]]; do
-        _mod_field=${BASH_REMATCH[1]}
-        _mod_fields_text=${BASH_REMATCH[2]}
-        _mod_fields_result+=("$_mod_field")
+com_util_str_split_fields() {
+    local -n _com_util_str_split_fields_result_ref=$1
+    local _com_util_str_split_fields_text=$2 _com_util_str_split_fields_field
+    _com_util_str_split_fields_result_ref=()
+    while [[ $_com_util_str_split_fields_text =~ ^[[:space:]]*([^[:space:]]+)(.*)$ ]]; do
+        _com_util_str_split_fields_field=${BASH_REMATCH[1]}
+        _com_util_str_split_fields_text=${BASH_REMATCH[2]}
+        _com_util_str_split_fields_result_ref+=("$_com_util_str_split_fields_field")
     done
 }
 
 # Private netstring fields: array name, entry count, then key/value pairs.
 # Locale is scoped to the codec; callbacks keep their original locale.
-mod_snapshot_emit() {
-    local LC_ALL=C _mod_s_name _mod_s_key _mod_s_value _mod_s_i _mod_s_j
-    local _mod_s_output='' _mod_s_field
-    local -a _mod_s_keys
-    for _mod_s_name in "$@"; do
-        local -n _mod_s_ref=$_mod_s_name
-        _mod_s_keys=("${!_mod_s_ref[@]}")
+com_snapshot_emit() {
+    local LC_ALL=C _com_snapshot_emit_name _com_snapshot_emit_key _com_snapshot_emit_value _com_snapshot_emit_i _com_snapshot_emit_j
+    local _com_snapshot_emit_output='' _com_snapshot_emit_field
+    local -a _com_snapshot_emit_keys
+    for _com_snapshot_emit_name in "$@"; do
+        local -n _com_snapshot_emit_ref=$_com_snapshot_emit_name
+        _com_snapshot_emit_keys=("${!_com_snapshot_emit_ref[@]}")
         # Builtin insertion sort produces identical bytes for equal dictionaries.
-        for ((_mod_s_i=1; _mod_s_i<${#_mod_s_keys[@]}; _mod_s_i++)); do
-            _mod_s_key=${_mod_s_keys[_mod_s_i]}; _mod_s_j=$_mod_s_i
-            while ((_mod_s_j>0)) && [[ ${_mod_s_keys[_mod_s_j-1]} > $_mod_s_key ]]; do
-                _mod_s_keys[_mod_s_j]=${_mod_s_keys[_mod_s_j-1]}
-                _mod_s_j=$((_mod_s_j-1))
+        for ((_com_snapshot_emit_i=1; _com_snapshot_emit_i<${#_com_snapshot_emit_keys[@]}; _com_snapshot_emit_i++)); do
+            _com_snapshot_emit_key=${_com_snapshot_emit_keys[_com_snapshot_emit_i]}; _com_snapshot_emit_j=$_com_snapshot_emit_i
+            while ((_com_snapshot_emit_j>0)) && [[ ${_com_snapshot_emit_keys[_com_snapshot_emit_j-1]} > $_com_snapshot_emit_key ]]; do
+                _com_snapshot_emit_keys[_com_snapshot_emit_j]=${_com_snapshot_emit_keys[_com_snapshot_emit_j-1]}
+                _com_snapshot_emit_j=$((_com_snapshot_emit_j-1))
             done
-            _mod_s_keys[_mod_s_j]=$_mod_s_key
+            _com_snapshot_emit_keys[_com_snapshot_emit_j]=$_com_snapshot_emit_key
         done
-        for _mod_s_field in "$_mod_s_name" "${#_mod_s_keys[@]}"; do
-            _mod_s_output+="${#_mod_s_field}:$_mod_s_field"
+        for _com_snapshot_emit_field in "$_com_snapshot_emit_name" "${#_com_snapshot_emit_keys[@]}"; do
+            _com_snapshot_emit_output+="${#_com_snapshot_emit_field}:$_com_snapshot_emit_field"
         done
-        for _mod_s_key in "${_mod_s_keys[@]}"; do
-            _mod_s_value=${_mod_s_ref[$_mod_s_key]}
-            _mod_s_output+="${#_mod_s_key}:$_mod_s_key${#_mod_s_value}:$_mod_s_value"
-            ((${#_mod_s_output}<=65536)) || { echo 'Snapshot exceeds 64 KiB' >&2; return 1; }
+        for _com_snapshot_emit_key in "${_com_snapshot_emit_keys[@]}"; do
+            _com_snapshot_emit_value=${_com_snapshot_emit_ref[$_com_snapshot_emit_key]}
+            _com_snapshot_emit_output+="${#_com_snapshot_emit_key}:$_com_snapshot_emit_key${#_com_snapshot_emit_value}:$_com_snapshot_emit_value"
+            ((${#_com_snapshot_emit_output}<=65536)) || { echo 'Snapshot exceeds 64 KiB' >&2; return 1; }
         done
     done
-    ((${#_mod_s_output}<=65536)) || { echo 'Snapshot exceeds 64 KiB' >&2; return 1; }
-    printf '%s\0' "$_mod_s_output"
+    ((${#_com_snapshot_emit_output}<=65536)) || { echo 'Snapshot exceeds 64 KiB' >&2; return 1; }
+    printf '%s\0' "$_com_snapshot_emit_output"
 }
 
-mod_snapshot_field() {
-    local _mod_s_length=${_mod_s_payload%%:*}
-    [[ $_mod_s_payload == *:* && $_mod_s_length =~ ^[0-9]{1,5}$ ]] || return 1
-    _mod_s_length=$((10#$_mod_s_length))
-    _mod_s_payload=${_mod_s_payload#*:}
-    ((_mod_s_length<=${#_mod_s_payload})) || return 1
-    printf -v "$1" '%s' "${_mod_s_payload:0:_mod_s_length}"
-    _mod_s_payload=${_mod_s_payload:_mod_s_length}
+_com_snapshot_field() {
+    local _com_snapshot_field_length=${_com_snapshot_read_payload%%:*}
+    [[ $_com_snapshot_read_payload == *:* && $_com_snapshot_field_length =~ ^[0-9]{1,5}$ ]] || return 1
+    _com_snapshot_field_length=$((10#$_com_snapshot_field_length))
+    _com_snapshot_read_payload=${_com_snapshot_read_payload#*:}
+    ((_com_snapshot_field_length<=${#_com_snapshot_read_payload})) || return 1
+    printf -v "$1" '%s' "${_com_snapshot_read_payload:0:_com_snapshot_field_length}"
+    _com_snapshot_read_payload=${_com_snapshot_read_payload:_com_snapshot_field_length}
 }
 
-mod_snapshot_read() {
-    local LC_ALL=C _mod_s_payload=$1 _mod_s_name _mod_s_key _mod_s_value _mod_s_count _mod_s_i
-    local -A _mod_s_allowed=() _mod_s_seen=() _mod_s_entry_seen=()
-    local -a _mod_s_names=() _mod_s_keys=() _mod_s_values=()
+com_snapshot_read() {
+    local LC_ALL=C _com_snapshot_read_payload=$1 _com_snapshot_read_name _com_snapshot_read_key _com_snapshot_read_value _com_snapshot_read_count _com_snapshot_read_i
+    local -A _com_snapshot_read_allowed=() _com_snapshot_read_seen=() _com_snapshot_read_entry_seen=()
+    local -a _com_snapshot_read_names=() _com_snapshot_read_keys=() _com_snapshot_read_values=()
     shift
-    ((${#_mod_s_payload}<=65536)) || return 1
-    for _mod_s_name in "$@"; do
-        [[ $_mod_s_name =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || return 1
-        _mod_s_allowed[$_mod_s_name]=1
+    ((${#_com_snapshot_read_payload}<=65536)) || return 1
+    for _com_snapshot_read_name in "$@"; do
+        [[ $_com_snapshot_read_name =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || return 1
+        _com_snapshot_read_allowed[$_com_snapshot_read_name]=1
     done
     # Validate the entire record before changing any destination.
-    while [[ -n $_mod_s_payload ]]; do
-        mod_snapshot_field _mod_s_name && mod_snapshot_field _mod_s_count || return 1
-        [[ -n $_mod_s_name && ${_mod_s_allowed[$_mod_s_name]:-0} == 1 &&
-           ! ${_mod_s_seen[$_mod_s_name]+set} && $_mod_s_count =~ ^[0-9]{1,5}$ ]] || return 1
-        _mod_s_seen[$_mod_s_name]=1
-        _mod_s_entry_seen=()
-        local -n _mod_s_ref=$_mod_s_name
-        for ((_mod_s_i=0; _mod_s_i<10#$_mod_s_count; _mod_s_i++)); do
-            mod_snapshot_field _mod_s_key && mod_snapshot_field _mod_s_value || return 1
-            [[ -n $_mod_s_key && ! ${_mod_s_entry_seen[$_mod_s_key]+set} ]] || return 1
-            _mod_s_entry_seen[$_mod_s_key]=1
-            [[ ${_mod_s_ref@a} == *A* || $_mod_s_key =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
-            _mod_s_names+=("$_mod_s_name"); _mod_s_keys+=("$_mod_s_key"); _mod_s_values+=("$_mod_s_value")
+    while [[ -n $_com_snapshot_read_payload ]]; do
+        _com_snapshot_field _com_snapshot_read_name && _com_snapshot_field _com_snapshot_read_count || return 1
+        [[ -n $_com_snapshot_read_name && ${_com_snapshot_read_allowed[$_com_snapshot_read_name]:-0} == 1 &&
+           ! ${_com_snapshot_read_seen[$_com_snapshot_read_name]+set} && $_com_snapshot_read_count =~ ^[0-9]{1,5}$ ]] || return 1
+        _com_snapshot_read_seen[$_com_snapshot_read_name]=1
+        _com_snapshot_read_entry_seen=()
+        local -n _com_snapshot_read_ref=$_com_snapshot_read_name
+        for ((_com_snapshot_read_i=0; _com_snapshot_read_i<10#$_com_snapshot_read_count; _com_snapshot_read_i++)); do
+            _com_snapshot_field _com_snapshot_read_key && _com_snapshot_field _com_snapshot_read_value || return 1
+            [[ -n $_com_snapshot_read_key && ! ${_com_snapshot_read_entry_seen[$_com_snapshot_read_key]+set} ]] || return 1
+            _com_snapshot_read_entry_seen[$_com_snapshot_read_key]=1
+            [[ ${_com_snapshot_read_ref@a} == *A* || $_com_snapshot_read_key =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
+            _com_snapshot_read_names+=("$_com_snapshot_read_name"); _com_snapshot_read_keys+=("$_com_snapshot_read_key"); _com_snapshot_read_values+=("$_com_snapshot_read_value")
         done
     done
-    ((${#_mod_s_seen[@]}==${#_mod_s_allowed[@]})) || return 1
-    for _mod_s_name in "$@"; do
-        local -n _mod_s_ref=$_mod_s_name
-        _mod_s_ref=()
+    ((${#_com_snapshot_read_seen[@]}==${#_com_snapshot_read_allowed[@]})) || return 1
+    for _com_snapshot_read_name in "$@"; do
+        local -n _com_snapshot_read_ref=$_com_snapshot_read_name
+        _com_snapshot_read_ref=()
     done
-    for ((_mod_s_i=0; _mod_s_i<${#_mod_s_names[@]}; _mod_s_i++)); do
-        local -n _mod_s_ref=${_mod_s_names[_mod_s_i]}
-        _mod_s_key=${_mod_s_keys[_mod_s_i]}
-        _mod_s_ref[$_mod_s_key]=${_mod_s_values[_mod_s_i]}
+    for ((_com_snapshot_read_i=0; _com_snapshot_read_i<${#_com_snapshot_read_names[@]}; _com_snapshot_read_i++)); do
+        local -n _com_snapshot_read_ref=${_com_snapshot_read_names[_com_snapshot_read_i]}
+        _com_snapshot_read_key=${_com_snapshot_read_keys[_com_snapshot_read_i]}
+        _com_snapshot_read_ref[$_com_snapshot_read_key]=${_com_snapshot_read_values[_com_snapshot_read_i]}
     done
 }

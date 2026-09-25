@@ -7,7 +7,7 @@ printf "Executing XTitle Plugin\n" >&2
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
-check_dependencies nolifebar-xtitle
+com_util_check_dependencies nolifebar-xtitle
 
 mod_init_vars() {
     c_ellipsis="…"
@@ -19,7 +19,8 @@ mod_init_vars() {
 mod_draw_default() { printf '%s\n' "$1"; }
 mod_draw_dzen2() { printf '%s\n' "$1"; }
 
-truncate_text() {
+xtitle_truncate_text() {
+    local line
     local ellipsis="$1"
     local max_length="$2"
 
@@ -41,15 +42,15 @@ truncate_text() {
 
 mod_collect() {
     if [[ $CFG_BACKEND == dzen2 ]]; then
-        check_dependencies nolifebar-fn-xft
-        nolifebar-xtitle | truncate_text "$c_ellipsis" "$c_max_length" |
+        com_util_check_dependencies nolifebar-fn-xft
+        nolifebar-xtitle | xtitle_truncate_text "$c_ellipsis" "$c_max_length" |
             nolifebar-fn-xft "${c_dzen2_fonts[@]}"
     else
-        nolifebar-xtitle | truncate_text "$c_ellipsis" "$c_max_length"
+        nolifebar-xtitle | xtitle_truncate_text "$c_ellipsis" "$c_max_length"
     fi
 }
-mod_on_data() { g_title=$1; }
-mod_render() { if [[ ${g_title+set} ]]; then mod_draw "$g_title"; fi; }
-mod_loop() { mod_events; }
+mod_on_data() { g_xtitle_title=$1; }
+mod_render() { if [[ ${g_xtitle_title+set} ]]; then com_module_draw "$g_xtitle_title"; fi; }
+mod_loop() { com_event_run; }
 
-mod_run
+com_module_run

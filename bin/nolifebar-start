@@ -262,7 +262,7 @@ process_nolifebar_output() {
 run_and_wait_for_nolifebar() {
     mkfifo "$template_fifo"
 
-    build_replace_file
+    com_util_build_replace_file
 
     # Give the complete bar pipeline a process group for bounded cleanup.
     set -m
@@ -287,7 +287,7 @@ run_and_wait_for_nolifebar() {
 log_info "SCRIPT_DIR:      $SCRIPT_DIR"
 log_info "MODULE_CORE_DIR: $MODULE_CORE_DIR"
 
-check_dependencies setsid
+com_util_check_dependencies setsid
 
 trap cleanup_on_exit EXIT INT TERM
 

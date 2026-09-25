@@ -44,14 +44,14 @@ mod_collect() { exec cat; }
 mod_on_data() { sample=$1; }
 mod_on_action() { clicks=$((clicks+1)); }
 mod_render() { printf '%s:%s\\n' "$sample" "$clicks"; }
-mod_events
+com_event_run
 '''
     if args.snapshot:
         code = code.replace('mod_collect() { exec cat; }',
-            'declare -A values=([sample]=initial)\nmod_collect() { while IFS= read -r line; do values[sample]=$line; mod_snapshot_emit values; done; }')
+            'declare -A values=([sample]=initial)\nmod_collect() { while IFS= read -r line; do values[sample]=$line; com_snapshot_emit values; done; }')
         code = code.replace('mod_on_data() { sample=$1; }',
-            'mod_on_data() { mod_snapshot_read "$1" values || return 1; sample=${values[sample]}; }')
-        code = code.replace('mod_events\n', 'mod_events 0 snapshot\n')
+            'mod_on_data() { com_snapshot_read "$1" values || return 1; sample=${values[sample]}; }')
+        code = code.replace('com_event_run\n', 'com_event_run 0 snapshot\n')
     p = subprocess.Popen(['strace', '-f', '-ttt', '-o', str(trace), '-e',
         'trace=process,openat,pipe,pipe2,dup,dup2,dup3,fcntl,close,unlink', 'bash', '-c', code],
         env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

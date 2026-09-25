@@ -51,7 +51,7 @@ MAIN_format_template() { printf '[{out_probe}|{out_healthy}]\\n'; }
 printf '%s\\n' "$$" >> "$AUDIT_DIR/module-pids"
 if [[ "$AUDIT_FAILURE" == missing_dependency ]]; then
     source "$MODULE_CORE_DIR/functions"
-    check_dependencies "__nolifebar_missing_${AUDIT_DIR##*/}"
+    com_util_check_dependencies "__nolifebar_missing_${AUDIT_DIR##*/}"
 fi
 if [[ "$AUDIT_FAILURE" == event_worker ]]; then
     source "$MODULE_CORE_DIR/functions"
@@ -63,7 +63,7 @@ if [[ "$AUDIT_FAILURE" == event_worker ]]; then
         printf '%s\\n' "$BASHPID" > "$AUDIT_DIR/worker-pid"
         printf 'stale\\n'
     }
-    mod_events
+    com_event_run
 fi
 sleep 300 &
 printf '%s\\n' "$!" >> "$AUDIT_DIR/collector-pids"

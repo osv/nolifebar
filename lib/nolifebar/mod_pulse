@@ -7,7 +7,7 @@ printf "Executing Pulseaudio Plugin\n" >&2
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
 
-check_dependencies nolifebar-pa-status pactl
+com_util_check_dependencies nolifebar-pa-status pactl
 
 mod_init_vars() {
     c_sink_name="default"         # PulseAudio sink name to monitor.
@@ -42,28 +42,28 @@ $res\
     printf '%s\n' "$ref_var"
 }
 
-g_toggle_volume=0  # variable for saving last volume level
+g_pulse_toggle_volume=0  # variable for saving last volume level
 
-dzen2_toggle_volume_level() {
+pulse_toggle_volume_level() {
     local current_volume
-    current_volume=$(pactl get-sink-volume "$g_sink" | awk '{print $5}' | tr -d '%')
+    current_volume=$(pactl get-sink-volume "$g_pulse_sink" | awk '{print $5}' | tr -d '%')
     if [[ "$current_volume" == "$c_toggle_volume_min" ]]; then
-        pactl set-sink-volume "$g_sink" "${g_toggle_volume}%"
+        pactl set-sink-volume "$g_pulse_sink" "${g_pulse_toggle_volume}%"
     else
-        g_toggle_volume="$current_volume"
-        pactl set-sink-volume "$g_sink" "$c_toggle_volume_min%"
+        g_pulse_toggle_volume="$current_volume"
+        pactl set-sink-volume "$g_pulse_sink" "$c_toggle_volume_min%"
     fi
 }
 
-mod_on_action() { [[ $1 != 1 ]] || dzen2_toggle_volume_level >&2; }
+mod_on_action() { [[ $1 != 1 ]] || pulse_toggle_volume_level >&2; }
 mod_collect() { exec nolifebar-pa-status "$c_sink_name"; }
 mod_on_data() {
     local -a fields
-    mod_fields fields "$1"
+    com_util_str_split_fields fields "$1"
     ((${#fields[@]} >= 6)) || return 1
-    g_volume=${fields[1]}; g_muted=${fields[3]}; g_sink=${fields[5]}
+    g_pulse_volume=${fields[1]}; g_pulse_muted=${fields[3]}; g_pulse_sink=${fields[5]}
 }
-mod_render() { [[ -z ${g_sink:-} ]] || mod_draw "$g_volume" "$g_muted" "$g_sink"; }
-mod_loop() { mod_events; }
+mod_render() { [[ -z ${g_pulse_sink:-} ]] || com_module_draw "$g_pulse_volume" "$g_pulse_muted" "$g_pulse_sink"; }
+mod_loop() { com_event_run; }
 
-mod_run
+com_module_run
