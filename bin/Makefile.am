@@ -8,8 +8,7 @@ nolifebar_fn_xft_CFLAGS = $(X11_CFLAGS) $(XFT_CFLAGS)
 
 test-nolifebar-fn-xft: nolifebar-fn-xft
 	echo "Hello, World! Καλημέρα κόσμε! 今日は！ Привет, мир! 😊🚀" \
-	| ./nolifebar-fn-xft "DejaVu Sans" "Noto Sans Greek" "Noto Sans" "Noto Sans CJK JP" "Noto Color Emoji" \
-	| dzen2 -p
+	| ./nolifebar-fn-xft "DejaVu Sans" "Noto Sans Greek" "Noto Sans CJK JP" "Noto Color Emoji" 
 endif
 
 if ENABLE_NOLIFEBAR_MULTIPLEXER
