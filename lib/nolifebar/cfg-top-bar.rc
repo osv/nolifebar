@@ -55,7 +55,9 @@ CFG_STATUS_BAR_CMD=(/home/osv/work/other/repos/github.com/robm/dzen/src/dzen2 -d
                     -e "button3="
                     -ta l -h "${CFG_HEIGHT}")
 
-CFG_DZEN2_POPUP_CMD=(/home/osv/work/other/repos/github.com/robm/dzen/src/dzen2)
+CFG_DZEN2_POPUP_CMD=(/home/osv/work/other/repos/github.com/robm/dzen/src/dzen2
+                     -b "1,#777"
+                     -pad "5,5")
 
 # Default params for stack bar
 CFG_DEFAULT_STACK_BAR_PARAMS=(
