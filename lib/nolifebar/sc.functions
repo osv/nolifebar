@@ -2,6 +2,13 @@
 
 # Shared CAVA helpers use shared_cava_*; shared state uses g_shared_cava_*.
 
+# Matches the CAVA control values in nolifebar-module-loop.c.
+if ! declare -p WORKER_COMMAND_CAVA &>/dev/null; then
+    readonly WORKER_COMMAND_CAVA=C
+    readonly CAVA_CONTROL_RESUME=0
+    readonly CAVA_CONTROL_PAUSE=1
+fi
+
 g_shared_cava_base_dzen2_bar_params=()
 
 mod_init_vars() {
@@ -174,9 +181,9 @@ mod_on_data() {
     fi
 }
 mod_on_action() {
-    g_shared_cava_paused=$((1 - g_shared_cava_paused))
+    g_shared_cava_paused=$((CAVA_CONTROL_RESUME + CAVA_CONTROL_PAUSE - g_shared_cava_paused))
     _com_event_discard_pending=$g_shared_cava_paused
-    printf 'C%s\0' "$g_shared_cava_paused"
+    printf '%s%s\0' "$WORKER_COMMAND_CAVA" "$g_shared_cava_paused"
 }
 mod_render() {
     [[ -n $g_shared_cava_sample ]] || return 0

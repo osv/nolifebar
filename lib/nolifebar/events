@@ -3,6 +3,30 @@
 # Public hooks: mod_collect, mod_on_data, mod_on_action, mod_on_tick,
 # mod_render. Call com_event_run [interval_ms] [line|snapshot|timer|idle].
 
+# Protocol values mirror the enums in nolifebar-module-loop.c.
+# Bash has no enum type, so expose the values as readonly constants.
+if ! declare -p BROKER_EVENT_RENDER &>/dev/null; then
+    readonly BROKER_EVENT_NONE=0
+    readonly BROKER_EVENT_RENDER=R
+    readonly BROKER_EVENT_DATA=D
+    readonly BROKER_EVENT_ACTION_1=1
+    readonly BROKER_EVENT_ACTION_2=2
+    readonly BROKER_EVENT_TICK=T
+    readonly BROKER_EVENT_EOF=E
+    readonly WORKER_REPLY_FRAME=F
+    readonly WORKER_REPLY_DISCARD=X
+    readonly WORKER_COMMAND_TIMER=T
+    readonly COLLECTOR_WAIT_MARKER=$'\001'
+    readonly COLLECTOR_WAIT_COMMAND=W
+    readonly COLLECTOR_AUXILIARY_NOTICE=A
+    readonly COLLECTOR_WAIT_COMPLETE=!
+fi
+if ! declare -p EVENT_LENGTH_DIGITS &>/dev/null; then
+    readonly EVENT_LENGTH_DIGITS=8
+    readonly MAX_RECORD_BYTES=65536
+    readonly EVENT_TYPE_BYTES=1
+fi
+
 # Only used at shutdown, never on the update path. Stop descendants before
 # their parents, including external programs started by shell callbacks.
 _com_event_stop_tree() {
@@ -49,31 +73,34 @@ _com_event_read_bytes() {
 _com_event_dispatch() {
     local _com_event_dispatch_length _com_event_dispatch_event=''
     while true; do
-        if ! _com_event_read_bytes _com_event_dispatch_length 8; then
+        if ! _com_event_read_bytes _com_event_dispatch_length "$EVENT_LENGTH_DIGITS"; then
             echo 'Module event broker closed unexpectedly' >&2
             return 1
         fi
-        if [[ ! $_com_event_dispatch_length =~ ^[0-9]{8}$ ]] || ((10#$_com_event_dispatch_length < 1 || 10#$_com_event_dispatch_length > 65537)); then
+        if [[ ! $_com_event_dispatch_length =~ ^[0-9]+$ ]] ||
+           ((${#_com_event_dispatch_length} != EVENT_LENGTH_DIGITS)) ||
+           ((10#$_com_event_dispatch_length < 1 ||
+             10#$_com_event_dispatch_length > MAX_RECORD_BYTES + EVENT_TYPE_BYTES)); then
             echo 'Invalid module event length' >&2
             return 1
         fi
         _com_event_read_bytes _com_event_dispatch_event "$((10#$_com_event_dispatch_length))" || return 1
         case ${_com_event_dispatch_event:0:1} in
-            R) : ;;
-            D) mod_on_data "${_com_event_dispatch_event:1}" || return $? ;;
-            1|2) mod_on_action "${_com_event_dispatch_event:0:1}" || return $? ;;
-            T) mod_on_tick || return $? ;;
-            E)
-                printf 'F\0'
+            "$BROKER_EVENT_RENDER") : ;;
+            "$BROKER_EVENT_DATA") mod_on_data "${_com_event_dispatch_event:1}" || return $? ;;
+            "$BROKER_EVENT_ACTION_1"|"$BROKER_EVENT_ACTION_2") mod_on_action "${_com_event_dispatch_event:0:1}" || return $? ;;
+            "$BROKER_EVENT_TICK") mod_on_tick || return $? ;;
+            "$BROKER_EVENT_EOF")
+                printf '%s\0' "$WORKER_REPLY_FRAME"
                 echo 'Module collector ended; module stopped (no restart)' >&2
                 return 1 ;;
             *) echo 'Invalid module event' >&2; return 1 ;;
         esac
         if [[ ${_com_event_discard_pending:-0} == 1 ]]; then
-            printf 'X'
+            printf '%s' "$WORKER_REPLY_DISCARD"
             _com_event_discard_pending=0
         else
-            printf 'F'
+            printf '%s' "$WORKER_REPLY_FRAME"
         fi
         # No command substitution or process per frame; renderer retains state.
         mod_render || return $?
@@ -165,7 +192,7 @@ mod_on_action() { :; }
 # Set/rearm a worker timer; callbacks call this before rendering. Zero disables.
 com_event_set_timer() {
     [[ $1 =~ ^[0-9]{1,10}$ ]] && ((10#$1 <= 2147483647)) || return 2
-    printf 'T%d\0' "$((10#$1))"
+    printf '%s%d\0' "$WORKER_COMMAND_TIMER" "$((10#$1))"
 }
 
 # Snapshot collectors alone use this private control record. Their stdout must
@@ -179,16 +206,20 @@ com_event_collect_wait() {
     fi
     local _com_event_collect_wait_ms=$((10#${_com_event_collect_wait_seconds:-0} * 1000 + 10#$_com_event_collect_wait_fraction))
     ((_com_event_collect_wait_ms <= 2147483647)) || return 2
-    printf '\001W%d\0' "$_com_event_collect_wait_ms"
+    printf '%s%s%d\0' "$COLLECTOR_WAIT_MARKER" \
+        "$COLLECTOR_WAIT_COMMAND" "$_com_event_collect_wait_ms"
     local _com_event_input_fd=$_com_event_wait_fd _com_event_collect_wait_notice_length
     while true; do
-        _com_event_read_bytes _com_event_collect_wait_notice_length 8 || return 1
-        [[ $_com_event_collect_wait_notice_length =~ ^[0-9]{8}$ ]] || return 1
-        ((10#$_com_event_collect_wait_notice_length>=1 && 10#$_com_event_collect_wait_notice_length<=65537)) || return 1
+        _com_event_read_bytes _com_event_collect_wait_notice_length \
+            "$EVENT_LENGTH_DIGITS" || return 1
+        [[ $_com_event_collect_wait_notice_length =~ ^[0-9]+$ ]] || return 1
+        ((${#_com_event_collect_wait_notice_length} == EVENT_LENGTH_DIGITS)) || return 1
+        ((10#$_com_event_collect_wait_notice_length >= 1 &&
+          10#$_com_event_collect_wait_notice_length <= MAX_RECORD_BYTES + EVENT_TYPE_BYTES)) || return 1
         _com_event_read_bytes _com_event_collect_wait_notice "$((10#$_com_event_collect_wait_notice_length))" || return 1
         case ${_com_event_collect_wait_notice:0:1} in
-            '!') return 0 ;;
-            A) mod_collect_on_aux "${_com_event_collect_wait_notice:1}" || return $? ;;
+            "$COLLECTOR_WAIT_COMPLETE") return 0 ;;
+            "$COLLECTOR_AUXILIARY_NOTICE") mod_collect_on_aux "${_com_event_collect_wait_notice:1}" || return $? ;;
             *) return 1 ;;
         esac
     done
