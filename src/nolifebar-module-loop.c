@@ -1,6 +1,51 @@
-/* One in-flight Bash callback, latest source snapshot, one pending output frame.
- * Events have an eight-digit byte length header; callback replies end in NUL.
- * Source records are newline terminated by default (--nul-source for structured snapshots). */
+/*
+ * Per-module event broker. Bash entry point: com_event_run in lib/nolifebar/events.
+ *
+ * Process/channel layout:
+ *
+ *   mod_collect --source-fd--> broker --stdout--> Bash worker
+ *                                ^                  |
+ *                                +-----stdin--------+  callback replies
+ *                                |
+ *                                +--output FIFO--> multiplexer --> bar
+ *                                +--wait-fd------> collector (optional)
+ *   auxiliary collectors --------+                 (snapshots + wait requests)
+ *
+ * Bash creates the collectors, worker and their pipes before execing this
+ * program. The broker inherits those children and keeps the original module
+ * PID, so renderer click bindings using $$ signal the broker. It does not
+ * collect metrics or render: the persistent worker invokes mod_on_* hooks and
+ * mod_render. There is no collector for timer-only/idle modules.
+ *
+ * Invariants:
+ *   - One callback in flight; worker state changes serially.
+ *   - Keep the latest complete source snapshot, not an unbounded input queue.
+ *   - Only this process writes the module FIFO. Finish any partially written
+ *     frame, retaining at most one newer pending replacement.
+ *   - Pipes/processes are established at startup; poll waits for I/O, signals
+ *     or deadlines without creating transport resources per update.
+ *   - Source/worker failure stops the module; nothing is automatically restarted.
+ *
+ * Private wire protocol (lengths count bytes, not characters):
+ *   collector -> broker: newline-delimited records, or NUL with --nul-source.
+ *   broker -> worker:    eight ASCII length digits, then type + payload.
+ *                        R=startup render, D=data, 1/2=action, T=tick, E=EOF.
+ *   worker -> broker:    F<frame>\0 acknowledges a callback; X<frame>\0 also
+ *                        invalidates queued data/unstarted output (CAVA pause).
+ *                        Empty frames leave output unchanged; nonempty frames
+ *                        must end in newline. A lone newline clears the value.
+ *                        T<milliseconds>\0 rearms/disables the worker timer;
+ *                        C0\0 / C1\0 requests CAVA resume/pause.
+ *   snapshot collector:  \001W<milliseconds>\0 requests a collector wait.
+ *   broker -> collector: length-prefixed A<auxiliary snapshot> records followed
+ *                        by ! (wait complete); CAVA instead receives a raw
+ *                        control byte '0'/'1' and a SIGUSR2 wakeup.
+ *
+ * Snapshot contents are opaque here: Bash encodes/validates array names and
+ * values. Source and rendered payloads are bounded at 64 KiB. Intermediate
+ * samples may coalesce, so collectors must publish complete state and perform
+ * history/delta calculations before publishing.
+ */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <dirent.h>
@@ -17,10 +62,14 @@
 #include <sys/wait.h>
 
 #define LIMIT 65536
+/* Records are counted byte buffers, not C strings. Extra space accommodates
+ * the event header/type; discard skips a damaged record up to its delimiter. */
 struct record { char data[LIMIT + 16]; size_t len; int discard; };
+/* Pending clicks are flags, so repeated signals of one kind can coalesce. */
 static volatile sig_atomic_t clicks[2], stopping;
 static int wakefd[2];
 #define MAX_AUX 8
+/* Each auxiliary has its own parser, latest snapshot and collector deadline. */
 struct auxiliary {
     int source, wait, ready, eof;
     long long deadline;
@@ -28,9 +77,14 @@ struct auxiliary {
 };
 static struct auxiliary auxiliaries[MAX_AUX];
 static int aux_count;
+/* Parser-to-loop control requests: -1 means absent (zero is a valid request).
+ * controlled_source identifies which input may emit snapshot wait records. */
 static int requested_command = -1;
 static int requested_timer = -1, requested_wait = -1, controlled_source = -1;
 static int number(const char *text);
+/* Self-pipe wakeup: keep the handler async-signal-safe. A full nonblocking
+ * pipe is already readable; signal flags remain authoritative. SIGCHLD only
+ * wakes supervision, while TERM/INT request shutdown. Preserve caller errno. */
 static void wake(int sig) {
     int saved = errno;
     if (sig == SIGUSR1) clicks[0] = 1;
@@ -40,6 +94,7 @@ static void wake(int sig) {
     (void)ignored;
     errno = saved;
 }
+/* Wall-clock adjustments must not move timer/collector deadlines. */
 static long long milliseconds(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -54,7 +109,11 @@ static void nonblock(int fd) {
 static void set_record(struct record *r, const char *p, size_t n) {
     memcpy(r->data, p, n); r->len = n;
 }
-/* A chunk is bounded, even for a producer that never pauses. */
+/* Read at most one chunk per loop turn so a busy producer cannot monopolize
+ * the broker. Partial records survive reads; every complete data record replaces
+ * latest. Control records update requests without replacing data or acknowledging
+ * a callback. Worker replies cannot overtake each other: only one is in flight.
+ * EOF sets finished but never promotes an unterminated partial record. */
 static int read_records(int fd, struct record *partial, struct record *latest,
                         int delimiter, int *available, int *finished) {
     char bytes[4096];
@@ -82,6 +141,9 @@ static int read_records(int fd, struct record *partial, struct record *latest,
             }
             partial->len = 0; partial->discard = 0;
         } else if (!partial->discard) {
+            /* Resynchronize bad source input at its next delimiter. A bad worker
+             * reply is fatal because its callback acknowledgement is unreliable.
+             * Worker records allow one extra byte for the F/X prefix. */
             if ((!c && delimiter != 0) || partial->len == LIMIT + (fd == STDIN_FILENO)) {
                 fprintf(stderr, "module-loop: invalid or oversized record dropped\n");
                 partial->len = 0; partial->discard = 1;
@@ -115,6 +177,8 @@ static void signal_descendants(pid_t parent, int sig) {
     }
     fclose(file);
 }
+/* Graceful shutdown has a bounded grace period; then kill and reap the entire
+ * descendant tree, including helpers adopted from exiting supervisors. */
 static void cleanup_children(void) {
     signal_descendants(getpid(), SIGTERM);
     long long deadline = milliseconds() + 100;
@@ -133,6 +197,8 @@ static void cleanup_children(void) {
         signal_descendants(getpid(), SIGKILL);
 }
 int main(int argc, char **argv) {
+    /* Descriptors come from the Bash launcher; source/wait pairs use fd >= 3.
+     * --idle permits operation without a primary source or periodic timer. */
     int worker_pid = 0, source_pid = 0;
     int wait_fd = -1, idle = 0, deduplicate = 1;
     int source = -1, delimiter = '\n', interval = 0;
@@ -192,17 +258,30 @@ int main(int argc, char **argv) {
     for (int i = 0; i < aux_count; ++i) {
         nonblock(auxiliaries[i].source); nonblock(auxiliaries[i].wait);
     }
+    /* One auxiliary snapshot per source plus the final wait-complete record.
+     * Keep this batch intact across short writes to the collector control pipe. */
     char notices[MAX_AUX * (LIMIT + 9) + 9];
     size_t notices_len = 0, notices_sent = 0;
+    /* ready schedules the initial render; busy spans event delivery through
+     * callback acknowledgement; ending waits for acknowledgement of source EOF. */
     int out = -1, busy = 0, ready = 1, eof = 0, ending = 0;
     int data_ready = 0, reply_ready = 0, reply_eof = 0, pending_ready = 0;
+    /* input/latest: partial and newest collector data; reply/frame: partial and
+     * complete worker reply; event/sent: outbound worker event and write cursor.
+     * active/written: FIFO frame and cursor; pending: newest replacement.
+     * delivered/displayed: deduplication baselines for worker input/FIFO output
+     * (displayed means written to the FIFO, not confirmed drawn by the bar). */
     struct record input = {0}, latest = {0}, reply = {0}, frame = {0};
     struct record pending = {0}, active = {0}, event = {0};
     struct record delivered = {0}, displayed = {0};
     int have_delivered = 0, have_displayed = 0;
     size_t sent = 0, written = 0;
+    /* Collector waits are independent of worker ticks and remain serviceable
+     * during a slow callback. A zero worker interval disables periodic ticks. */
     long long wait_deadline = -1;
     long long deadline = milliseconds() + interval;
+    /* Each turn applies requests/replies, selects one event, then waits for
+     * transport progress. All mutable protocol state belongs to this thread. */
     while (!stopping) {
         if (requested_timer >= 0) {
             interval = requested_timer; requested_timer = -1;
@@ -257,11 +336,16 @@ int main(int argc, char **argv) {
             reply_ready = 0; busy = 0;
             if (ending) break;
         }
+        /* An unstarted FIFO frame may be superseded. Once any byte is written,
+         * complete that frame before using pending to avoid splicing frames. */
         if (!active.len && pending_ready) {
             set_record(&active, pending.data, pending.len); written = 0; pending_ready = 0;
         } else if (active.len && !written && pending_ready) {
             set_record(&active, pending.data, pending.len); pending_ready = 0;
         }
+        /* Priority: startup, action 1, action 2, data, drained source EOF, tick.
+         * Mask click signals around test-and-clear to avoid losing a new click.
+         * Priority does not preempt an already running Bash callback. */
         if (!busy && !event.len) {
             char kind = 0;
             sigset_t mask, old;
@@ -281,6 +365,7 @@ int main(int argc, char **argv) {
             if (!kind && eof && !active.len && !pending_ready) { kind = 'E'; ending = 1; }
             if (!kind && interval && milliseconds() >= deadline) {
                 kind = 'T';
+                /* Skip missed periods instead of generating a catch-up burst. */
                 long long now = milliseconds();
                 deadline += ((now - deadline) / interval + 1) * interval;
             }
@@ -300,6 +385,8 @@ int main(int argc, char **argv) {
             out = open(output, O_RDWR | O_NONBLOCK | O_CLOEXEC);
             if (out < 0) { perror("module-loop: output"); return 1; }
         }
+        /* Deliver cached auxiliary updates before releasing the primary wait.
+         * Bash merges A records in mod_collect_on_aux before seeing !. */
         if (wait_deadline >= 0 && milliseconds() >= wait_deadline && !notices_len) {
             for (int i = 0; i < aux_count; ++i) {
                 struct auxiliary *a = &auxiliaries[i];
@@ -312,12 +399,17 @@ int main(int argc, char **argv) {
             memcpy(notices + notices_len, "00000001!", 9); notices_len += 9;
             notices_sent = 0; wait_deadline = -1;
         }
+        /* Fixed slots: signal pipe, primary source, worker replies, worker
+         * events, output FIFO, collector control. Auxiliary read/write pairs
+         * follow. Negative descriptors disable currently unnecessary interests. */
         struct pollfd fds[6 + MAX_AUX * 2] = {
             {wakefd[0], POLLIN, 0}, {source >= 0 && !eof ? source : -1, POLLIN, 0},
             {STDIN_FILENO, POLLIN, 0}, {event.len ? STDOUT_FILENO : -1, POLLOUT, 0},
             {active.len ? out : -1, POLLOUT, 0},
             {requested_command >= 0 || notices_len ? wait_fd : -1, POLLOUT, 0}
         };
+        /* Sleep until the nearest actionable deadline or I/O readiness. Do not
+         * spin on an overdue worker tick while its previous callback is busy. */
         int timeout = -1;
         if (interval && !busy) {
             long long delay = deadline - milliseconds();
@@ -352,6 +444,9 @@ int main(int argc, char **argv) {
                 break;
             }
         }
+        /* Both worker events and FIFO frames may require several writes. The
+         * saved cursors preserve framing under backpressure; EAGAIN/EINTR retry
+         * on a later turn without blocking the other channels. */
         if (fds[3].revents) {
             ssize_t n = write(1, event.data + sent, event.len - sent);
             if (n > 0) { sent += (size_t)n; if (sent == event.len) event.len = 0; }
@@ -372,6 +467,8 @@ int main(int argc, char **argv) {
             if (n > 0) {
                 if (requested_command >= 0) {
                     requested_command = -1;
+                    /* Queue the command before waking Bash: the byte survives
+                     * even if the signal arrives just before its wait. */
                     if (source_pid) kill(source_pid, SIGUSR2);
                 } else {
                     notices_sent += (size_t)n;
@@ -382,6 +479,8 @@ int main(int argc, char **argv) {
         for (int i = 0; i < aux_count; ++i) {
             struct auxiliary *a = &auxiliaries[i];
             if (fds[6+i*2].revents) {
+                /* Reuse the parser while routing this source's wait request
+                 * to its own deadline, preserving the primary source request. */
                 int saved_source = controlled_source, saved_wait = requested_wait;
                 controlled_source = a->source; requested_wait = -1;
                 if (read_records(a->source, &a->input, &a->latest, 0, &a->ready, &a->eof)) return 1;
@@ -392,6 +491,8 @@ int main(int argc, char **argv) {
                 }
             }
             if (fds[7+i*2].revents) {
+                /* Nine bytes fit in PIPE_BUF: a nonblocking pipe write is
+                 * atomic here, so no partial-notification cursor is needed. */
                 ssize_t n = write(a->wait, "00000001!", 9);
                 if (n == 9) a->deadline = -1;
                 else if (n < 0 && errno != EAGAIN && errno != EINTR) return 1;
