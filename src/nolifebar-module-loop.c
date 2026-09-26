@@ -61,21 +61,104 @@
 #include <sys/prctl.h>
 #include <sys/wait.h>
 
-#define LIMIT 65536
+/* Shared wire/resource limits. Keep the protocol sizes in sync with events. */
+enum {
+    MAX_RECORD_BYTES = 64 * 1024,
+    RECORD_STORAGE_OVERHEAD = 16,
+    IO_READ_CHUNK_BYTES = 4096,
+    PROC_CHILDREN_PATH_BYTES = 96,
+
+    EVENT_LENGTH_DIGITS = 8,
+    EVENT_TYPE_BYTES = 1,
+    EVENT_PREFIX_BYTES = EVENT_LENGTH_DIGITS + EVENT_TYPE_BYTES,
+    EVENT_HEADER_STRING_BYTES = EVENT_LENGTH_DIGITS + 1,
+    CONTROL_RECORD_BYTES = EVENT_PREFIX_BYTES,
+    WORKER_REPLY_PREFIX_BYTES = 1,
+    WORKER_COMMAND_BYTES = 2,
+    COLLECTOR_WAIT_PREFIX_BYTES = 2,
+    CAVA_CONTROL_COMMAND_BYTES = 1,
+    WAKEUP_BYTE_COUNT = 1,
+
+    MAX_AUXILIARY_COLLECTORS = 8,
+    POLL_AUXILIARY_SLOTS = 2,
+    POLL_AUXILIARY_WAIT_OFFSET = 1,
+    CHILD_SHUTDOWN_GRACE_MS = 100,
+    CHILD_REAP_POLL_NS = 1000000,
+    NANOSECONDS_PER_MILLISECOND = 1000000,
+    MILLISECONDS_PER_SECOND = 1000,
+    SIGNAL_EXIT_STATUS_BASE = 128,
+    INVALID_ARGUMENT_EXIT_STATUS = 2,
+    FIRST_APPLICATION_FD = STDERR_FILENO + 1,
+};
+
+enum source_delimiter {
+    SOURCE_DELIMITER_NUL = 0,
+    SOURCE_DELIMITER_NEWLINE = '\n',
+};
+
+enum record_read_status {
+    RECORD_READ_ERROR = -1,
+    RECORD_READ_OK = 0,
+};
+
+enum broker_event_type {
+    BROKER_EVENT_NONE = 0,
+    BROKER_EVENT_RENDER = 'R',
+    BROKER_EVENT_DATA = 'D',
+    BROKER_EVENT_ACTION_1 = '1',
+    BROKER_EVENT_ACTION_2 = '2',
+    BROKER_EVENT_TICK = 'T',
+    BROKER_EVENT_EOF = 'E',
+};
+
+enum worker_reply_type {
+    WORKER_REPLY_FRAME = 'F',
+    WORKER_REPLY_DISCARD = 'X',
+};
+
+enum worker_command_type {
+    WORKER_COMMAND_TIMER = 'T',
+    WORKER_COMMAND_CAVA = 'C',
+    COLLECTOR_WAIT_MARKER = '\001',
+    COLLECTOR_WAIT_COMMAND = 'W',
+    COLLECTOR_AUXILIARY_NOTICE = 'A',
+    COLLECTOR_WAIT_COMPLETE = '!',
+};
+
+enum cava_control_value {
+    CAVA_CONTROL_RESUME = '0',
+    CAVA_CONTROL_PAUSE = '1',
+};
+
+enum click_index {
+    CLICK_USR1_INDEX,
+    CLICK_USR2_INDEX,
+    CLICK_COUNT,
+};
+
+enum poll_slot {
+    POLL_WAKEUP,
+    POLL_PRIMARY_SOURCE,
+    POLL_WORKER_REPLY,
+    POLL_WORKER_EVENT,
+    POLL_OUTPUT,
+    POLL_COLLECTOR_CONTROL,
+    POLL_FIXED_SLOTS,
+};
+
 /* Records are counted byte buffers, not C strings. Extra space accommodates
  * the event header/type; discard skips a damaged record up to its delimiter. */
-struct record { char data[LIMIT + 16]; size_t len; int discard; };
+struct record { char data[MAX_RECORD_BYTES + RECORD_STORAGE_OVERHEAD]; size_t len; int discard; };
 /* Pending clicks are flags, so repeated signals of one kind can coalesce. */
-static volatile sig_atomic_t clicks[2], stopping;
+static volatile sig_atomic_t clicks[CLICK_COUNT], stopping;
 static int wakefd[2];
-#define MAX_AUX 8
 /* Each auxiliary has its own parser, latest snapshot and collector deadline. */
 struct auxiliary {
     int source, wait, ready, eof;
     long long deadline;
     struct record input, latest;
 };
-static struct auxiliary auxiliaries[MAX_AUX];
+static struct auxiliary auxiliaries[MAX_AUXILIARY_COLLECTORS];
 static int aux_count;
 /* Parser-to-loop control requests: -1 means absent (zero is a valid request).
  * controlled_source identifies which input may emit snapshot wait records. */
@@ -87,10 +170,10 @@ static int number(const char *text);
  * wakes supervision, while TERM/INT request shutdown. Preserve caller errno. */
 static void wake(int sig) {
     int saved = errno;
-    if (sig == SIGUSR1) clicks[0] = 1;
-    else if (sig == SIGUSR2) clicks[1] = 1;
+    if (sig == SIGUSR1) clicks[CLICK_USR1_INDEX] = 1;
+    else if (sig == SIGUSR2) clicks[CLICK_USR2_INDEX] = 1;
     else if (sig != SIGCHLD) stopping = 1;
-    ssize_t ignored = write(wakefd[1], "!", 1);
+    ssize_t ignored = write(wakefd[1], "!", WAKEUP_BYTE_COUNT);
     (void)ignored;
     errno = saved;
 }
@@ -98,7 +181,8 @@ static void wake(int sig) {
 static long long milliseconds(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+    return (long long)t.tv_sec * MILLISECONDS_PER_SECOND +
+           t.tv_nsec / NANOSECONDS_PER_MILLISECOND;
 }
 static void nonblock(int fd) {
     int flags = fcntl(fd, F_GETFL);
@@ -116,24 +200,28 @@ static void set_record(struct record *r, const char *p, size_t n) {
  * EOF sets finished but never promotes an unterminated partial record. */
 static int read_records(int fd, struct record *partial, struct record *latest,
                         int delimiter, int *available, int *finished) {
-    char bytes[4096];
+    char bytes[IO_READ_CHUNK_BYTES];
     ssize_t n = read(fd, bytes, sizeof bytes);
-    if (n < 0) return errno == EAGAIN || errno == EINTR ? 0 : -1;
-    if (!n) { *finished = 1; return 0; }
+    if (n < 0) return errno == EAGAIN || errno == EINTR ?
+                         RECORD_READ_OK : RECORD_READ_ERROR;
+    if (!n) { *finished = 1; return RECORD_READ_OK; }
     for (ssize_t i = 0; i < n; ++i) {
         unsigned char c = (unsigned char)bytes[i];
         if (c == delimiter) {
             if (!partial->discard) {
-                if (fd == STDIN_FILENO && partial->len && partial->data[0] == 'T') {
+                if (fd == STDIN_FILENO && partial->len && partial->data[0] == WORKER_COMMAND_TIMER) {
                     partial->data[partial->len] = 0;
                     requested_timer = number(partial->data + 1);
-                } else if (fd == STDIN_FILENO && partial->len == 2 && partial->data[0] == 'C' &&
-                           (partial->data[1] == '0' || partial->data[1] == '1')) {
+                } else if (fd == STDIN_FILENO && partial->len == WORKER_COMMAND_BYTES &&
+                           partial->data[0] == WORKER_COMMAND_CAVA &&
+                           (partial->data[1] == CAVA_CONTROL_RESUME ||
+                            partial->data[1] == CAVA_CONTROL_PAUSE)) {
                     requested_command = partial->data[1];
-                } else if (fd == controlled_source && partial->len >= 2 &&
-                           partial->data[0] == 1 && partial->data[1] == 'W') {
+                } else if (fd == controlled_source && partial->len >= COLLECTOR_WAIT_PREFIX_BYTES &&
+                           partial->data[0] == COLLECTOR_WAIT_MARKER &&
+                           partial->data[1] == COLLECTOR_WAIT_COMMAND) {
                     partial->data[partial->len] = 0;
-                    requested_wait = number(partial->data + 2);
+                    requested_wait = number(partial->data + COLLECTOR_WAIT_PREFIX_BYTES);
                 } else {
                     set_record(latest, partial->data, partial->len);
                     *available = 1;
@@ -144,14 +232,16 @@ static int read_records(int fd, struct record *partial, struct record *latest,
             /* Resynchronize bad source input at its next delimiter. A bad worker
              * reply is fatal because its callback acknowledgement is unreliable.
              * Worker records allow one extra byte for the F/X prefix. */
-            if ((!c && delimiter != 0) || partial->len == LIMIT + (fd == STDIN_FILENO)) {
+            if ((!c && delimiter != SOURCE_DELIMITER_NUL) ||
+                partial->len == MAX_RECORD_BYTES +
+                                (fd == STDIN_FILENO ? WORKER_REPLY_PREFIX_BYTES : 0)) {
                 fprintf(stderr, "module-loop: invalid or oversized record dropped\n");
                 partial->len = 0; partial->discard = 1;
-                if (fd == STDIN_FILENO) return -1;
+                if (fd == STDIN_FILENO) return RECORD_READ_ERROR;
             } else partial->data[partial->len++] = (char)c;
         }
     }
-    return 0;
+    return RECORD_READ_OK;
 }
 static int number(const char *text) {
     char *end;
@@ -159,14 +249,14 @@ static int number(const char *text) {
     long value = strtol(text, &end, 10);
     if (errno || !*text || *end || value < 0 || value > INT_MAX) {
         fprintf(stderr, "module-loop: invalid number: %s\n", text);
-        exit(2);
+        exit(INVALID_ARGUMENT_EXIT_STATUS);
     }
     return (int)value;
 }
 /* Becoming a subreaper keeps orphaned helper processes owned by this module.
  * No process is restarted. Cleanup is outside the update path. */
 static void signal_descendants(pid_t parent, int sig) {
-    char path[96];
+    char path[PROC_CHILDREN_PATH_BYTES];
     snprintf(path, sizeof path, "/proc/%ld/task/%ld/children", (long)parent, (long)parent);
     FILE *file = fopen(path, "r");
     if (!file) return;
@@ -181,14 +271,14 @@ static void signal_descendants(pid_t parent, int sig) {
  * descendant tree, including helpers adopted from exiting supervisors. */
 static void cleanup_children(void) {
     signal_descendants(getpid(), SIGTERM);
-    long long deadline = milliseconds() + 100;
+    long long deadline = milliseconds() + CHILD_SHUTDOWN_GRACE_MS;
     for (;;) {
         int status;
         pid_t pid;
         do { pid = waitpid(-1, &status, WNOHANG); } while (pid > 0);
         if (pid < 0 && errno == ECHILD) return;
         if (milliseconds() >= deadline) break;
-        struct timespec pause = {0, 1000000};
+        struct timespec pause = {0, CHILD_REAP_POLL_NS};
         nanosleep(&pause, NULL);
     }
     signal_descendants(getpid(), SIGKILL);
@@ -201,18 +291,19 @@ int main(int argc, char **argv) {
      * --idle permits operation without a primary source or periodic timer. */
     int worker_pid = 0, source_pid = 0;
     int wait_fd = -1, idle = 0, deduplicate = 1;
-    int source = -1, delimiter = '\n', interval = 0;
+    int source = -1, delimiter = SOURCE_DELIMITER_NEWLINE, interval = 0;
     const char *output = NULL;
     for (int i = 1; i < argc; ++i) {
-        if (!strcmp(argv[i], "--nul-source")) delimiter = 0;
+        if (!strcmp(argv[i], "--nul-source")) delimiter = SOURCE_DELIMITER_NUL;
         else if (i + 1 < argc && !strcmp(argv[i], "--aux-source")) {
-            if (aux_count == MAX_AUX) return 2;
+            if (aux_count == MAX_AUXILIARY_COLLECTORS) return INVALID_ARGUMENT_EXIT_STATUS;
             char *pair = argv[++i], *comma = strchr(pair, ',');
-            if (!comma) return 2;
+            if (!comma) return INVALID_ARGUMENT_EXIT_STATUS;
             *comma = 0;
             struct auxiliary *a = &auxiliaries[aux_count++];
             a->source = number(pair); a->wait = number(comma + 1); a->deadline = -1;
-            if (a->source < 3 || a->wait < 3) return 2;
+            if (a->source < FIRST_APPLICATION_FD || a->wait < FIRST_APPLICATION_FD)
+                return INVALID_ARGUMENT_EXIT_STATUS;
         }
         else if (!strcmp(argv[i], "--idle")) idle = 1;
         else if (!strcmp(argv[i], "--no-deduplicate-data")) deduplicate = 0;
@@ -222,29 +313,36 @@ int main(int argc, char **argv) {
         else if (i + 1 < argc && !strcmp(argv[i], "--source-fd")) source = number(argv[++i]);
         else if (i + 1 < argc && !strcmp(argv[i], "--interval-ms")) interval = number(argv[++i]);
         else if (i + 1 < argc && !strcmp(argv[i], "--output")) output = argv[++i];
-        else { fprintf(stderr, "module-loop: invalid argument\n"); return 2; }
+        else {
+            fprintf(stderr, "module-loop: invalid argument\n");
+            return INVALID_ARGUMENT_EXIT_STATUS;
+        }
     }
-    if (!output || (source >= 0 && source < 3) || (source < 0 && !interval && !idle)) return 2;
-    if (wait_fd >= 0 && wait_fd < 3) return 2;
-    if (delimiter == 0 && wait_fd >= 0) controlled_source = source;
+    if (!output || (source >= 0 && source < FIRST_APPLICATION_FD) ||
+        (source < 0 && !interval && !idle)) return INVALID_ARGUMENT_EXIT_STATUS;
+    if (wait_fd >= 0 && wait_fd < FIRST_APPLICATION_FD)
+        return INVALID_ARGUMENT_EXIT_STATUS;
+    if (delimiter == SOURCE_DELIMITER_NUL && wait_fd >= 0) controlled_source = source;
     /* Bash exec redirections leave originals open; retain only transport ends. */
     DIR *fds_dir = opendir("/proc/self/fd");
-    if (!fds_dir) { perror("module-loop: descriptors"); return 1; }
+    if (!fds_dir) { perror("module-loop: descriptors"); return EXIT_FAILURE; }
     struct dirent *entry;
     while ((entry = readdir(fds_dir))) {
         if (entry->d_name[0] == '.') continue;
         int fd = atoi(entry->d_name);
-        int keep = fd <= 2 || fd == source || fd == wait_fd || fd == dirfd(fds_dir);
+        int keep = fd <= STDERR_FILENO || fd == source || fd == wait_fd || fd == dirfd(fds_dir);
         for (int j = 0; j < aux_count; ++j)
             if (fd == auxiliaries[j].source || fd == auxiliaries[j].wait) keep = 1;
         if (!keep) close(fd);
     }
     closedir(fds_dir);
     if (worker_pid) {
-        if (prctl(PR_SET_CHILD_SUBREAPER, 1)) { perror("module-loop: subreaper"); return 1; }
+        if (prctl(PR_SET_CHILD_SUBREAPER, 1)) {
+            perror("module-loop: subreaper"); return EXIT_FAILURE;
+        }
         atexit(cleanup_children);
     }
-    if (pipe(wakefd)) { perror("module-loop: pipe"); return 1; }
+    if (pipe(wakefd)) { perror("module-loop: pipe"); return EXIT_FAILURE; }
     nonblock(wakefd[0]); nonblock(wakefd[1]);
     struct sigaction sa = {0};
     sa.sa_handler = wake; sigemptyset(&sa.sa_mask);
@@ -260,7 +358,8 @@ int main(int argc, char **argv) {
     }
     /* One auxiliary snapshot per source plus the final wait-complete record.
      * Keep this batch intact across short writes to the collector control pipe. */
-    char notices[MAX_AUX * (LIMIT + 9) + 9];
+    char notices[MAX_AUXILIARY_COLLECTORS *
+                  (MAX_RECORD_BYTES + EVENT_PREFIX_BYTES) + CONTROL_RECORD_BYTES];
     size_t notices_len = 0, notices_sent = 0;
     /* ready schedules the initial render; busy spans event delivery through
      * callback acknowledgement; ending waits for acknowledgement of source EOF. */
@@ -296,21 +395,23 @@ int main(int argc, char **argv) {
             while ((child = waitpid(-1, &status, WNOHANG)) > 0) {
                 if (child == worker_pid && !ending) {
                     fprintf(stderr, "module-loop: Bash worker exited; module stopped\n");
-                    return 1;
+                    return EXIT_FAILURE;
                 }
                 if (child == source_pid && (!WIFEXITED(status) || WEXITSTATUS(status)))
                     fprintf(stderr, "module-loop: collector exited with status %d; no restart\n",
-                            WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+                            WIFEXITED(status) ? WEXITSTATUS(status) :
+                                                SIGNAL_EXIT_STATUS_BASE + WTERMSIG(status));
             }
         }
         if (reply_ready) {
             /* F acknowledges a callback; X also invalidates queued source data
              * and an output frame not yet started (e.g. pausing CAVA). */
-            if (!frame.len || (frame.data[0] != 'F' && frame.data[0] != 'X')) {
+            if (!frame.len || (frame.data[0] != WORKER_REPLY_FRAME &&
+                               frame.data[0] != WORKER_REPLY_DISCARD)) {
                 fprintf(stderr, "module-loop: invalid callback reply\n");
-                return 1;
+                return EXIT_FAILURE;
             }
-            if (frame.data[0] == 'X') {
+            if (frame.data[0] == WORKER_REPLY_DISCARD) {
                 data_ready = 0;
                 input.discard = input.discard || input.len != 0; input.len = 0;
                 pending_ready = 0;
@@ -319,9 +420,9 @@ int main(int argc, char **argv) {
             --frame.len;
             memmove(frame.data, frame.data + 1, frame.len);
             /* Each frame contains zero or more complete newline records. */
-            if (frame.len && frame.data[frame.len - 1] != '\n') {
+            if (frame.len && frame.data[frame.len - 1] != SOURCE_DELIMITER_NEWLINE) {
                 fprintf(stderr, "module-loop: renderer returned an incomplete frame\n");
-                return 1;
+                return EXIT_FAILURE;
             }
             if (frame.len) {
                 /* Compare against the frame that will finish next. A new frame
@@ -347,34 +448,44 @@ int main(int argc, char **argv) {
          * Mask click signals around test-and-clear to avoid losing a new click.
          * Priority does not preempt an already running Bash callback. */
         if (!busy && !event.len) {
-            char kind = 0;
+            char kind = BROKER_EVENT_NONE;
             sigset_t mask, old;
             sigemptyset(&mask); sigaddset(&mask, SIGUSR1); sigaddset(&mask, SIGUSR2);
             sigprocmask(SIG_BLOCK, &mask, &old);
-            if (ready) { kind = 'R'; ready = 0; }
-            else if (clicks[0]) { kind = '1'; clicks[0] = 0; }
-            else if (clicks[1]) { kind = '2'; clicks[1] = 0; }
+            if (ready) { kind = BROKER_EVENT_RENDER; ready = 0; }
+            else if (clicks[CLICK_USR1_INDEX]) {
+                kind = BROKER_EVENT_ACTION_1; clicks[CLICK_USR1_INDEX] = 0;
+            }
+            else if (clicks[CLICK_USR2_INDEX]) {
+                kind = BROKER_EVENT_ACTION_2; clicks[CLICK_USR2_INDEX] = 0;
+            }
             sigprocmask(SIG_SETMASK, &old, NULL);
-            if (!kind && data_ready) {
+            if (kind == BROKER_EVENT_NONE && data_ready) {
                 data_ready = 0;
                 if (!deduplicate || !have_delivered || delivered.len != latest.len ||
                     memcmp(delivered.data, latest.data, latest.len)) {
-                    kind = 'D'; set_record(&delivered, latest.data, latest.len); have_delivered = 1;
+                    kind = BROKER_EVENT_DATA;
+                    set_record(&delivered, latest.data, latest.len); have_delivered = 1;
                 }
             }
-            if (!kind && eof && !active.len && !pending_ready) { kind = 'E'; ending = 1; }
-            if (!kind && interval && milliseconds() >= deadline) {
-                kind = 'T';
+            if (kind == BROKER_EVENT_NONE && eof && !active.len && !pending_ready) {
+                kind = BROKER_EVENT_EOF; ending = 1;
+            }
+            if (kind == BROKER_EVENT_NONE && interval && milliseconds() >= deadline) {
+                kind = BROKER_EVENT_TICK;
                 /* Skip missed periods instead of generating a catch-up burst. */
                 long long now = milliseconds();
                 deadline += ((now - deadline) / interval + 1) * interval;
             }
-            if (kind) {
-                size_t payload = 1 + (kind == 'D' ? latest.len : 0);
-                snprintf(event.data, 9, "%08zu", payload);
-                event.data[8] = kind;
-                if (kind == 'D') memcpy(event.data + 9, latest.data, latest.len);
-                event.len = 8 + payload; sent = 0; busy = 1;
+            if (kind != BROKER_EVENT_NONE) {
+                size_t payload = EVENT_TYPE_BYTES +
+                                 (kind == BROKER_EVENT_DATA ? latest.len : 0);
+                snprintf(event.data, EVENT_HEADER_STRING_BYTES, "%0*zu",
+                         EVENT_LENGTH_DIGITS, payload);
+                event.data[EVENT_LENGTH_DIGITS] = kind;
+                if (kind == BROKER_EVENT_DATA)
+                    memcpy(event.data + EVENT_PREFIX_BYTES, latest.data, latest.len);
+                event.len = EVENT_LENGTH_DIGITS + payload; sent = 0; busy = 1;
             }
         }
         /* Modules start before the multiplexer. Hold a read endpoint so opening
@@ -383,7 +494,7 @@ int main(int argc, char **argv) {
          * while the launcher owns shutdown when the bar pipeline exits. */
         if (out < 0 && active.len) {
             out = open(output, O_RDWR | O_NONBLOCK | O_CLOEXEC);
-            if (out < 0) { perror("module-loop: output"); return 1; }
+            if (out < 0) { perror("module-loop: output"); return EXIT_FAILURE; }
         }
         /* Deliver cached auxiliary updates before releasing the primary wait.
          * Bash merges A records in mod_collect_on_aux before seeing !. */
@@ -391,22 +502,31 @@ int main(int argc, char **argv) {
             for (int i = 0; i < aux_count; ++i) {
                 struct auxiliary *a = &auxiliaries[i];
                 if (!a->ready) continue;
-                snprintf(notices + notices_len, 9, "%08zu", a->latest.len + 1);
-                notices[notices_len + 8] = 'A';
-                memcpy(notices + notices_len + 9, a->latest.data, a->latest.len);
-                notices_len += 9 + a->latest.len; a->ready = 0;
+                snprintf(notices + notices_len, EVENT_HEADER_STRING_BYTES, "%0*zu",
+                         EVENT_LENGTH_DIGITS, a->latest.len + EVENT_TYPE_BYTES);
+                notices[notices_len + EVENT_LENGTH_DIGITS] = COLLECTOR_AUXILIARY_NOTICE;
+                memcpy(notices + notices_len + EVENT_PREFIX_BYTES,
+                       a->latest.data, a->latest.len);
+                notices_len += EVENT_PREFIX_BYTES + a->latest.len; a->ready = 0;
             }
-            memcpy(notices + notices_len, "00000001!", 9); notices_len += 9;
+            snprintf(notices + notices_len, EVENT_HEADER_STRING_BYTES,
+                     "%0*d", EVENT_LENGTH_DIGITS, EVENT_TYPE_BYTES);
+            notices[notices_len + EVENT_LENGTH_DIGITS] = COLLECTOR_WAIT_COMPLETE;
+            notices_len += CONTROL_RECORD_BYTES;
             notices_sent = 0; wait_deadline = -1;
         }
         /* Fixed slots: signal pipe, primary source, worker replies, worker
          * events, output FIFO, collector control. Auxiliary read/write pairs
          * follow. Negative descriptors disable currently unnecessary interests. */
-        struct pollfd fds[6 + MAX_AUX * 2] = {
-            {wakefd[0], POLLIN, 0}, {source >= 0 && !eof ? source : -1, POLLIN, 0},
-            {STDIN_FILENO, POLLIN, 0}, {event.len ? STDOUT_FILENO : -1, POLLOUT, 0},
-            {active.len ? out : -1, POLLOUT, 0},
-            {requested_command >= 0 || notices_len ? wait_fd : -1, POLLOUT, 0}
+        struct pollfd fds[POLL_FIXED_SLOTS + MAX_AUXILIARY_COLLECTORS * POLL_AUXILIARY_SLOTS] = {
+            [POLL_WAKEUP] = {wakefd[0], POLLIN, 0},
+            [POLL_PRIMARY_SOURCE] = {source >= 0 && !eof ? source : -1, POLLIN, 0},
+            [POLL_WORKER_REPLY] = {STDIN_FILENO, POLLIN, 0},
+            [POLL_WORKER_EVENT] = {event.len ? STDOUT_FILENO : -1, POLLOUT, 0},
+            [POLL_OUTPUT] = {active.len ? out : -1, POLLOUT, 0},
+            [POLL_COLLECTOR_CONTROL] = {
+                requested_command >= 0 || notices_len ? wait_fd : -1, POLLOUT, 0
+            }
         };
         /* Sleep until the nearest actionable deadline or I/O readiness. Do not
          * spin on an overdue worker tick while its previous callback is busy. */
@@ -422,22 +542,31 @@ int main(int argc, char **argv) {
         }
         for (int i = 0; i < aux_count; ++i) {
             struct auxiliary *a = &auxiliaries[i];
-            fds[6+i*2] = (struct pollfd){a->source, POLLIN, 0};
+            int aux_slot = POLL_FIXED_SLOTS + i * POLL_AUXILIARY_SLOTS;
+            fds[aux_slot] = (struct pollfd){a->source, POLLIN, 0};
             long long delay = a->deadline < 0 ? -1 : a->deadline - milliseconds();
-            fds[7+i*2] = (struct pollfd){a->deadline >= 0 && delay <= 0 ? a->wait : -1, POLLOUT, 0};
+            fds[aux_slot + POLL_AUXILIARY_WAIT_OFFSET] = (struct pollfd){
+                a->deadline >= 0 && delay <= 0 ? a->wait : -1, POLLOUT, 0
+            };
             if (a->deadline >= 0 && (timeout < 0 || delay < timeout)) timeout = delay > 0 ? (int)delay : 0;
         }
-        int rc = poll(fds, 6 + aux_count * 2, timeout);
-        if (rc < 0) { if (errno == EINTR) continue; perror("module-loop: poll"); return 1; }
-        if (fds[0].revents) {
-            char b[4096];
+        int rc = poll(fds, POLL_FIXED_SLOTS + aux_count * POLL_AUXILIARY_SLOTS, timeout);
+        if (rc < 0) {
+            if (errno == EINTR) continue;
+            perror("module-loop: poll"); return EXIT_FAILURE;
+        }
+        if (fds[POLL_WAKEUP].revents) {
+            char b[IO_READ_CHUNK_BYTES];
             ssize_t ignored = read(wakefd[0], b, sizeof b);
             (void)ignored;
         }
-        if (fds[1].revents && read_records(source, &input, &latest, delimiter, &data_ready, &eof)) return 1;
-        if (fds[2].revents) {
-            if (read_records(0, &reply, &frame, 0, &reply_ready, &reply_eof)) return 1;
-            if (reply.discard) return 1;
+        if (fds[POLL_PRIMARY_SOURCE].revents &&
+            read_records(source, &input, &latest, delimiter, &data_ready, &eof))
+            return EXIT_FAILURE;
+        if (fds[POLL_WORKER_REPLY].revents) {
+            if (read_records(STDIN_FILENO, &reply, &frame, SOURCE_DELIMITER_NUL,
+                             &reply_ready, &reply_eof)) return EXIT_FAILURE;
+            if (reply.discard) return EXIT_FAILURE;
             if (reply_eof) {
                 if (worker_pid && !ending)
                     fprintf(stderr, "module-loop: Bash worker output closed unexpectedly\n");
@@ -447,22 +576,25 @@ int main(int argc, char **argv) {
         /* Both worker events and FIFO frames may require several writes. The
          * saved cursors preserve framing under backpressure; EAGAIN/EINTR retry
          * on a later turn without blocking the other channels. */
-        if (fds[3].revents) {
-            ssize_t n = write(1, event.data + sent, event.len - sent);
+        if (fds[POLL_WORKER_EVENT].revents) {
+            ssize_t n = write(STDOUT_FILENO, event.data + sent, event.len - sent);
             if (n > 0) { sent += (size_t)n; if (sent == event.len) event.len = 0; }
-            else if (n < 0 && errno != EAGAIN && errno != EINTR) return 1;
+            else if (n < 0 && errno != EAGAIN && errno != EINTR) return EXIT_FAILURE;
         }
-        if (fds[4].revents) {
+        if (fds[POLL_OUTPUT].revents) {
             ssize_t n = write(out, active.data + written, active.len - written);
             if (n > 0) { written += (size_t)n; if (written == active.len) {
                 set_record(&displayed, active.data, active.len); have_displayed = 1;
                 active.len = 0; written = 0;
             } }
-            else if (n < 0 && errno != EAGAIN && errno != EINTR) { perror("module-loop: write"); return 1; }
+            else if (n < 0 && errno != EAGAIN && errno != EINTR) {
+                perror("module-loop: write"); return EXIT_FAILURE;
+            }
         }
-        if (fds[5].revents) {
+        if (fds[POLL_COLLECTOR_CONTROL].revents) {
             char notice = (char)requested_command;
-            ssize_t n = requested_command >= 0 ? write(wait_fd, &notice, 1) :
+            ssize_t n = requested_command >= 0 ?
+                write(wait_fd, &notice, CAVA_CONTROL_COMMAND_BYTES) :
                 write(wait_fd, notices + notices_sent, notices_len - notices_sent);
             if (n > 0) {
                 if (requested_command >= 0) {
@@ -474,31 +606,39 @@ int main(int argc, char **argv) {
                     notices_sent += (size_t)n;
                     if (notices_sent == notices_len) notices_len = 0;
                 }
-            } else if (n < 0 && errno != EAGAIN && errno != EINTR) return 1;
+            } else if (n < 0 && errno != EAGAIN && errno != EINTR) return EXIT_FAILURE;
         }
         for (int i = 0; i < aux_count; ++i) {
             struct auxiliary *a = &auxiliaries[i];
-            if (fds[6+i*2].revents) {
+            int aux_slot = POLL_FIXED_SLOTS + i * POLL_AUXILIARY_SLOTS;
+            if (fds[aux_slot].revents) {
                 /* Reuse the parser while routing this source's wait request
                  * to its own deadline, preserving the primary source request. */
                 int saved_source = controlled_source, saved_wait = requested_wait;
                 controlled_source = a->source; requested_wait = -1;
-                if (read_records(a->source, &a->input, &a->latest, 0, &a->ready, &a->eof)) return 1;
+                if (read_records(a->source, &a->input, &a->latest, SOURCE_DELIMITER_NUL,
+                                 &a->ready, &a->eof)) return EXIT_FAILURE;
                 if (requested_wait >= 0) a->deadline = milliseconds() + requested_wait;
                 controlled_source = saved_source; requested_wait = saved_wait;
                 if (a->eof) {
-                    fprintf(stderr, "module-loop: auxiliary collector ended; no restart\n"); return 1;
+                    fprintf(stderr, "module-loop: auxiliary collector ended; no restart\n");
+                    return EXIT_FAILURE;
                 }
             }
-            if (fds[7+i*2].revents) {
-                /* Nine bytes fit in PIPE_BUF: a nonblocking pipe write is
-                 * atomic here, so no partial-notification cursor is needed. */
-                ssize_t n = write(a->wait, "00000001!", 9);
-                if (n == 9) a->deadline = -1;
-                else if (n < 0 && errno != EAGAIN && errno != EINTR) return 1;
+            if (fds[aux_slot + POLL_AUXILIARY_WAIT_OFFSET].revents) {
+                /* One complete control record fits in PIPE_BUF: a nonblocking
+                 * pipe write is atomic, so no partial-notification cursor is needed. */
+                char complete_notice[CONTROL_RECORD_BYTES];
+                snprintf(complete_notice, EVENT_HEADER_STRING_BYTES,
+                         "%0*d", EVENT_LENGTH_DIGITS, EVENT_TYPE_BYTES);
+                complete_notice[EVENT_LENGTH_DIGITS] = COLLECTOR_WAIT_COMPLETE;
+                ssize_t n = write(a->wait, complete_notice, sizeof complete_notice);
+                if (n == CONTROL_RECORD_BYTES) a->deadline = -1;
+                else if (n < 0 && errno != EAGAIN && errno != EINTR) return EXIT_FAILURE;
             }
         }
     }
     if (out >= 0) close(out);
-    return stopping ? 128 + SIGTERM : (worker_pid ? 1 : 0);
+    return stopping ? SIGNAL_EXIT_STATUS_BASE + SIGTERM :
+                      (worker_pid ? EXIT_FAILURE : EXIT_SUCCESS);
 }
