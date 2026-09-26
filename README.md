@@ -385,8 +385,8 @@ For new module code:
 The synthetic benchmark is reproducible with:
 
 ```bash
-python3 test/perf-module-loop.py --root /path/to/built/checkout
-python3 test/perf-module-loop.py --root /path/to/built/checkout --snapshot
+python3 test/perf-module-broker.py --root /path/to/built/checkout
+python3 test/perf-module-broker.py --root /path/to/built/checkout --snapshot
 ```
 
 It exercises idle, repeated and changing input, bursts, ten clicks, and a slow

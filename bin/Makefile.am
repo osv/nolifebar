@@ -1,5 +1,5 @@
-bin_PROGRAMS = nolifebar-module-loop
-nolifebar_module_loop_SOURCES = ../src/nolifebar-module-loop.c
+bin_PROGRAMS = nolifebar-module-broker
+nolifebar_module_broker_SOURCES = ../src/nolifebar-module-broker.c
 if ENABLE_NOLIFEBAR_FN_XFT
 bin_PROGRAMS += nolifebar-fn-xft
 nolifebar_fn_xft_SOURCES = ../src/nolifebar-fn-xft.c

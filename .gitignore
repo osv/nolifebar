@@ -9,7 +9,7 @@ bin/nolifebar-throttle
 bin/nolifebar-workspaces
 bin/nolifebar-xtitle
 bin/nolifebar-multiplexer
-bin/nolifebar-module-loop
+bin/nolifebar-module-broker
 
 # Ignore build and configuration artifacts
 /aclocal.m4

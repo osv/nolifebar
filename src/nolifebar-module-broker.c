@@ -187,7 +187,7 @@ static long long milliseconds(void) {
 static void nonblock(int fd) {
     int flags = fcntl(fd, F_GETFL);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-        perror("module-loop: nonblock"); exit(1);
+        perror("module-broker: nonblock"); exit(1);
     }
 }
 static void set_record(struct record *r, const char *p, size_t n) {
@@ -235,7 +235,7 @@ static int read_records(int fd, struct record *partial, struct record *latest,
             if ((!c && delimiter != SOURCE_DELIMITER_NUL) ||
                 partial->len == MAX_RECORD_BYTES +
                                 (fd == STDIN_FILENO ? WORKER_REPLY_PREFIX_BYTES : 0)) {
-                fprintf(stderr, "module-loop: invalid or oversized record dropped\n");
+                fprintf(stderr, "module-broker: invalid or oversized record dropped\n");
                 partial->len = 0; partial->discard = 1;
                 if (fd == STDIN_FILENO) return RECORD_READ_ERROR;
             } else partial->data[partial->len++] = (char)c;
@@ -248,7 +248,7 @@ static int number(const char *text) {
     errno = 0;
     long value = strtol(text, &end, 10);
     if (errno || !*text || *end || value < 0 || value > INT_MAX) {
-        fprintf(stderr, "module-loop: invalid number: %s\n", text);
+        fprintf(stderr, "module-broker: invalid number: %s\n", text);
         exit(INVALID_ARGUMENT_EXIT_STATUS);
     }
     return (int)value;
@@ -314,7 +314,7 @@ int main(int argc, char **argv) {
         else if (i + 1 < argc && !strcmp(argv[i], "--interval-ms")) interval = number(argv[++i]);
         else if (i + 1 < argc && !strcmp(argv[i], "--output")) output = argv[++i];
         else {
-            fprintf(stderr, "module-loop: invalid argument\n");
+            fprintf(stderr, "module-broker: invalid argument\n");
             return INVALID_ARGUMENT_EXIT_STATUS;
         }
     }
@@ -325,7 +325,7 @@ int main(int argc, char **argv) {
     if (delimiter == SOURCE_DELIMITER_NUL && wait_fd >= 0) controlled_source = source;
     /* Bash exec redirections leave originals open; retain only transport ends. */
     DIR *fds_dir = opendir("/proc/self/fd");
-    if (!fds_dir) { perror("module-loop: descriptors"); return EXIT_FAILURE; }
+    if (!fds_dir) { perror("module-broker: descriptors"); return EXIT_FAILURE; }
     struct dirent *entry;
     while ((entry = readdir(fds_dir))) {
         if (entry->d_name[0] == '.') continue;
@@ -338,11 +338,11 @@ int main(int argc, char **argv) {
     closedir(fds_dir);
     if (worker_pid) {
         if (prctl(PR_SET_CHILD_SUBREAPER, 1)) {
-            perror("module-loop: subreaper"); return EXIT_FAILURE;
+            perror("module-broker: subreaper"); return EXIT_FAILURE;
         }
         atexit(cleanup_children);
     }
-    if (pipe(wakefd)) { perror("module-loop: pipe"); return EXIT_FAILURE; }
+    if (pipe(wakefd)) { perror("module-broker: pipe"); return EXIT_FAILURE; }
     nonblock(wakefd[0]); nonblock(wakefd[1]);
     struct sigaction sa = {0};
     sa.sa_handler = wake; sigemptyset(&sa.sa_mask);
@@ -394,11 +394,11 @@ int main(int argc, char **argv) {
             pid_t child;
             while ((child = waitpid(-1, &status, WNOHANG)) > 0) {
                 if (child == worker_pid && !ending) {
-                    fprintf(stderr, "module-loop: Bash worker exited; module stopped\n");
+                    fprintf(stderr, "module-broker: Bash worker exited; module stopped\n");
                     return EXIT_FAILURE;
                 }
                 if (child == source_pid && (!WIFEXITED(status) || WEXITSTATUS(status)))
-                    fprintf(stderr, "module-loop: collector exited with status %d; no restart\n",
+                    fprintf(stderr, "module-broker: collector exited with status %d; no restart\n",
                             WIFEXITED(status) ? WEXITSTATUS(status) :
                                                 SIGNAL_EXIT_STATUS_BASE + WTERMSIG(status));
             }
@@ -408,7 +408,7 @@ int main(int argc, char **argv) {
              * and an output frame not yet started (e.g. pausing CAVA). */
             if (!frame.len || (frame.data[0] != WORKER_REPLY_FRAME &&
                                frame.data[0] != WORKER_REPLY_DISCARD)) {
-                fprintf(stderr, "module-loop: invalid callback reply\n");
+                fprintf(stderr, "module-broker: invalid callback reply\n");
                 return EXIT_FAILURE;
             }
             if (frame.data[0] == WORKER_REPLY_DISCARD) {
@@ -421,7 +421,7 @@ int main(int argc, char **argv) {
             memmove(frame.data, frame.data + 1, frame.len);
             /* Each frame contains zero or more complete newline records. */
             if (frame.len && frame.data[frame.len - 1] != SOURCE_DELIMITER_NEWLINE) {
-                fprintf(stderr, "module-loop: renderer returned an incomplete frame\n");
+                fprintf(stderr, "module-broker: renderer returned an incomplete frame\n");
                 return EXIT_FAILURE;
             }
             if (frame.len) {
@@ -494,7 +494,7 @@ int main(int argc, char **argv) {
          * while the launcher owns shutdown when the bar pipeline exits. */
         if (out < 0 && active.len) {
             out = open(output, O_RDWR | O_NONBLOCK | O_CLOEXEC);
-            if (out < 0) { perror("module-loop: output"); return EXIT_FAILURE; }
+            if (out < 0) { perror("module-broker: output"); return EXIT_FAILURE; }
         }
         /* Deliver cached auxiliary updates before releasing the primary wait.
          * Bash merges A records in mod_collect_on_aux before seeing !. */
@@ -553,7 +553,7 @@ int main(int argc, char **argv) {
         int rc = poll(fds, POLL_FIXED_SLOTS + aux_count * POLL_AUXILIARY_SLOTS, timeout);
         if (rc < 0) {
             if (errno == EINTR) continue;
-            perror("module-loop: poll"); return EXIT_FAILURE;
+            perror("module-broker: poll"); return EXIT_FAILURE;
         }
         if (fds[POLL_WAKEUP].revents) {
             char b[IO_READ_CHUNK_BYTES];
@@ -569,7 +569,7 @@ int main(int argc, char **argv) {
             if (reply.discard) return EXIT_FAILURE;
             if (reply_eof) {
                 if (worker_pid && !ending)
-                    fprintf(stderr, "module-loop: Bash worker output closed unexpectedly\n");
+                    fprintf(stderr, "module-broker: Bash worker output closed unexpectedly\n");
                 break;
             }
         }
@@ -588,7 +588,7 @@ int main(int argc, char **argv) {
                 active.len = 0; written = 0;
             } }
             else if (n < 0 && errno != EAGAIN && errno != EINTR) {
-                perror("module-loop: write"); return EXIT_FAILURE;
+                perror("module-broker: write"); return EXIT_FAILURE;
             }
         }
         if (fds[POLL_COLLECTOR_CONTROL].revents) {
@@ -621,7 +621,7 @@ int main(int argc, char **argv) {
                 if (requested_wait >= 0) a->deadline = milliseconds() + requested_wait;
                 controlled_source = saved_source; requested_wait = saved_wait;
                 if (a->eof) {
-                    fprintf(stderr, "module-loop: auxiliary collector ended; no restart\n");
+                    fprintf(stderr, "module-broker: auxiliary collector ended; no restart\n");
                     return EXIT_FAILURE;
                 }
             }

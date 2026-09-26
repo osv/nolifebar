@@ -3,7 +3,7 @@
 # Public hooks: mod_collect, mod_on_data, mod_on_action, mod_on_tick,
 # mod_render. Call com_event_run [interval_ms] [line|snapshot|timer|idle].
 
-# Protocol values mirror the enums in nolifebar-module-loop.c.
+# Protocol values mirror the enums in nolifebar-module-broker.c.
 # Bash has no enum type, so expose the values as readonly constants.
 if ! declare -p BROKER_EVENT_RENDER &>/dev/null; then
     readonly BROKER_EVENT_NONE=0
@@ -110,7 +110,7 @@ _com_event_dispatch() {
 }
 
 com_event_run() {
-    com_util_check_dependencies nolifebar-module-loop
+    com_util_check_dependencies nolifebar-module-broker
     local _com_event_run_interval=${1:-0} _com_event_run_mode=${2:-line}
     local _com_event_run_source_fd _com_event_run_source_pid='' _com_event_run_worker_pid _com_event_run_wait_fd
     local -a _com_event_run_options=(--output "$FIFO_FILE" --interval-ms "$_com_event_run_interval")
@@ -181,7 +181,7 @@ com_event_run() {
     # Once exec succeeds, C supervises both persistent children. Bash no longer
     # forwards signals or blocks between noticing an action and entering read.
     trap - USR1 USR2 TERM INT
-    exec nolifebar-module-loop "${_com_event_run_options[@]}" --worker-pid "$_com_event_run_worker_pid" \
+    exec nolifebar-module-broker "${_com_event_run_options[@]}" --worker-pid "$_com_event_run_worker_pid" \
         <&"${_com_event_worker[0]}" >&"${_com_event_worker[1]}"
 }
 

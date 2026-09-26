@@ -41,7 +41,7 @@ make install
 ### Core Components
 
 - **C Programs** (`src/`): Core utilities for X11 integration, multiplexing, and data processing
-  - `nolifebar-module-loop.c` - Persistent per-module event broker: signals, timers, bounded buffering and FIFO writes
+  - `nolifebar-module-broker.c` - Persistent per-module event broker: signals, timers, bounded buffering and FIFO writes
   - `nolifebar-multiplexer.c` - Merges multiple named pipes and formats output
   - `nolifebar-xtitle.c` - Gets current window title
   - `nolifebar-xworkspaces.c` - Workspace status using XCB
@@ -146,7 +146,7 @@ helpers already meet them:
   for process creation (not just `trace=fork`), and trace `openat`, `pipe/pipe2`,
   `dup/dup2/dup3`, `fcntl`, `close` and `unlink` for descriptor/file overhead.
   Test partial records, slow consumers, clicks under load and child cleanup when
-  changing the transport; use the existing module-loop regression suite.
+  changing the transport; use the existing module-broker regression suite.
 
 All 15 shipped modules use the event API. Renderers print complete frames to
 stdout, never to a FIFO or a result variable (CAVA's explicitly supported legacy
@@ -166,7 +166,7 @@ format is private. Repeated source snapshots are suppressed by default against
 the last delivered value; `c_deduplicate_data=0` disables this, but not coalescing.
 Output deduplication must account for displayed, partial and pending frames.
 
-Run `test/perf-module-loop.py` with and without `--snapshot` against both built
+Run `test/perf-module-broker.py` with and without `--snapshot` against both built
 checkouts for changes to the transport. It reports ptrace restrictions explicitly.
 See README for the 2026-09-24 comparison with `22f148c`: the new steady transport
 has no process creation, temporary pipes/files, opens, dup or close operations.

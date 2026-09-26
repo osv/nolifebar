@@ -2,7 +2,7 @@
 
 # Shared CAVA helpers use shared_cava_*; shared state uses g_shared_cava_*.
 
-# Matches the CAVA control values in nolifebar-module-loop.c.
+# Matches the CAVA control values in nolifebar-module-broker.c.
 if ! declare -p WORKER_COMMAND_CAVA &>/dev/null; then
     readonly WORKER_COMMAND_CAVA=C
     readonly CAVA_CONTROL_RESUME=0
