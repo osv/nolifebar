@@ -343,6 +343,53 @@ mod_loop
                 until(lambda: len((self.path / 'starts').read_text().splitlines()) == count + 1)
                 p.terminate(); p.communicate(timeout=3)
 
+    def test_source_control_reaches_enabled_line_collector(self):
+        p = self.shell(r'''source "$MODULE_CORE_DIR/functions"
+c_source_control=1
+mod_collect() {
+    trap ':' USR2
+    printf 'sample\n'
+    local value
+    while true; do
+        value=''
+        IFS= read -r -N 1 -u "$_com_event_wait_fd" value || :
+        [[ -z $value ]] || printf '%s\n' "$value" >> "$TMP_DIR/controls"
+    done
+}
+state=0
+mod_on_data() { :; }
+mod_on_action() { state=$((1-state)); com_event_send_source_control "$state"; }
+mod_render() { printf 'ready\n'; }
+com_event_run
+''')
+        self.frame(b'ready\n')
+        controls = self.path / 'controls'
+        p.send_signal(signal.SIGUSR1)
+        until(lambda: controls.exists() and controls.read_text().splitlines() == ['1'])
+        p.send_signal(signal.SIGUSR1)
+        until(lambda: controls.read_text().splitlines() == ['1', '0'])
+        self.assertIsNone(p.poll())
+
+    def test_source_control_rejects_modes_without_control_channel(self):
+        for mode in ('0 snapshot', '1000 timer', '0 idle'):
+            with self.subTest(mode=mode):
+                self.bytes = b''
+                p = self.shell(r'''source "$MODULE_CORE_DIR/functions"
+mod_collect() { com_event_collect_wait 30; }
+mod_on_action() { com_event_send_source_control 1; }
+mod_render() { printf 'ready\n'; }
+com_event_run ''' + mode + '\n')
+                self.frame(b'ready\n')
+                p.send_signal(signal.SIGUSR1)
+                _, stderr = p.communicate(timeout=3)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(b'invalid source control command or mode', stderr)
+
+        invalid = subprocess.run([BROKER, '--output', str(self.fifo), '--idle',
+                                  '--source-control'], capture_output=True, timeout=3)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn(b'source control requires a line collector', invalid.stderr)
+
     def test_cpu_sampler_is_separate_and_click_reuses_complete_sample(self):
         p = self.shell(modules.definitions('cpu_bars') + '''
 mod_init_vars

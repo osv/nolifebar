@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
 
 # Shared CAVA helpers use shared_cava_*; shared state uses g_shared_cava_*.
-
-# Matches the CAVA control values in nolifebar-module-broker.c.
-if ! declare -p WORKER_COMMAND_CAVA &>/dev/null; then
-    readonly WORKER_COMMAND_CAVA=C
-    readonly CAVA_CONTROL_RESUME=0
-    readonly CAVA_CONTROL_PAUSE=1
-fi
+# CAVA interprets generic source control 1 as pause and 0 as resume.
 
 g_shared_cava_base_dzen2_bar_params=()
 
@@ -132,7 +126,8 @@ shared_cava_select_renderer() {
 }
 
 shared_cava_apply_control() {
-    if [[ $1 == 1 ]]; then
+    # CAVA maps the generic source values 1 to pause and 0 to resume.
+    if [[ $1 == "$SOURCE_CONTROL_USER_VALUE_1" ]]; then
         shared_cava_stop_cava
     elif [[ -z $g_shared_cava_pid ]]; then
         shared_cava_start_cava || return $?
@@ -172,7 +167,7 @@ mod_collect() {
 }
 
 mod_on_data() {
-    ((g_shared_cava_paused == 0)) || return 0
+    ((g_shared_cava_paused == SOURCE_CONTROL_USER_VALUE_0)) || return 0
     if ((g_shared_cava_frame_mode)); then
         g_shared_cava_sample=${1%;}
         g_shared_cava_sample=${g_shared_cava_sample//;/,}
@@ -181,9 +176,13 @@ mod_on_data() {
     fi
 }
 mod_on_action() {
-    g_shared_cava_paused=$((CAVA_CONTROL_RESUME + CAVA_CONTROL_PAUSE - g_shared_cava_paused))
+    if ((g_shared_cava_paused == SOURCE_CONTROL_USER_VALUE_0)); then
+        g_shared_cava_paused=$SOURCE_CONTROL_USER_VALUE_1
+    else
+        g_shared_cava_paused=$SOURCE_CONTROL_USER_VALUE_0
+    fi
     _com_event_discard_pending=$g_shared_cava_paused
-    printf '%s%s\0' "$WORKER_COMMAND_CAVA" "$g_shared_cava_paused"
+    com_event_send_source_control "$g_shared_cava_paused"
 }
 mod_render() {
     [[ -n $g_shared_cava_sample ]] || return 0
@@ -197,7 +196,7 @@ shared_cava_run_cava_and_print_to_file() {
     g_shared_cava_config_file=$1
     g_shared_cava_fifo=/dev/stdout
     c_source_control=1
-    g_shared_cava_paused=0
+    g_shared_cava_paused=$SOURCE_CONTROL_USER_VALUE_0
     g_shared_cava_sample=''
     shared_cava_select_renderer || return 1
     com_event_run

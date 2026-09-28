@@ -44,7 +44,7 @@ frame and stream renderers.
 | Functions | Purpose |
 | --- | --- |
 | `com_module_run`, `com_module_draw` | Run the lifecycle and invoke the selected renderer |
-| `com_event_run`, `com_event_set_timer`, `com_event_collect_wait`, `com_event_register_collector` | Event loop, timers and collectors |
+| `com_event_run`, `com_event_set_timer`, `com_event_send_source_control`, `com_event_collect_wait`, `com_event_register_collector` | Event loop, timers and collectors |
 | `com_snapshot_emit`, `com_snapshot_read` | Transfer complete arrays and dictionaries |
 | `com_util_str_split`, `com_util_str_split_fields` | Split strings without I/O |
 | `com_util_check_dependencies`, `com_util_generate_color_variables`, `com_util_build_replace_file` | Dependency checks, terminal colors and replacement configuration |
@@ -281,6 +281,12 @@ without per-frame pipes or temporary files.
 `com_event_set_timer milliseconds` changes/rearms the worker timer from `mod_on_data`,
 `mod_on_action` or `mod_on_tick`; `0` disables it. Use it for animations and
 scheduled actions. The renderer itself only prints the frame.
+
+A line collector can opt into a control channel with `c_source_control=1`.
+Callbacks then use `com_event_send_source_control 0|1` to send one value to the
+collector and wake it with `SIGUSR2`. The collector defines what the values mean;
+CAVA uses `1` to pause and `0` to resume. Source control is unavailable in
+snapshot, timer and idle modes.
 
 A periodic collector uses `com_event_collect_wait seconds` after publishing, preserving
 the interval after collection completes. This helper is for snapshot collectors;

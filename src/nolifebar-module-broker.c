@@ -31,15 +31,16 @@
  *   broker -> worker:    eight ASCII length digits, then type + payload.
  *                        R=startup render, D=data, 1/2=action, T=tick, E=EOF.
  *   worker -> broker:    F<frame>\0 acknowledges a callback; X<frame>\0 also
- *                        invalidates queued data/unstarted output (CAVA pause).
+ *                        invalidates queued data/unstarted output.
  *                        Empty frames leave output unchanged; nonempty frames
  *                        must end in newline. A lone newline clears the value.
  *                        T<milliseconds>\0 rearms/disables the worker timer;
- *                        C0\0 / C1\0 requests CAVA resume/pause.
+ *                        S<0|1>\0 requests source control only when
+ *                        --source-control is enabled for a line collector.
  *   snapshot collector:  \001W<milliseconds>\0 requests a collector wait.
  *   broker -> collector: length-prefixed A<auxiliary snapshot> records followed
- *                        by ! (wait complete); CAVA instead receives a raw
- *                        control byte '0'/'1' and a SIGUSR2 wakeup.
+ *                        by ! (wait complete); source control forwards one raw
+ *                        '0'/'1' byte and sends SIGUSR2 to wake the collector.
  *
  * Snapshot contents are opaque here: Bash encodes/validates array names and
  * values. Source and rendered payloads are bounded at 64 KiB. Intermediate
@@ -76,7 +77,7 @@ enum {
     WORKER_REPLY_PREFIX_BYTES = 1,
     WORKER_COMMAND_BYTES = 2,
     COLLECTOR_WAIT_PREFIX_BYTES = 2,
-    CAVA_CONTROL_COMMAND_BYTES = 1,
+    SOURCE_CONTROL_VALUE_BYTES = 1,
     WAKEUP_BYTE_COUNT = 1,
 
     MAX_AUXILIARY_COLLECTORS = 8,
@@ -118,16 +119,17 @@ enum worker_reply_type {
 
 enum worker_command_type {
     WORKER_COMMAND_TIMER = 'T',
-    WORKER_COMMAND_CAVA = 'C',
+    WORKER_COMMAND_SOURCE_CONTROL = 'S',
     COLLECTOR_WAIT_MARKER = '\001',
     COLLECTOR_WAIT_COMMAND = 'W',
     COLLECTOR_AUXILIARY_NOTICE = 'A',
     COLLECTOR_WAIT_COMPLETE = '!',
 };
 
-enum cava_control_value {
-    CAVA_CONTROL_RESUME = '0',
-    CAVA_CONTROL_PAUSE = '1',
+/* The collector assigns meaning to these values; the broker only routes them. */
+enum source_control_user_value {
+    SOURCE_CONTROL_USER_VALUE_0 = '0',
+    SOURCE_CONTROL_USER_VALUE_1 = '1',
 };
 
 enum click_index {
@@ -162,7 +164,7 @@ static struct auxiliary auxiliaries[MAX_AUXILIARY_COLLECTORS];
 static int aux_count;
 /* Parser-to-loop control requests: -1 means absent (zero is a valid request).
  * controlled_source identifies which input may emit snapshot wait records. */
-static int requested_command = -1;
+static int requested_source_control = -1, source_control_enabled;
 static int requested_timer = -1, requested_wait = -1, controlled_source = -1;
 static int number(const char *text);
 /* Self-pipe wakeup: keep the handler async-signal-safe. A full nonblocking
@@ -212,11 +214,15 @@ static int read_records(int fd, struct record *partial, struct record *latest,
                 if (fd == STDIN_FILENO && partial->len && partial->data[0] == WORKER_COMMAND_TIMER) {
                     partial->data[partial->len] = 0;
                     requested_timer = number(partial->data + 1);
-                } else if (fd == STDIN_FILENO && partial->len == WORKER_COMMAND_BYTES &&
-                           partial->data[0] == WORKER_COMMAND_CAVA &&
-                           (partial->data[1] == CAVA_CONTROL_RESUME ||
-                            partial->data[1] == CAVA_CONTROL_PAUSE)) {
-                    requested_command = partial->data[1];
+                } else if (fd == STDIN_FILENO && partial->len &&
+                           partial->data[0] == WORKER_COMMAND_SOURCE_CONTROL) {
+                    if (!source_control_enabled || partial->len != WORKER_COMMAND_BYTES ||
+                        (partial->data[1] != SOURCE_CONTROL_USER_VALUE_0 &&
+                         partial->data[1] != SOURCE_CONTROL_USER_VALUE_1)) {
+                        fprintf(stderr, "module-broker: invalid source control command or mode\n");
+                        return RECORD_READ_ERROR;
+                    }
+                    requested_source_control = partial->data[1];
                 } else if (fd == controlled_source && partial->len >= COLLECTOR_WAIT_PREFIX_BYTES &&
                            partial->data[0] == COLLECTOR_WAIT_MARKER &&
                            partial->data[1] == COLLECTOR_WAIT_COMMAND) {
@@ -306,6 +312,7 @@ int main(int argc, char **argv) {
                 return INVALID_ARGUMENT_EXIT_STATUS;
         }
         else if (!strcmp(argv[i], "--idle")) idle = 1;
+        else if (!strcmp(argv[i], "--source-control")) source_control_enabled = 1;
         else if (!strcmp(argv[i], "--no-deduplicate-data")) deduplicate = 0;
         else if (i + 1 < argc && !strcmp(argv[i], "--wait-fd")) wait_fd = number(argv[++i]);
         else if (i + 1 < argc && !strcmp(argv[i], "--worker-pid")) worker_pid = number(argv[++i]);
@@ -322,6 +329,12 @@ int main(int argc, char **argv) {
         (source < 0 && !interval && !idle)) return INVALID_ARGUMENT_EXIT_STATUS;
     if (wait_fd >= 0 && wait_fd < FIRST_APPLICATION_FD)
         return INVALID_ARGUMENT_EXIT_STATUS;
+    if (source_control_enabled &&
+        (source < FIRST_APPLICATION_FD || wait_fd < FIRST_APPLICATION_FD ||
+         source_pid <= 0 || delimiter != SOURCE_DELIMITER_NEWLINE || idle)) {
+        fprintf(stderr, "module-broker: source control requires a line collector and wait channel\n");
+        return INVALID_ARGUMENT_EXIT_STATUS;
+    }
     if (delimiter == SOURCE_DELIMITER_NUL && wait_fd >= 0) controlled_source = source;
     /* Bash exec redirections leave originals open; retain only transport ends. */
     DIR *fds_dir = opendir("/proc/self/fd");
@@ -405,7 +418,7 @@ int main(int argc, char **argv) {
         }
         if (reply_ready) {
             /* F acknowledges a callback; X also invalidates queued source data
-             * and an output frame not yet started (e.g. pausing CAVA). */
+             * and an output frame not yet started. */
             if (!frame.len || (frame.data[0] != WORKER_REPLY_FRAME &&
                                frame.data[0] != WORKER_REPLY_DISCARD)) {
                 fprintf(stderr, "module-broker: invalid callback reply\n");
@@ -525,7 +538,7 @@ int main(int argc, char **argv) {
             [POLL_WORKER_EVENT] = {event.len ? STDOUT_FILENO : -1, POLLOUT, 0},
             [POLL_OUTPUT] = {active.len ? out : -1, POLLOUT, 0},
             [POLL_COLLECTOR_CONTROL] = {
-                requested_command >= 0 || notices_len ? wait_fd : -1, POLLOUT, 0
+                requested_source_control >= 0 || notices_len ? wait_fd : -1, POLLOUT, 0
             }
         };
         /* Sleep until the nearest actionable deadline or I/O readiness. Do not
@@ -592,13 +605,13 @@ int main(int argc, char **argv) {
             }
         }
         if (fds[POLL_COLLECTOR_CONTROL].revents) {
-            char notice = (char)requested_command;
-            ssize_t n = requested_command >= 0 ?
-                write(wait_fd, &notice, CAVA_CONTROL_COMMAND_BYTES) :
+            char notice = (char)requested_source_control;
+            ssize_t n = requested_source_control >= 0 ?
+                write(wait_fd, &notice, SOURCE_CONTROL_VALUE_BYTES) :
                 write(wait_fd, notices + notices_sent, notices_len - notices_sent);
             if (n > 0) {
-                if (requested_command >= 0) {
-                    requested_command = -1;
+                if (requested_source_control >= 0) {
+                    requested_source_control = -1;
                     /* Queue the command before waking Bash: the byte survives
                      * even if the signal arrives just before its wait. */
                     if (source_pid) kill(source_pid, SIGUSR2);

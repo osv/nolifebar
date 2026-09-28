@@ -85,6 +85,24 @@ config; config overrides take precedence. Preserve this and CAVA's legacy stream
 adapter when changing the API. Source EOF/worker failure stops the module and
 clears its value; never automatically restart failed modules or missing commands.
 
+### Module event broker
+
+Each module runs one C broker, which keeps the original module PID, polls
+collector data, worker replies and signals, keeps the latest complete source
+record, serializes callbacks, and alone writes complete frames to the module
+FIFO. It sends length-prefixed
+render/data/action/tick/EOF events to the persistent Bash worker; the worker
+returns NUL-delimited `F` frames or `X` discard replies. Worker command
+`T<ms>\0` sets a timer. A line collector with `c_source_control=1` gets a
+wait channel and enables `--source-control`; callbacks can call
+`com_event_send_source_control 0|1` to send `S<0|1>\0`. The broker validates
+the mode and value, forwards only the value byte, then wakes the collector with
+`SIGUSR2`. CAVA interprets `1` as pause and `0` as resume. Snapshot collectors
+instead request waits with `\001W<ms>\0`; source control is rejected there and
+in timer/idle modes. Protocol values are defined by enums in
+`src/nolifebar-module-broker.c` and mirrored as readonly constants in
+`lib/nolifebar/events`; install both together.
+
 ### Naming contract
 
 Modules call `com_*` and implement `mod_*`; shared CAVA helpers use
@@ -103,7 +121,7 @@ launcher exports, Bash special variables, metric keys and units unchanged.
 | Functions / variables | Purpose |
 | --- | --- |
 | `com_module_run`, `com_module_draw` | Module lifecycle and renderer dispatch |
-| `com_event_run`, `com_event_set_timer`, `com_event_collect_wait`, `com_event_register_collector` | Event transport, timers and collectors |
+| `com_event_run`, `com_event_set_timer`, `com_event_send_source_control`, `com_event_collect_wait`, `com_event_register_collector` | Event transport, timers and collectors |
 | `com_snapshot_emit`, `com_snapshot_read` | Structured snapshots |
 | `com_util_*`, `com_dzen2_draw_*`, `com_x11_*` | Utilities, drawing and X11 helpers |
 | `shared_cava_*` | Shared CAVA helpers, including frame and stream renderer selection |
@@ -161,9 +179,9 @@ and the primary collector merges values via `mod_collect_on_aux` before its next
 wait completes. Unexpected source EOF stops the module without restarting it.
 
 Snapshots use byte-length fields, stable builtin dictionary sorting and atomic
-validation before assignment. Install `events` and the broker together; the wire
-format is private. Repeated source snapshots are suppressed by default against
-the last delivered value; `c_deduplicate_data=0` disables this, but not coalescing.
+validation before assignment. Repeated source snapshots are suppressed by
+default against the last delivered value; `c_deduplicate_data=0` disables this,
+but not coalescing.
 Output deduplication must account for displayed, partial and pending frames.
 
 Run `test/perf-module-broker.py` with and without `--snapshot` against both built

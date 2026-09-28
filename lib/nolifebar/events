@@ -5,6 +5,12 @@
 
 # Protocol values mirror the enums in nolifebar-module-broker.c.
 # Bash has no enum type, so expose the values as readonly constants.
+# The broker sends length-prefixed R/D/1/2/T/E events; the worker replies with
+# F or X plus a NUL-terminated frame. In a worker callback, com_event_set_timer
+# 500 sends T500\0; com_event_send_source_control 1 sends S1\0 for a controlled
+# line collector (CAVA pauses on 1, resumes on 0). Set
+# _com_event_discard_pending=1 to discard queued data and an unstarted frame.
+# In a snapshot collector, com_event_collect_wait .5 sends \001W500\0.
 if ! declare -p BROKER_EVENT_RENDER &>/dev/null; then
     readonly BROKER_EVENT_NONE=0
     readonly BROKER_EVENT_RENDER=R
@@ -16,6 +22,9 @@ if ! declare -p BROKER_EVENT_RENDER &>/dev/null; then
     readonly WORKER_REPLY_FRAME=F
     readonly WORKER_REPLY_DISCARD=X
     readonly WORKER_COMMAND_TIMER=T
+    readonly WORKER_COMMAND_SOURCE_CONTROL=S
+    readonly SOURCE_CONTROL_USER_VALUE_0=0
+    readonly SOURCE_CONTROL_USER_VALUE_1=1
     readonly COLLECTOR_WAIT_MARKER=$'\001'
     readonly COLLECTOR_WAIT_COMMAND=W
     readonly COLLECTOR_AUXILIARY_NOTICE=A
@@ -157,7 +166,11 @@ com_event_run() {
             exec {_com_event_run_input_fd}<&-
             _com_event_run_options+=(--source-fd "$_com_event_run_source_fd" --source-pid "$_com_event_run_source_pid"
                            --wait-fd "$_com_event_run_wait_fd")
-            [[ $_com_event_run_mode != snapshot ]] || _com_event_run_options+=(--nul-source)
+            if [[ $_com_event_run_mode == snapshot ]]; then
+                _com_event_run_options+=(--nul-source)
+            else
+                _com_event_run_options+=(--source-control)
+            fi
         fi
     fi
     # $$ deliberately stays the original shell PID in this subshell. The
@@ -193,6 +206,13 @@ mod_on_action() { :; }
 com_event_set_timer() {
     [[ $1 =~ ^[0-9]{1,10}$ ]] && ((10#$1 <= 2147483647)) || return 2
     printf '%s%d\0' "$WORKER_COMMAND_TIMER" "$((10#$1))"
+}
+
+# Send one user value to a line collector with c_source_control=1.
+com_event_send_source_control() {
+    [[ $# == 1 && ( $1 == "$SOURCE_CONTROL_USER_VALUE_0" ||
+                    $1 == "$SOURCE_CONTROL_USER_VALUE_1" ) ]] || return 2
+    printf '%s%s\0' "$WORKER_COMMAND_SOURCE_CONTROL" "$1"
 }
 
 # Snapshot collectors alone use this private control record. Their stdout must
