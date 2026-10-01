@@ -988,3 +988,5 @@ com_dzen2_draw_flags() {
 
 # Shared event transport; legacy module helpers above remain available.
 source "$MODULE_CORE_DIR/events"
+
+source "$MODULE_CORE_DIR/popup"

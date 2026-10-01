@@ -37,36 +37,22 @@ mod_draw_default() {
 }
 
 time_show_popup() {
-    local city timezone time time_addon
     local width=$((c_popup_line_height * 21))
-    local cities="${#c_popup_cities[@]}"
     local rows=$(echo "$c_popup_cities" | wc -l)
 
-    local x
-    local y
-    com_x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1+rows)))
+    com_dzen2_popup -title "Date" -width "$width" -rows "$rows" \
+        -render time_popup_render
+}
 
-    {
-        cat <<EOS
-^normfg(<POPUP_FG>)
-^normbg(<POPUP_BG>)
-^normfn(<POPUP_FN>)
-^tw()^fn(<POPUP_FN_BIG>)Date
-^cs
-EOS
-        while IFS=':' read -r city timezone; do
-            city=$(echo "$city" | xargs)        # xargs - for trim whitespaces
-            timezone=$(echo "$timezone" | xargs)
-            time=$(TZ="$timezone" date +"$c_popup_format_date")
-            time_addon=$(TZ="$timezone" date +"$c_popup_format_date_addon")
-            printf "  %-12s: ^fn(<POPUP_FN_BIG>)^fg(<POPUP_BAR2>)%s ^fg(<POPUP_BAR4>)^fn(<POPUP_FN>)%s\n" "$city" "$time" "$time_addon"
-        done <<< "$c_popup_cities"
-    } | nolifebar-replacer "$CFG_REPLACER_FILE" \
-    | "${CFG_DZEN2_POPUP_CMD[@]}" -p "$c_popup_delay" \
-    -x "$x" -y "$y" -w "$width" -h "$c_popup_line_height" \
-    -l "$rows" \
-    -sa 'l' -ta 'c' \
-    -e 'onstart=uncollapse;button1=exit;button3=exit'
+time_popup_render() {
+    local city timezone time time_addon
+    while IFS=':' read -r city timezone; do
+        city=$(echo "$city" | xargs)        # xargs - for trim whitespaces
+        timezone=$(echo "$timezone" | xargs)
+        time=$(TZ="$timezone" date +"$c_popup_format_date")
+        time_addon=$(TZ="$timezone" date +"$c_popup_format_date_addon")
+        printf "  %-12s: ^fn(<POPUP_FN_BIG>)^fg(<POPUP_BAR2>)%s ^fg(<POPUP_BAR4>)^fn(<POPUP_FN>)%s\n" "$city" "$time" "$time_addon"
+    done <<< "$c_popup_cities"
 }
 
 time_handle_toggle_short() {

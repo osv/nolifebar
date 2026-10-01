@@ -2,6 +2,7 @@ pluginsdir = $(prefix)/lib/nolifebar
 dist_plugins_SCRIPTS = \
 	functions \
 	events \
+	popup \
 	themes \
 	sc.functions \
 	cfg-top-bar.rc \

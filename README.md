@@ -77,6 +77,11 @@ and nameref collisions; callers must not use them as output variables.
 Private library functions use `_com_*`. Intentional scope sharing, such as the
 snapshot decoder cursor or popup descriptors, belongs within the owning operation.
 
+## Module popups
+
+See [popup](lib/nolifebar/popup) for the popup API, examples, click routing and
+lifecycle documentation alongside its implementation. It is sourced by `functions`.
+
 ## A complete timer module
 
 Save this as `mod_clock` beside your bar configuration and make it executable

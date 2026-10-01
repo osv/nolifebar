@@ -23,10 +23,12 @@ mem_show_popup() {
     local width=$((c_popup_line_height * 18))
     local rows=12
 
-    local x
-    local y
-    com_x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1+rows)))
+    com_dzen2_popup -title "Memory" -width "$width" -rows "$rows" \
+        -render mem_popup_render -- "$width"
+}
 
+mem_popup_render() {
+    local width=$1
     local mem_available="${g_mem_stats[mem_available]}"
     local used_percentage="${g_mem_stats[used_percentage]}"
     local mem_total="${g_mem_stats[mem_total]}"
@@ -95,13 +97,7 @@ mem_show_popup() {
          swap_stat="(${gb_mem_used_swap}/${gb_mem_swap_total}GB)"
     fi
 
-    (
-        cat <<EOS
-^normfg(<POPUP_FG>)
-^normbg(<POPUP_BG>)
-^normfn(<POPUP_FN>)
-^tw()^fn(<POPUP_FN_BIG>)Memory
-^cs()
+    cat <<EOS
   Used (no ARC): ${used_percentage}% (${gb_mem_used_without_arc}/${gb_mem_total}GB)
   Used incl ARC: ${gb_mem_used}GB
   Swap        : ${swap_percentage}% $swap_stat
@@ -115,12 +111,6 @@ mem_show_popup() {
 ^fg(<POPUP_BAR4>)  Buffers : ${buffers_display}
 ^fg(<POPUP_BAR5>)  Cache (no shmem): ${gb_mem_cached}GB
 EOS
-    )   | nolifebar-replacer "$CFG_REPLACER_FILE" \
-        | "${CFG_DZEN2_POPUP_CMD[@]}" -p "$c_popup_delay" \
-          -x "$x" -y "$y" -w "$width" -h "$c_popup_line_height" \
-          -l "$rows" \
-          -sa 'l' -ta 'c' \
-          -e 'onstart=uncollapse;button1=exit;button3=exit'
 }
 
 mod_on_action() { [[ $1 != 2 ]] || { mem_show_popup </dev/null >&2 & }; }

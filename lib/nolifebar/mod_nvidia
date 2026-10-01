@@ -69,92 +69,13 @@ mod_init_vars() {
 }
 
 nvidia_show_popup() {
-    local dzen_in_fd dzen_out_fd command process_pid
-    # Bash creates the named coprocess array and its special *_PID variable.
-    local -a popup
-    local popup_PID
-    local width="$c_popup_line_width"
-    local rows="$c_popup_rows"
+    com_dzen2_popup -title "Nvidia GPU (click - refresh)" \
+        -width "$c_popup_line_width" -rows "$c_popup_rows" -font '<POPUP_FN_SMALL>' -align c \
+        -on_left_click refresh -render nvidia_popup_render
+}
 
-    nvidia_kill_process() {
-        local process_pid=$1
-        if [[ -n "$process_pid" ]]; then
-            if kill -9 "$process_pid"; then
-                notify-send "Process $process_pid killed"
-            else
-                notify-send "Failed to kill $process_pid"
-            fi
-        fi
-    }
-
-    local x y
-    com_x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1+rows)))
-
-    # Start dzen2 as a coprocess without subshells
-    coproc popup {
-        "${CFG_DZEN2_POPUP_CMD[@]}" \
-            -x "$x" -y "$y" -w "$width" -h "$c_popup_line_height" \
-            -l "$rows" -p "$c_popup_delay" \
-            -sa 'c' -ta 'c' \
-            -e 'onstart=uncollapse;button1=exec:print REFRESH;button3=exit'
-    }
-    # Assign the coprocess file descriptors to variables
-    exec {dzen_in_fd}>&"${popup[1]}"
-    exec {dzen_out_fd}<&"${popup[0]}"
-
-    # Ensure the coprocess started successfully
-    if [[ -z "${popup_PID}" ]]; then
-        echo "Failed to start dzen2 coprocess"
-        return 1
-    fi
-
-    # Function to generate and send the process list to dzen2
-    nvidia_send_process_list() {
-        {
-            printf "^cs()\n"
-            nvidia-smi | sed -E 's/([|+=-]+)/^fg(<POPUP_BAR3>)\1^fg()/g'
-        } | nolifebar-replacer "$CFG_REPLACER_FILE" >&$dzen_in_fd
-    }
-
-    # Send initial settings and process list to dzen2
-    {
-        cat <<EOS
-^normfg(<POPUP_FG>)
-^normbg(<POPUP_BG>)
-^normfn(<POPUP_FN_SMALL>)
-^tw()^fn(<POPUP_FN_BIG>)Nvidia GPU (click - refresh)
-^cs
-EOS
-    } | nolifebar-replacer "$CFG_REPLACER_FILE" >&$dzen_in_fd
-    nvidia_send_process_list
-
-    while true; do
-        # Wait for a command from dzen2
-        if read -r command <&$dzen_out_fd; then
-            case "$command" in
-                KILL\ *)
-                    # Extract process_pid and kill the process
-                    process_pid=${command#KILL }
-                    nvidia_kill_process "$process_pid"
-                    nvidia_send_process_list
-                    ;;
-                REFRESH)
-                    nvidia_send_process_list
-                    ;;
-                *)
-                    echo "Unknown command: $command"
-                    ;;
-            esac
-        else
-            # dzen2 has closed or an error occurred
-            break
-        fi
-    done
-
-    # Close file descriptors and wait for the coprocess to exit
-    exec {dzen_in_fd}>&-
-    exec {dzen_out_fd}<&-
-    wait "${popup_PID}"
+nvidia_popup_render() {
+    nvidia-smi | sed -E 's/([|+=-]+)/^fg(<POPUP_BAR3>)\1^fg()/g'
 }
 
 nvidia_draw_flags() {

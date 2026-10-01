@@ -182,17 +182,12 @@ network_show_popup() {
     local width=$((c_popup_line_height * 18))
     local rows=9
 
-    local x
-    local y
-    com_x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1+rows)))
+    com_dzen2_popup -title "Network" -width "$width" -rows "$rows" \
+        -render network_popup_render
+}
 
-    (
-        cat <<EOS
-^normfg(<POPUP_FG>)
-^normbg(<POPUP_BG>)
-^normfn(<POPUP_FN>)
-^tw()^fn(<POPUP_FN_BIG>)Network
-^cs()
+network_popup_render() {
+    cat <<EOS
   TX/RX Interface: ^fg(<POPUP_BAR3>)$c_interface
   Ping to $c_ping_host: ^fg(<POPUP_BAR3>)${g_network_metric_values[ping]}ms
   Wifi interface    : ^fg(<POPUP_BAR3>)${g_network_metric_values[wifi_active_interface]} ^fg(<POPUP_BAR1>)(${g_network_metric_values[wifi_status]})
@@ -203,13 +198,6 @@ network_show_popup() {
   ^fg(<POPUP_BAR2>)Download: ${g_network_metric_values[rx_60]}KB ^right()^fg(<POPUP_BAR1>)Upload: ${g_network_metric_values[tx_60]}KB .
   ^center()^fn(<POPUP_FN_SMALL>)*Network activity in the last 60 seconds
 EOS
-    )   | nolifebar-replacer "$CFG_REPLACER_FILE" \
-        | "${CFG_DZEN2_POPUP_CMD[@]}" -p "$c_popup_delay" \
-        -x "$x" -y "$y" -w "$width" -h "$c_popup_line_height" \
-        -l "$rows" \
-        -sa 'l' -ta 'c' \
-        -e 'onstart=uncollapse;button1=exit;button3=exit'
-
 }
 
 network_toggle_short_metric() {

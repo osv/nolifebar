@@ -51,6 +51,141 @@ class Modules(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 
+    def popup_setup(self, backend):
+        self.command('nolifebar-replacer', 'cat\n')
+        self.command('popup-backend', backend)
+        return '''
+CFG_DZEN2_POPUP_CMD=(popup-backend --custom)
+com_x11_get_good_tooltip_position() {
+    printf '%s %s\\n' "$3" "$4" > "$TMP_DIR/geometry"
+    printf -v "$1" 10
+    printf -v "$2" 20
+}
+render_popup() { printf 'BODY %s\\n' "${state:-initial}"; }
+'''
+
+    def test_popup_static_and_single(self):
+        setup = self.popup_setup('printf "%s\\n" "$@" > "$TMP_DIR/args"\ncat > "$TMP_DIR/frame"\n')
+        self.run_module('time', setup + '''
+com_dzen2_popup -title Example -width 320 -rows 3 -line_height 20 -delay 6 -render render_popup
+''')
+        self.assertEqual((self.path / 'geometry').read_text(), '320 80\n')
+        args = (self.path / 'args').read_text().splitlines()
+        self.assertEqual(args[0], '--custom')
+        self.assertEqual(args[args.index('-p') + 1], '6')
+        frame = (self.path / 'frame').read_text()
+        self.assertIn('^tw()^fn(<POPUP_FN_BIG>)Example\n^cs()\nBODY initial\n', frame)
+        self.run_module('time', setup + '''
+com_dzen2_popup -height 420 -width 600 -render render_popup
+''')
+        self.assertEqual((self.path / 'geometry').read_text(), '600 420\n')
+        self.assertNotIn('-l', (self.path / 'args').read_text().splitlines())
+        self.assertNotIn('^tw()', (self.path / 'frame').read_text())
+
+    def test_popup_refresh_action_and_eof(self):
+        setup = self.popup_setup('''
+printf '%s\\n' "$BASHPID" > "$TMP_DIR/popup-pid"
+frame() {
+    while IFS= read -r line; do
+        printf '%s\\n' "$line" >> "$TMP_DIR/frames"
+        [[ $line == BODY* ]] && return
+    done
+    exit 12
+}
+frame
+printf 'REFRESH\\n'
+frame
+printf 'CHANGE value with spaces\\n'
+frame
+''')
+        self.run_module('time', setup + '''
+action_popup() { printf '%s\\n' "$1" > "$TMP_DIR/action"; state=changed; }
+com_dzen2_popup -render render_popup -on_action action_popup || exit
+printf 'AFTER\\n'
+''')
+        frames = (self.path / 'frames').read_text()
+        self.assertEqual(frames.count('BODY initial\n'), 2)
+        self.assertEqual(frames.count('BODY changed\n'), 1)
+        self.assertEqual((self.path / 'action').read_text(), 'CHANGE value with spaces\n')
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((self.path / 'popup-pid').read_text()), 0)
+
+    def test_popup_renderer_failure_cleans_child(self):
+        setup = self.popup_setup('''
+printf '%s\\n' "$BASHPID" > "$TMP_DIR/popup-pid"
+while IFS= read -r line; do :; done
+''')
+        self.run_module('time', setup + '''
+render_popup() { printf 'BODY\\n'; return 7; }
+action_popup() { :; }
+com_dzen2_popup -render render_popup -on_action action_popup
+[[ $? == 7 ]] || exit 11
+''')
+        if (self.path / 'popup-pid').exists():
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((self.path / 'popup-pid').read_text()), 0)
+
+    def test_popup_termination_cleans_child(self):
+        setup = self.popup_setup(r'''
+printf '%s\n' "$BASHPID" > "$TMP_DIR/popup-pid"
+while IFS= read -r line; do
+    [[ $line != BODY* ]] || printf 'READY\n'
+done
+''')
+        self.run_module('time', setup + r'''
+action_popup() {
+    [[ $1 != READY ]] || kill -TERM "$BASHPID"
+    return 1
+}
+com_dzen2_popup -render render_popup -on_action action_popup
+[[ $? == 143 ]] || exit 11
+''')
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((self.path / 'popup-pid').read_text()), 0)
+
+    def test_popup_click_policy_independent_of_handler(self):
+        setup = self.popup_setup(r'''
+printf '%s\n' "$@" > "$TMP_DIR/args"
+while IFS= read -r line; do
+    [[ $line != BODY* ]] || break
+done
+# An unknown command must not try to execute an empty callback.
+printf 'UNKNOWN\nREFRESH\n'
+while IFS= read -r line; do
+    [[ $line != BODY* ]] || break
+done
+''')
+        for options, binding in (
+                ('-on_left_click refresh', 'button1=print:REFRESH'),
+                ('-on_action action_popup', 'button1=exit'),
+                ('-on_left_click refresh -on_action action_popup', 'button1=print:REFRESH')):
+            with self.subTest(options=options):
+                self.run_module('time', setup + '''
+action_popup() { return 1; }
+com_dzen2_popup -render render_popup ''' + options + '\n')
+                args = (self.path / 'args').read_text().splitlines()
+                self.assertEqual(args[args.index('-e') + 1],
+                                 'onstart=uncollapse;' + binding + ';button3=exit')
+
+    def test_popup_renderer_arguments(self):
+        setup = self.popup_setup('cat > "$TMP_DIR/frame"\n')
+        self.run_module('time', setup + r'''
+render_popup() { printf '<%s>\n' "$@"; }
+com_dzen2_popup -render render_popup -- 'two words' '' '-height' $'line1\nline2'
+''')
+        self.assertTrue((self.path / 'frame').read_text().endswith(
+            '<two words>\n<>\n<-height>\n<line1\nline2>\n'))
+
+    def test_popup_rejects_invalid_options(self):
+        setup = self.popup_setup('exit 99\n')
+        self.run_module('time', setup + '''
+for options in '-width 0' '-on_left_click unknown' '-height 420 -rows 2' '-title X -height 420' '-rows bad' '-render missing' '-title'; do
+    com_dzen2_popup -render render_popup $options
+    [[ $? == 2 ]] || exit 11
+done
+''')
+        self.assertFalse((self.path / 'geometry').exists())
+
     def test_all_modules_preserve_config(self):
         self.config.write_text('CFG_HEIGHT=30\nCFG_POPUP_LINE_HEIGHT=17\n'
                                'CFG_DZEN2_POPUP_CMD=(custom-popup --flag)\n'

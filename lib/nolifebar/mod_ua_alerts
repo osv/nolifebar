@@ -22,24 +22,9 @@ mod_draw_dzen2() {
 
 ua_alerts_show_popup() {
     com_util_check_dependencies convert curl
-    local height=$((c_popup_height + 20))
-    local x
-    local y
-    com_x11_get_good_tooltip_position x y $c_popup_width $height
-
-    {
-        cat <<EOS
-^normfg(<POPUP_FG>)
-^normbg(<POPUP_BG>)
-^normfn(<POPUP_FN_SMALL>)
-EOS
-        ua_alerts_fetch_and_display_xpm_image
-    }   | nolifebar-replacer "$CFG_REPLACER_FILE" \
-        | "${CFG_DZEN2_POPUP_CMD[@]}" -p $c_popup_delay \
-            -ta 'c' \
-            -h "$height" -w "$c_popup_width" \
-            -x "$x" -y "$y" \
-            -e 'onstart=uncollapse;button1=exit;button3=exit'
+    com_dzen2_popup -height "$((c_popup_height + 20))" \
+        -width "$c_popup_width" -font '<POPUP_FN_SMALL>' \
+        -render ua_alerts_fetch_and_display_xpm_image
 }
 
 ua_alerts_fetch_and_display_xpm_image() {

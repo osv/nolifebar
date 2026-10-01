@@ -259,24 +259,12 @@ battery_show_popup() {
     local rows
     rows=$(echo -n "$content" | grep -c '^')
 
-    local x y
-    com_x11_get_good_tooltip_position x y "$width" $((c_popup_line_height * (1 + rows)))
+    com_dzen2_popup -title "Battery Info" -width "$width" -rows "$rows" \
+        -render battery_popup_render -- "$content"
+}
 
-    (
-        cat <<EOS
-^normfg(<POPUP_FG>)
-^normbg(<POPUP_BG>)
-^normfn(<POPUP_FN>)
-^tw()^fn(<POPUP_FN_BIG>)Battery Info
-^cs()
-${content}
-EOS
-    ) | nolifebar-replacer "$CFG_REPLACER_FILE" \
-      | "${CFG_DZEN2_POPUP_CMD[@]}" -p "$c_popup_delay" \
-        -x "$x" -y "$y" -w "$width" -h "$c_popup_line_height" \
-        -l "$rows" \
-        -sa 'l' -ta 'c' \
-        -e 'onstart=uncollapse;button1=exit;button3=exit'
+battery_popup_render() {
+    printf '%s' "$1"
 }
 
 mod_on_action() { [[ $1 != 1 ]] || { battery_show_popup </dev/null >&2 & }; }

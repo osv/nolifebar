@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# Sourced by functions; do not execute directly.
+#
+# ## Module popups
+#
+# `com_dzen2_popup` handles positioning, theme replacement, window arguments and
+# interactive child/descriptor cleanup. The module supplies body content and,
+# optionally, a command handler. The function waits for the window to close; launch
+# it in the background so the module's event worker remains responsive:
+#
+# ```bash
+# mod_on_action() {
+#     [[ $1 != 2 ]] || { example_show_popup </dev/null >&2 & }
+# }
+#
+# example_show_popup() {
+#     com_dzen2_popup -title "Example" -width 320 -rows 4 \
+#         -on_left_click refresh \
+#         -render example_popup_render -on_action example_popup_action
+# }
+#
+# example_popup_render() {
+#     printf 'Current value: %s\n' "$g_example_value"
+#     printf '^ca(1, echo RESET)[Reset]^ca()\n'
+# }
+#
+# example_popup_action() {
+#     case $1 in
+#         RESET) g_example_value=0 ;;
+#         *) return 1 ;;
+#     esac
+# }
+# ```
+#
+# ### Clicks and commands
+#
+# `-on_left_click close|refresh` selects the window's left-click behavior; the
+# default is `close`. `refresh` calls the renderer again, without a timer.
+# `-on_action function` independently registers a handler for commands from
+# clickable areas. It does not create buttons or change the window click binding.
+# CPU uses both options; NVIDIA only needs `-on_left_click refresh`.
+#
+# There are two distinct dzen2 mechanisms:
+#
+# - Window bindings use `-e`: `button1=exit` closes, while
+#   `button1=print:REFRESH` writes `REFRESH` directly to stdout using dzen2's builtin
+#   action, without launching a shell. `button3=exit` closes on right click.
+# - A renderer can emit `^ca(1, echo RESET)[Reset]^ca()`. dzen2 runs the area's
+#   command through a shell; `echo` inherits dzen2's stdout. A matching area takes
+#   precedence over the window binding for that button, so one click does not
+#   invoke both. This also means a right-button area can override right-click close.
+#
+# For refresh or action handling the library starts dzen2 as a coprocess:
+#
+# ```text
+# renderer -> theme replacer -> dzen2 stdin (markup)
+#                              dzen2 stdout -> library (command lines)
+# ```
+#
+# `REFRESH` is reserved: the library redraws without calling the module handler.
+# Other lines go to the handler as one complete `$1` argument, without `eval`.
+# Return `0` to redraw, nonzero to keep the current content. With no handler,
+# unrecognized commands are ignored. Handler output is redirected to stderr;
+# renderer stdout is exclusively popup content. Shell execution belongs to dzen2's
+# `^ca` mechanism, not to the library's command dispatcher.
+#
+# ### Rendering and state
+#
+# The renderer prints newline-terminated body lines with dzen2 markup. The library
+# supplies theme settings and, for a row window, the title and list clearing.
+# Arguments after `--` are passed unchanged to the renderer on every invocation:
+#
+# ```bash
+# battery_popup_render() { printf '%s' "$1"; }
+# # content includes its terminating newline
+# com_dzen2_popup -title "Battery Info" -width 300 -rows "$rows" \
+#     -render battery_popup_render -- "$content"
+# ```
+#
+# The popup shell inherits a snapshot of module variables at launch. Handler state
+# changes persist within that popup, but do not update the module worker. Renderers
+# run in a pipeline, so their state changes do not persist between calls.
+# Refresh means another render, not automatic data collection: CPU/NVIDIA run a
+# fresh `ps`/`nvidia-smi`; memory/network read the inherited snapshot, and battery
+# prints its prepared content. The renderer must acquire fresh data itself when
+# that behavior is needed.
+#
+# ### Options and lifetime
+#
+# | Option | Meaning / default |
+# | --- | --- |
+# | `-render function` | Required body renderer |
+# | `-on_left_click close\|refresh` | Window left-click action; default `close` |
+# | `-on_action function` | Optional command handler |
+# | `-title text` | Row window title; default empty |
+# | `-width N` | Width in pixels; default 300 |
+# | `-rows N` | Body row count, excluding title; default 1 |
+# | `-line_height N` | `c_popup_line_height`, falling back to `CFG_POPUP_LINE_HEIGHT` |
+# | `-height N` | Single tall window without title/list, e.g. an XPM image |
+# | `-delay N` | dzen2 `-p` value; `c_popup_delay`, falling back to 4 |
+# | `-font font` | Body font; default `<POPUP_FN>` |
+# | `-align l\|c\|r` | Body row alignment; default `l` |
+# | `-- arguments...` | Positional renderer arguments |
+#
+# `-height` cannot be combined with `-rows`, `-title`, `-line_height` or `-align`.
+# Widths, row counts and heights must be positive integers; delay is a nonnegative
+# integer. `CFG_DZEN2_POPUP_CMD` remains the command array for executable and extra
+# backend arguments; theme placeholders use `CFG_REPLACER_FILE`.
+#
+# Each invocation owns its window and interactive descriptors. Window EOF ends the
+# command loop; renderer/transport failures and termination clean up the interactive
+# child. Option errors return `2`; runtime errors return a nonzero status. There is
+# no automatic restart, polling timer or shared live connection to the module.
+
+# Show a dzen2 popup. Runs in an isolated shell so descriptors/traps stay private.
+# Render callbacks print the body; action callbacks receive one complete command.
+com_dzen2_popup() (
+    set -o pipefail
+    local _com_popup_run_title='' _com_popup_run_width=300 _com_popup_run_rows=1
+    local _com_popup_run_line_height=${c_popup_line_height:-$CFG_POPUP_LINE_HEIGHT}
+    local _com_popup_run_delay=${c_popup_delay:-4} _com_popup_run_height=0
+    local _com_popup_run_left_click=close _com_popup_run_events
+    local _com_popup_run_list_options=0
+    local _com_popup_run_layout=rows _com_popup_run_font='<POPUP_FN>' _com_popup_run_align=l
+    local _com_popup_run_render='' _com_popup_run_on_action='' _com_popup_run_x _com_popup_run_y
+    local _com_popup_run_command _com_popup_run_pid='' _com_popup_run_in_fd='' _com_popup_run_out_fd=''
+    local -a _com_popup_run_render_args=()
+    local -a _com_popup_run_args _com_popup_run_child
+    local _com_popup_run_child_PID
+    while (($#)); do
+        if [[ $1 == -- ]]; then shift; _com_popup_run_render_args=("$@"); break; fi
+        if (($# < 2)); then printf 'Popup option requires a value: %s\n' "$1" >&2; return 2; fi
+        case $1 in
+            -title) _com_popup_run_title=$2; _com_popup_run_list_options=1 ;;
+            -width) _com_popup_run_width=$2 ;;
+            -rows) _com_popup_run_rows=$2; _com_popup_run_list_options=1 ;;
+            -line_height) _com_popup_run_line_height=$2; _com_popup_run_list_options=1 ;;
+            -delay) _com_popup_run_delay=$2 ;;
+            -height) _com_popup_run_height=$2; _com_popup_run_layout=single ;;
+            -on_left_click) _com_popup_run_left_click=$2 ;;
+            -font) _com_popup_run_font=$2 ;;
+            -align) _com_popup_run_align=$2; _com_popup_run_list_options=1 ;;
+            -render) _com_popup_run_render=$2 ;;
+            -on_action) _com_popup_run_on_action=$2 ;;
+            *) printf 'Unknown popup option: %s\n' "$1" >&2; return 2 ;;
+        esac
+        shift 2
+    done
+    if [[ ! $_com_popup_run_width =~ ^[1-9][0-9]*$ ||
+          ! $_com_popup_run_line_height =~ ^[1-9][0-9]*$ ||
+          ! $_com_popup_run_rows =~ ^[1-9][0-9]*$ ||
+          ! $_com_popup_run_delay =~ ^[0-9]+$ ||
+          ! $_com_popup_run_align =~ ^[lcr]$ ||
+          ! $_com_popup_run_left_click =~ ^(close|refresh)$ ]]; then
+        printf 'Invalid popup geometry, delay, alignment or left-click action\n' >&2; return 2
+    fi
+    declare -F "$_com_popup_run_render" >/dev/null || { printf 'Missing popup renderer\n' >&2; return 2; }
+    if [[ -n $_com_popup_run_on_action ]]; then
+        declare -F "$_com_popup_run_on_action" >/dev/null || { printf 'Missing popup action handler\n' >&2; return 2; }
+    fi
+    case $_com_popup_run_layout in
+        rows)
+            _com_popup_run_height=$((_com_popup_run_line_height * (1 + _com_popup_run_rows)))
+            _com_popup_run_args=(-h "$_com_popup_run_line_height" -l "$_com_popup_run_rows" -sa "$_com_popup_run_align") ;;
+        single)
+            if (( _com_popup_run_list_options )); then
+                printf 'Popup -height cannot be combined with -rows, -title, -line_height or -align\n' >&2
+                return 2
+            fi
+            [[ $_com_popup_run_height =~ ^[1-9][0-9]*$ ]] || { printf 'Invalid popup height\n' >&2; return 2; }
+            _com_popup_run_args=(-h "$_com_popup_run_height") ;;
+        *) printf 'Invalid popup layout\n' >&2; return 2 ;;
+    esac
+    com_x11_get_good_tooltip_position _com_popup_run_x _com_popup_run_y "$_com_popup_run_width" "$_com_popup_run_height" || return
+    _com_popup_run_args+=(-x "$_com_popup_run_x" -y "$_com_popup_run_y" -w "$_com_popup_run_width" -p "$_com_popup_run_delay" -ta c)
+    # Window bindings are independent of commands emitted by ^ca areas.
+    # dzen2 dispatches a matching ^ca first; otherwise it uses these bindings.
+    _com_popup_run_events='onstart=uncollapse;button1=exit;button3=exit'
+    if [[ $_com_popup_run_left_click == refresh ]]; then
+        _com_popup_run_events='onstart=uncollapse;button1=print:REFRESH;button3=exit'
+    fi
+    _com_popup_run_args+=(-e "$_com_popup_run_events")
+    if [[ $_com_popup_run_left_click == close && -z $_com_popup_run_on_action ]]; then
+        _com_dzen2_popup_frame | nolifebar-replacer "$CFG_REPLACER_FILE" |
+            "${CFG_DZEN2_POPUP_CMD[@]}" "${_com_popup_run_args[@]}"
+        return
+    fi
+    trap '_com_dzen2_popup_cleanup' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
+    coproc _com_popup_run_child {
+        exec "${CFG_DZEN2_POPUP_CMD[@]}" "${_com_popup_run_args[@]}"
+    }
+    # Save the PID before Bash unsets the coprocess variables on child exit.
+    # Own duplicated FDs; release the originals and close our copies on EXIT.
+    _com_popup_run_pid=$_com_popup_run_child_PID
+    exec {_com_popup_run_in_fd}>&"${_com_popup_run_child[1]}" || return
+    exec {_com_popup_run_out_fd}<&"${_com_popup_run_child[0]}" || return
+    exec {_com_popup_run_child[1]}>&-
+    exec {_com_popup_run_child[0]}<&-
+    _com_dzen2_popup_frame | nolifebar-replacer "$CFG_REPLACER_FILE" >&"$_com_popup_run_in_fd" || return
+    while IFS= read -r _com_popup_run_command <&"$_com_popup_run_out_fd"; do
+        # REFRESH is reserved. Other lines are data passed as one argument,
+        # never shell code; successful module actions request another frame.
+        if [[ $_com_popup_run_command == REFRESH ]] ||
+           { [[ -n $_com_popup_run_on_action ]] && "$_com_popup_run_on_action" "$_com_popup_run_command" >&2; }; then
+            _com_dzen2_popup_frame | nolifebar-replacer "$CFG_REPLACER_FILE" >&"$_com_popup_run_in_fd" || return
+        fi
+    done
+    wait "$_com_popup_run_pid"
+    local _com_popup_run_status=$?
+    _com_popup_run_pid=''
+    return "$_com_popup_run_status"
+)
+
+# Private helpers use the popup invocation's dynamically scoped locals.
+_com_dzen2_popup_frame() {
+    printf '^normfg(<POPUP_FG>)\n^normbg(<POPUP_BG>)\n^normfn(%s)\n' "$_com_popup_run_font"
+    if [[ $_com_popup_run_layout == rows ]]; then
+        printf '^tw()^fn(<POPUP_FN_BIG>)%s\n^cs()\n' "$_com_popup_run_title"
+    fi
+    "$_com_popup_run_render" "${_com_popup_run_render_args[@]}"
+}
+
+_com_dzen2_popup_cleanup() {
+    [[ -z $_com_popup_run_in_fd ]] || exec {_com_popup_run_in_fd}>&-
+    [[ -z $_com_popup_run_out_fd ]] || exec {_com_popup_run_out_fd}<&-
+    if [[ -n $_com_popup_run_pid ]]; then
+        kill "$_com_popup_run_pid" 2>/dev/null || :
+        wait "$_com_popup_run_pid" 2>/dev/null || :
+    fi
+}
