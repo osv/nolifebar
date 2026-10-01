@@ -21,7 +21,7 @@ mod_draw_default() {
 
 mem_show_popup() {
     local width=$((c_popup_line_height * 18))
-    local rows=8
+    local rows=12
 
     local x
     local y
@@ -30,15 +30,26 @@ mem_show_popup() {
     local mem_available="${g_mem_stats[mem_available]}"
     local used_percentage="${g_mem_stats[used_percentage]}"
     local mem_total="${g_mem_stats[mem_total]}"
+    local mem_free="${g_mem_stats[mem_free]}"
     local mem_used="${g_mem_stats[mem_used]}"
+    local mem_used_without_arc="${g_mem_stats[mem_used_without_arc]}"
+    local mem_used_other="${g_mem_stats[mem_used_other]}"
     local mem_buffers="${g_mem_stats[mem_buffers]}"
     local mem_cached="${g_mem_stats[mem_cached]}"
     local mem_shared="${g_mem_stats[mem_shared]}"
     local mem_swap_total="${g_mem_stats[mem_swap_total]}"
     local mem_used_swap="${g_mem_stats[mem_used_swap]}"
     local zfs_arc_size="${g_mem_stats[zfs_arc_size]}"
-    local mem_buf_and_shared=$((mem_buffers + mem_shared))
-    local mem_used_without_arc=$((mem_used - zfs_arc_size))
+    # The free(1) buff/cache column includes Shmem, which is a separate bar segment.
+    local mem_buff_cache=$((mem_buffers + mem_cached + mem_shared))
+    local mib_mem_buff_cache=$((mem_buff_cache / 1024))
+    local buffers_display
+    if ((mem_buffers < 1024)); then
+        buffers_display="${mem_buffers}KiB"
+    else
+        local buffers_mib_tenths=$(((mem_buffers * 10 + 512) / 1024))
+        buffers_display="$((buffers_mib_tenths / 10)).$((buffers_mib_tenths % 10))MiB"
+    fi
 
     local swap_percentage="--"
     if ((mem_swap_total > 0)); then
@@ -50,32 +61,36 @@ mem_show_popup() {
         -width $((width - c_popup_line_height)) \
         -height $((c_popup_line_height / 2)) \
         -draw_outline \
-        -fg_colors '<POPUP_BAR1>,<POPUP_BAR2>,<POPUP_BAR3>,<POPUP_BAR4>' \
-        -values "${zfs_arc_size},${mem_used_without_arc},${mem_buf_and_shared},${mem_cached}" \
+        -fg_colors '<POPUP_BAR1>,<POPUP_BAR2>,<POPUP_BAR3>,<POPUP_BAR4>,<POPUP_BAR5>' \
+        -values "${zfs_arc_size},${mem_used_other},${mem_shared},${mem_buffers},${mem_cached}" \
         -padding 1 \
         -max_value "${mem_total}"
 
     # gb_* - memory usage in gigabytes
     local gb_mem_total
+    local gb_mem_free
     local gb_mem_available
     local gb_mem_used
     local gb_zfs_arc_size
     local gb_mem_used_without_arc
-    local gb_mem_buf_and_shared
+    local gb_mem_used_other
+    local gb_mem_shared
     local gb_mem_cached
     local gb_mem_used_swap
     local gb_mem_swap_total
     com_util_bytes_to_gigabytes_rounded gb_mem_total $((mem_total * 1024))
+    com_util_bytes_to_gigabytes_rounded gb_mem_free $((mem_free * 1024))
     com_util_bytes_to_gigabytes_rounded gb_mem_available $((mem_available * 1024))
     com_util_bytes_to_gigabytes_rounded gb_mem_used $((mem_used * 1024))
     com_util_bytes_to_gigabytes_rounded gb_zfs_arc_size $((zfs_arc_size * 1024))
     com_util_bytes_to_gigabytes_rounded gb_mem_used_without_arc $((mem_used_without_arc * 1024))
-    com_util_bytes_to_gigabytes_rounded gb_mem_buf_and_shared $((mem_buf_and_shared * 1024))
+    com_util_bytes_to_gigabytes_rounded gb_mem_used_other $((mem_used_other * 1024))
+    com_util_bytes_to_gigabytes_rounded gb_mem_shared $((mem_shared * 1024))
     com_util_bytes_to_gigabytes_rounded gb_mem_cached $((mem_cached * 1024))
     com_util_bytes_to_gigabytes_rounded gb_mem_used_swap $((mem_used_swap * 1024))
     com_util_bytes_to_gigabytes_rounded gb_mem_swap_total $((mem_swap_total * 1024))
 
-    swap_stat=""
+    local swap_stat=""
     if ((mem_swap_total > 0)); then
          swap_stat="(${gb_mem_used_swap}/${gb_mem_swap_total}GB)"
     fi
@@ -87,14 +102,18 @@ mem_show_popup() {
 ^normfn(<POPUP_FN>)
 ^tw()^fn(<POPUP_FN_BIG>)Memory
 ^cs()
-  Used Memory : ${used_percentage}% (${gb_mem_used}/${gb_mem_total}GB)
+  Used (no ARC): ${used_percentage}% (${gb_mem_used_without_arc}/${gb_mem_total}GB)
+  Used incl ARC: ${gb_mem_used}GB
   Swap        : ${swap_percentage}% $swap_stat
   Available   : ${gb_mem_available}GB
+  Free        : ${gb_mem_free}GB
+  Buff/cache  : ${mib_mem_buff_cache}MiB (free -m)
 ^center()$mem_bar
 ^fg(<POPUP_BAR1>)  ZFS ARC : ${gb_zfs_arc_size}GB
-^fg(<POPUP_BAR2>)  Used    : ${gb_mem_used_without_arc}GB ^fn(<POPUP_FN_SMALL>)(used - zfs)
-^fg(<POPUP_BAR3>)  Bufers  : ${gb_mem_buf_and_shared}GB
-^fg(<POPUP_BAR4>)  Cache   : ${gb_mem_cached}GB ^fn(<POPUP_FN_SMALL>)(cached + sreclaimable - shared)
+^fg(<POPUP_BAR2>)  Other   : ${gb_mem_used_other}GB
+^fg(<POPUP_BAR3>)  Shmem   : ${gb_mem_shared}GB
+^fg(<POPUP_BAR4>)  Buffers : ${buffers_display}
+^fg(<POPUP_BAR5>)  Cache (no shmem): ${gb_mem_cached}GB
 EOS
     )   | nolifebar-replacer "$CFG_REPLACER_FILE" \
         | "${CFG_DZEN2_POPUP_CMD[@]}" -p "$c_popup_delay" \
@@ -113,9 +132,10 @@ mod_collect() {
         g_mem_stats=(
             [mem_total]=0
             [mem_free]=0
-            [mem_available]=0
+            [mem_available]=-1
             [mem_buffers]=0
             [mem_cached]=0
+            [mem_cached_raw]=0
             [mem_shared]=0
             [mem_sreclaimable]=0
             [mem_swap_total]=0
@@ -138,8 +158,8 @@ mod_collect() {
                 g_mem_stats[mem_buffers]=${line#Buffers: }
                 g_mem_stats[mem_buffers]=${g_mem_stats[mem_buffers]% kB}
             elif [[ "$line" == Cached:* ]]; then
-                g_mem_stats[mem_cached]=${line#Cached: }
-                g_mem_stats[mem_cached]=${g_mem_stats[mem_cached]% kB}
+                g_mem_stats[mem_cached_raw]=${line#Cached: }
+                g_mem_stats[mem_cached_raw]=${g_mem_stats[mem_cached_raw]% kB}
             elif [[ "$line" == Shmem:* ]]; then
                 g_mem_stats[mem_shared]=${line#Shmem: }
                 g_mem_stats[mem_shared]=${g_mem_stats[mem_shared]% kB}
@@ -167,19 +187,39 @@ mod_collect() {
             done < /proc/spl/kstat/zfs/arcstats
         fi
 
-        # Adjust mem_cached and calculate mem_used
-        g_mem_stats[mem_cached]=$((g_mem_stats[mem_cached] + g_mem_stats[mem_sreclaimable] - g_mem_stats[mem_shared]))
-        local used_diff=$((g_mem_stats[mem_free] + g_mem_stats[mem_cached] + g_mem_stats[mem_sreclaimable] + g_mem_stats[mem_buffers]))
-        g_mem_stats[mem_used]=$((g_mem_stats[mem_total] >= used_diff ? g_mem_stats[mem_total] - used_diff : g_mem_stats[mem_total] - g_mem_stats[mem_free]))
-
-        g_mem_stats[mem_available]=$((g_mem_stats[mem_available] != 0 ? g_mem_stats[mem_available] : g_mem_stats[mem_free]))
-        g_mem_stats[mem_used_swap]=$((g_mem_stats[mem_swap_total] - g_mem_stats[mem_swap_free] - g_mem_stats[mem_swap_cache]))
-        g_mem_stats[used_percentage]=$((g_mem_stats[mem_used] * 100 / g_mem_stats[mem_total]))
-
-        com_snapshot_emit g_mem_stats
+        if mem_calculate_stats; then
+            com_snapshot_emit g_mem_stats
+        fi
 
         com_event_collect_wait "$c_interval"
     done
+}
+
+mem_calculate_stats() {
+    local total=${g_mem_stats[mem_total]}
+    local free=${g_mem_stats[mem_free]}
+    local buffers=${g_mem_stats[mem_buffers]}
+    local cached=${g_mem_stats[mem_cached_raw]}
+    local shared=${g_mem_stats[mem_shared]}
+    local reclaimable=${g_mem_stats[mem_sreclaimable]}
+    local arc=${g_mem_stats[zfs_arc_size]}
+
+    # Cached includes Shmem; ARC is accounted for separately by OpenZFS.
+    g_mem_stats[mem_cached]=$((cached + reclaimable - shared))
+    g_mem_stats[mem_used]=$((total - free - buffers - g_mem_stats[mem_cached]))
+    g_mem_stats[mem_used_without_arc]=$((g_mem_stats[mem_used] - arc))
+    g_mem_stats[mem_used_other]=$((g_mem_stats[mem_used_without_arc] - shared))
+
+    # The kernel and ARC files are read separately. Skip an inconsistent sample
+    # rather than pass a negative segment or a zero denominator to the renderer.
+    if ((total <= 0 || free < 0 || free > total ||
+         g_mem_stats[mem_cached] < 0 || g_mem_stats[mem_used_other] < 0)); then
+        return 1
+    fi
+
+    g_mem_stats[mem_available]=$((g_mem_stats[mem_available] >= 0 ? g_mem_stats[mem_available] : free))
+    g_mem_stats[mem_used_swap]=$((g_mem_stats[mem_swap_total] - g_mem_stats[mem_swap_free]))
+    g_mem_stats[used_percentage]=$((g_mem_stats[mem_used_without_arc] * 100 / total))
 }
 
 mod_on_data() { com_snapshot_read "$1" g_mem_stats; }

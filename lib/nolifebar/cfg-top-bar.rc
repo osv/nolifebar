@@ -137,15 +137,13 @@ MOD_MEM_init_vars() {
 MOD_MEM_draw_dzen2() {
   local used_percentage="${g_mem_stats[used_percentage]}"
   local mem_total="${g_mem_stats[mem_total]}"
-  local mem_used="${g_mem_stats[mem_used]}"
   local mem_buffers="${g_mem_stats[mem_buffers]}"
   local mem_cached="${g_mem_stats[mem_cached]}"
   local mem_shared="${g_mem_stats[mem_shared]}"
+  local mem_used_other="${g_mem_stats[mem_used_other]}"
   local mem_swap_total="${g_mem_stats[mem_swap_total]}"
   local mem_used_swap="${g_mem_stats[mem_used_swap]}"
   local zfs_arc_size="${g_mem_stats[zfs_arc_size]}"
-  local mem_buf_and_shared=$((mem_buffers + mem_shared))
-  local mem_used_without_arc=$((mem_used - zfs_arc_size))
 
   local bar_size=104
   local mem_bar
@@ -153,7 +151,8 @@ MOD_MEM_draw_dzen2() {
     -width "$bar_size" \
     -height 7 \
     -draw_outline \
-    -values "${zfs_arc_size},${mem_used_without_arc},${mem_buf_and_shared},${mem_cached}" \
+    -fg_colors '<POPUP_BAR1>,<POPUP_BAR2>,<POPUP_BAR3>,<POPUP_BAR4>,<POPUP_BAR5>' \
+    -values "${zfs_arc_size},${mem_used_other},${mem_shared},${mem_buffers},${mem_cached}" \
     -bg "<WIDGET_BORDER>" \
     -padding 1 \
     -max_value "${mem_total}"

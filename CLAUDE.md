@@ -242,8 +242,8 @@ com_dzen2_draw_stacked_bar mem_bar \
     -width $((width - c_popup_line_height)) \
     -height $((c_popup_line_height / 2)) \
     -draw_outline \
-    -fg_colors '<POPUP_BAR1>,<POPUP_BAR2>,<POPUP_BAR3>,<POPUP_BAR4>' \
-    -values "${zfs_arc_size},${mem_used_without_arc_buffers},${mem_buf_and_shared},${mem_cached}" \
+    -fg_colors '<POPUP_BAR1>,<POPUP_BAR2>,<POPUP_BAR3>,<POPUP_BAR4>,<POPUP_BAR5>' \
+    -values "${zfs_arc_size},${mem_used_other},${mem_shared},${mem_buffers},${mem_cached}" \
     -padding 1 \
     -max_value "${mem_total}"
 ```
