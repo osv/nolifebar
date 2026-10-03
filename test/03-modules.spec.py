@@ -218,6 +218,30 @@ nolifebar-xtitle | xtitle_truncate_text "$c_ellipsis" "$c_max_length"
 ''')
         self.assertEqual(out.splitlines(), ['abcdef', 'abcdefg…'])
 
+    def test_network_ping_loss_and_recovery(self):
+        self.command('ping', '''
+[[ $LC_ALL == C && " $* " == *' -O '* && " $* " == *' -n '* ]] || exit 12
+printf '%s\\n' \
+    'PING example (192.0.2.1) 56(84) bytes of data.' \
+    '64 bytes from 192.0.2.1: icmp_seq=1 ttl=64 time=47.8 ms' \
+    'no answer yet for icmp_seq=2' \
+    '64 bytes from 192.0.2.1: icmp_seq=3 ttl=64 time=21.5 ms' \
+    'From 192.0.2.2 icmp_seq=4 Destination Host Unreachable'
+printf '%s\\n' 'ping: sendmsg: Network is unreachable' >&2
+printf '%s\\n' \
+    '64 bytes from 192.0.2.1: icmp_seq=6 ttl=64 time<1 ms' \
+    '64 bytes from 192.0.2.1: icmp_seq=7 ttl=64 time=invalid ms'
+''')
+        out = self.run_module('network', '''
+c_ping_host=example
+c_ping_interval=7
+c_ping_params=(-W 2)
+exec {_com_event_wait_fd}</dev/null
+com_snapshot_emit() { printf '%s\\n' "${g_network_aux[ping]}"; }
+network_run_ping_cmd
+''')
+        self.assertEqual(out.splitlines(), ['47', '--', '21', '--', '--', '1'])
+
     def test_memory_segments_and_swap_accounting(self):
         out = self.run_module('mem', '''
 g_mem_stats=(

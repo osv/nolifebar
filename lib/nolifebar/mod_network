@@ -286,11 +286,20 @@ network_run_ping_cmd() {
     local line ping_time
     local -A g_network_aux=()
     while IFS= read -r line; do
-        [[ $line == *time=* ]] || continue
-        ping_time=${line#*time=}; ping_time=${ping_time%%.*}; ping_time=${ping_time%% *}
+        if [[ $line == *time[=\<]* ]]; then
+            ping_time=${line#*time?}; ping_time=${ping_time%%.*}; ping_time=${ping_time%% *}
+            [[ $ping_time =~ ^[0-9]+$ ]] || continue
+        elif [[ $line == 'no answer yet for '* || $line == *'Unreachable'* ||
+                $line == *'Time to live exceeded'* || $line == ping:* ]]; then
+            ping_time='--'
+        else
+            continue
+        fi
         g_network_aux[ping]=$ping_time
         com_snapshot_emit g_network_aux
-    done < <(exec ping "$c_ping_host" -i "$c_ping_interval" "${c_ping_params[@]}" </dev/null {_com_event_wait_fd}<&-)
+    # -O reports an unanswered probe before sending the next one, so a silent
+    # connection failure also invalidates the last successful measurement.
+    done < <(export LC_ALL=C; exec ping "$c_ping_host" -n -O -i "$c_ping_interval" "${c_ping_params[@]}" 2>&1 </dev/null {_com_event_wait_fd}<&-)
 }
 
 mod_collectors_init() {
