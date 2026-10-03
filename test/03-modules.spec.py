@@ -219,6 +219,7 @@ nolifebar-xtitle | xtitle_truncate_text "$c_ellipsis" "$c_max_length"
         self.assertEqual(out.splitlines(), ['abcdef', 'abcdefg…'])
 
     def test_network_ping_loss_and_recovery(self):
+        self.env.update(LC_ALL='C.utf8', LANGUAGE='uk:ru')
         self.command('ping', '''
 [[ $LC_ALL == C && " $* " == *' -O '* && " $* " == *' -n '* ]] || exit 12
 printf '%s\\n' \
@@ -241,6 +242,55 @@ com_snapshot_emit() { printf '%s\\n' "${g_network_aux[ping]}"; }
 network_run_ping_cmd
 ''')
         self.assertEqual(out.splitlines(), ['47', '--', '21', '--', '--', '1'])
+
+    def test_pactl_parser_locale_is_scoped(self):
+        (self.bin / 'awk').unlink()
+        self.env.update(LC_ALL='C.utf8', LANGUAGE='uk:ru')
+        self.command('pactl', '''
+case $1 in
+    info)
+        [[ $LC_ALL == C ]] || exit 11
+        printf 'Default Source: test-source\\n' ;;
+    get-sink-volume)
+        [[ $LC_ALL == C ]] || exit 12
+        printf 'Volume: front-left: 100 / 42%% / 0 dB\\n' ;;
+    set-sink-volume) printf '%s\\n' "$*" ;;
+esac
+''')
+        out = self.run_module('cava_in', '''
+mod_init_vars
+cava_in_default_create_config "$TMP_DIR/cava-config"
+printf '%s\\n' "$LC_ALL"
+''')
+        self.assertEqual(out.splitlines()[-1], 'C.utf8')
+        self.assertIn('source = "test-source"', (self.path / 'cava-config').read_text())
+        out = self.run_module('pulse', '''
+g_pulse_sink=test-sink
+c_toggle_volume_min=10
+pulse_toggle_volume_level
+printf '%s %s\\n' "$g_pulse_toggle_volume" "$LC_ALL"
+''')
+        self.assertEqual(out.splitlines(), ['set-sink-volume test-sink 10%', '42 C.utf8'])
+
+    def test_openvpn_does_not_parse_journal_language(self):
+        self.env.update(LC_ALL='C.utf8', LANGUAGE='uk:ru')
+        self.command('systemctl', '''
+[[ $LC_ALL == C ]] || exit 11
+if [[ -f $TMP_DIR/queried ]]; then
+    printf 'inactive\\n'
+else
+    touch "$TMP_DIR/queried"
+    printf 'active\\n'
+fi
+''')
+        self.command('journalctl', "printf 'Службу зупинено\\n'\n")
+        out = self.run_module('openvpn', '''
+c_services=(test)
+c_service_prefix=openvpn-
+com_snapshot_emit() { printf '%s\\n' "${g_openvpn_services_status[test]}"; }
+mod_collect
+''')
+        self.assertEqual(out.splitlines(), ['ON', 'OFF'])
 
     def test_memory_segments_and_swap_accounting(self):
         out = self.run_module('mem', '''

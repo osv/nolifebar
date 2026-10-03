@@ -80,7 +80,7 @@ cpu_bars_show_popup() {
 
 cpu_bars_popup_render() {
     printf "     Command         CPU    MEM  Arguments\n"
-    ps -eo pid,comm,%cpu,%mem,args --sort=-%cpu \
+    LC_ALL=C ps -eo pid,comm,%cpu,%mem,args --sort=-%cpu \
         | head -n $((c_popup_rows - 1)) \
         | tail -n +2 \
         | awk '{

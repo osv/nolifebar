@@ -116,6 +116,7 @@ trap 'nvidia_show_popup&' SIGUSR2
 
 mod_collect() {
     # Select the GPU in the producer, before latest-record coalescing.
+    export LC_ALL=C
     exec nvidia-smi -i "$c_gpu_index" -l "$c_interval" \
         --query-gpu=index,name,fan.speed,power.draw,memory.total,memory.free,memory.used,utilization.gpu,temperature.gpu,utilization.decoder,utilization.encoder,clocks.current.graphics,clocks.current.memory \
         --format=csv,noheader,nounits

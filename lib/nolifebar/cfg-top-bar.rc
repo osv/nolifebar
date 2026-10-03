@@ -259,7 +259,7 @@ MOD_CAVA_IN_init_vars() {
 MOD_CAVA_IN_custom_create_config() {
     local config="$1"
     com_util_check_dependencies pactl
-    default_source=$(pactl info | grep "Default Source" | cut -d ' ' -f3)
+    default_source=$(LC_ALL=C pactl info | grep "Default Source" | cut -d ' ' -f3)
 
     cat << EOF > "$config"
 [general]

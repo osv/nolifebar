@@ -279,7 +279,7 @@ network_run_wifi_ssid_monitor_cmd() {
         com_event_collect_wait 2 || return 1
         g_network_aux[wifi_ssid]=$(iwgetid -r ${c_monitor_ssid_interface:+$c_monitor_ssid_interface} {_com_event_wait_fd}<&-)
         com_snapshot_emit g_network_aux
-    done < <(exec iwevent </dev/null {_com_event_wait_fd}<&-)
+    done < <(export LC_ALL=C; exec iwevent </dev/null {_com_event_wait_fd}<&-)
 }
 
 network_run_ping_cmd() {

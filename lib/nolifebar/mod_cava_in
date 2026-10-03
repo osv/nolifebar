@@ -37,7 +37,7 @@ cava_in_default_create_config() {
 
     com_util_check_dependencies pactl
 
-    default_source=$(pactl info | grep "Default Source" | cut -d ' ' -f3)
+    default_source=$(LC_ALL=C pactl info | grep "Default Source" | cut -d ' ' -f3)
 
     cat << EOF > "$config"
 [general]

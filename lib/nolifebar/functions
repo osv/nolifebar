@@ -391,7 +391,7 @@ com_util_cpu_get_adaptive_bar_params() {
         # Convert frequency to integer (remove decimal point)
         _com_util_cpu_get_adaptive_bar_params_maxmhz="${_com_util_cpu_get_adaptive_bar_params_maxmhz%.*}"
         _com_util_cpu_get_adaptive_bar_params_maxfreqs+=("$_com_util_cpu_get_adaptive_bar_params_maxmhz")
-    done < <(lscpu -e 2>/dev/null | awk 'NR>1 {print $1, $4, $7}')
+    done < <(LC_ALL=C lscpu -e=CPU,CORE,MAXMHZ 2>/dev/null | awk 'NR>1 {print $1, $2, $3}')
 
     # Auto-detect frequency threshold if not set
     if ((_com_util_cpu_get_adaptive_bar_params_freq_threshold == 0)); then
@@ -519,8 +519,8 @@ com_x11_get_good_tooltip_position() {
 
     local _com_x11_get_good_tooltip_position_screen_width
     local _com_x11_get_good_tooltip_position_screen_height
-    _com_x11_get_good_tooltip_position_screen_width=$(xdpyinfo | awk -F'[ x]+' '/dimensions:/{print $3}')
-    _com_x11_get_good_tooltip_position_screen_height=$(xdpyinfo | awk -F'[ x]+' '/dimensions:/{print $4}')
+    _com_x11_get_good_tooltip_position_screen_width=$(LC_ALL=C xdpyinfo | awk -F'[ x]+' '/dimensions:/{print $3}')
+    _com_x11_get_good_tooltip_position_screen_height=$(LC_ALL=C xdpyinfo | awk -F'[ x]+' '/dimensions:/{print $4}')
     _com_x11_get_good_tooltip_position_xpos=$((_com_x11_get_good_tooltip_position_xpos - _com_x11_get_good_tooltip_position_width / 2))
     if (( _com_x11_get_good_tooltip_position_xpos + _com_x11_get_good_tooltip_position_width + _com_x11_get_good_tooltip_position_padding > _com_x11_get_good_tooltip_position_screen_width )); then
         _com_x11_get_good_tooltip_position_xpos=$(( _com_x11_get_good_tooltip_position_screen_width - _com_x11_get_good_tooltip_position_width - _com_x11_get_good_tooltip_position_padding ))

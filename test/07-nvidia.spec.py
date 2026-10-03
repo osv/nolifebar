@@ -9,6 +9,7 @@ from module_fixture import BROKER, Fixture, until
 
 class NvidiaTests(Fixture):
     def test_nvidia_csv_to_real_dzen2_renderer_through_worker_and_broker(self):
+        self.env.update(LC_ALL='C.utf8', LANGUAGE='uk:ru')
         # Only the hardware boundary is stubbed. Launch the actual module,
         # including com_module_run/backend selection, callbacks and drawing helpers.
         self.env.update(CFG_BACKEND='dzen2', CFG_HEIGHT='24', MOD_NAME='MOD_NVIDIA')
@@ -21,6 +22,7 @@ MOD_NVIDIA_init_vars() {
 }
 ''')
         self.command('nvidia-smi', r'''
+[[ $LC_ALL == C ]] || exit 16
 [[ $# == 6 && $1 == -i && $2 == 3 && $3 == -l && $4 == 7 ]] || exit 13
 [[ $5 == --query-gpu=index,name,fan.speed,power.draw,memory.total,memory.free,memory.used,utilization.gpu,temperature.gpu,utilization.decoder,utilization.encoder,clocks.current.graphics,clocks.current.memory ]] || exit 14
 [[ $6 == --format=csv,noheader,nounits ]] || exit 15

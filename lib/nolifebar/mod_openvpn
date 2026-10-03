@@ -36,28 +36,28 @@ mod_draw_dzen2() {
         "${c_additional_render_params[@]}" -label_highlight "$(( ${g_openvpn_blink_steps:-0} % 2 ))"
     printf '%s\n' "$out"
 }
-mod_collect() {
-    local service service_name status line
-    local -a journalctl_cmd=(journalctl -f --since now --output cat)
+# ActiveState is a machine-readable property; journal messages may be localized
+# by their producer, regardless of the locale used to read the journal.
+openvpn_collect_status() {
+    local service status
     for service in "${c_services[@]}"; do
-        service_name=${c_service_prefix}${service}.service
-        status=$(systemctl show -p ActiveState --value "$service_name") || return 1
+        status=$(LC_ALL=C systemctl show -p ActiveState --value "${c_service_prefix}${service}.service") || return 1
         if [[ $status == active ]]; then status=ON; else status=OFF; fi
         g_openvpn_services_status[$service]=$status
-        journalctl_cmd+=(-u "$service_name")
     done
     com_snapshot_emit g_openvpn_services_status
+}
+mod_collect() {
+    local service line
+    local -a journalctl_cmd=(journalctl -f --since now --output cat)
+    for service in "${c_services[@]}"; do
+        journalctl_cmd+=(-u "${c_service_prefix}${service}.service")
+    done
+    openvpn_collect_status || return 1
     while IFS= read -r line; do
-        case $line in
-            *'Stopped OpenVPN instance'*) status=OFF ;;
-            *'Started OpenVPN instance'*) status=ON ;;
-            *) continue ;;
-        esac
-        service=${line#*‘}; service=${service%%’*}
-        [[ -n $service && ${g_openvpn_services_status[$service]+set} ]] || continue
-        g_openvpn_services_status[$service]=$status
-        com_snapshot_emit g_openvpn_services_status
-    done < <("${journalctl_cmd[@]}")
+        # Each journal event triggers acquisition of current service state.
+        openvpn_collect_status || return 1
+    done < <(LC_ALL=C "${journalctl_cmd[@]}")
 }
 mod_on_data() {
     com_snapshot_read "$1" g_openvpn_services_status || return 1
