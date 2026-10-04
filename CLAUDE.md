@@ -134,6 +134,17 @@ launcher exports, Bash special variables, metric keys and units unchanged.
 See the [naming conventions and function reference](README.md#naming-conventions)
 for details. Preserve CAVA stream renderer support.
 
+### Locale when parsing command output
+
+- Run external commands whose output is parsed with `LC_ALL=C`, scoped to the
+  producer command or collector process. Do not change the locale globally:
+  clocks and user text should retain the user's locale.
+- Prefer machine-readable output and explicit columns. Journal messages retain
+  their producer's language; query service properties instead of matching
+  translated messages. `/proc`, `/sys` and internal protocols are locale-independent.
+- Test with a different inherited locale and `LANGUAGE`, checking that parsed
+  producers receive `LC_ALL=C` and the caller's locale remains unchanged.
+
 ### Module performance principles
 
 These are requirements for new code and refactors, not a claim that all existing
