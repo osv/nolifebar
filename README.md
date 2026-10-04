@@ -23,8 +23,9 @@ automatically, including when required executables are missing. Other modules
 continue running.
 
 Run `make test` to check the shared functions, replacement engine, modules,
-FIFO transport and launcher. The regression tests require Python 3 and use mock
-collectors and a mock backend; they do not require an X11 session.
+FIFO transport and launcher. `make check` runs the same suite. Tests use Bash and
+a test-only C helper, mock collectors and a mock backend; they do not require
+Python or an X11 session. See [test conventions](test/README.md).
 
 # Writing a module
 
@@ -396,8 +397,9 @@ For new module code:
 The synthetic benchmark is reproducible with:
 
 ```bash
-python3 test/perf-module-broker.py --root /path/to/built/checkout
-python3 test/perf-module-broker.py --root /path/to/built/checkout --snapshot
+make test/io-helper
+bash test/perf-module-broker.bash --root /path/to/built/checkout
+bash test/perf-module-broker.bash --root /path/to/built/checkout --snapshot
 ```
 
 It exercises idle, repeated and changing input, bursts, ten clicks, and a slow

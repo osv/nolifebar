@@ -1,0 +1,557 @@
+#!/usr/bin/env bash
+source "${BASH_SOURCE[0]%/*}/testlib.bash"
+
+modules_setup() {
+    export CFG_BACKEND=dzen2
+    local name
+    for name in nolifebar-xtitle nolifebar-xworkspaces nolifebar-kbd nolifebar-pa-status pactl cava bc awk systemctl journalctl nvidia-smi convert; do
+        stub "$name" <<< 'exit 0'
+    done
+    # Legacy module tests publish to a regular file, as in the original suite.
+    close_channel output; rm "$FIFO_FILE"
+}
+TEST_SETUP=modules_setup
+popup_module() {
+    { cat <<'SCRIPT'
+CFG_DZEN2_POPUP_CMD=(popup-backend --custom)
+com_x11_get_good_tooltip_position() {
+    printf '%s %s\n' "$3" "$4" > "$TMP_DIR/geometry"
+    printf -v "$1" 10
+    printf -v "$2" 20
+}
+render_popup() { printf 'BODY %s\n' "${state:-initial}"; }
+SCRIPT
+      cat; } > "$TMP_DIR/popup.bash"
+    run_module time < "$TMP_DIR/popup.bash"
+}
+
+test_popup_static_and_single() {
+    stub nolifebar-replacer <<< cat
+    stub popup-backend <<'SCRIPT'
+printf "%s\n" "$@" > "$TMP_DIR/args"
+cat > "$TMP_DIR/frame"
+SCRIPT
+    popup_module <<'SCRIPT'
+com_dzen2_popup -title Example -width 320 -rows 3 -line_height 20 -delay 6 -render render_popup
+SCRIPT
+    assert_file "$TMP_DIR/geometry" $'320 80\n'
+    file_text "$TMP_DIR/args"; assert_has "$text" $'--custom\n'; assert_has "$text" $'-p\n6\n'
+    file_text "$TMP_DIR/frame"; assert_has "$text" $'^tw()^fn(<POPUP_FN_BIG>)Example\n^cs()\nBODY initial\n'
+    popup_module <<'SCRIPT'
+com_dzen2_popup -height 420 -width 600 -render render_popup
+SCRIPT
+    assert_file "$TMP_DIR/geometry" $'600 420\n'
+    file_text "$TMP_DIR/args"; assert_lacks "$text" $'-l\n'
+    file_text "$TMP_DIR/frame"; assert_lacks "$text" '^tw()'
+}
+
+test_popup_refresh_action_and_eof() {
+    stub nolifebar-replacer <<< cat
+    stub popup-backend <<'SCRIPT'
+printf '%s\n' "$BASHPID" > "$TMP_DIR/popup-pid"
+frame() {
+    while IFS= read -r line; do
+        printf '%s\n' "$line" >> "$TMP_DIR/frames"
+        [[ $line == BODY* ]] && return
+    done
+    exit 12
+}
+frame
+printf 'REFRESH\n'
+frame
+printf 'CHANGE value with spaces\n'
+frame
+SCRIPT
+    popup_module <<'SCRIPT'
+action_popup() { printf '%s\n' "$1" > "$TMP_DIR/action"; state=changed; }
+com_dzen2_popup -render render_popup -on_action action_popup || exit
+printf 'AFTER\n'
+SCRIPT
+    # Check the body sequence separately from headers.
+    assert_eq "$(grep '^BODY ' "$TMP_DIR/frames")" $'BODY initial\nBODY initial\nBODY changed'
+    assert_file "$TMP_DIR/action" $'CHANGE value with spaces\n'
+    assert_absent "/proc/$(<"$TMP_DIR/popup-pid")"
+}
+
+test_popup_renderer_failure_cleans_child() {
+    stub nolifebar-replacer <<< cat
+    stub popup-backend <<'SCRIPT'
+printf '%s\n' "$BASHPID" > "$TMP_DIR/popup-pid"
+while IFS= read -r line; do :; done
+SCRIPT
+    popup_module <<'SCRIPT'
+render_popup() { printf 'BODY\n'; return 7; }
+action_popup() { :; }
+com_dzen2_popup -render render_popup -on_action action_popup
+[[ $? == 7 ]] || exit 11
+SCRIPT
+    if [[ -f $TMP_DIR/popup-pid ]]; then assert_absent "/proc/$(<"$TMP_DIR/popup-pid")"; fi
+}
+
+test_popup_termination_cleans_child() {
+    stub nolifebar-replacer <<< cat
+    stub popup-backend <<'SCRIPT'
+printf '%s\n' "$BASHPID" > "$TMP_DIR/popup-pid"
+while IFS= read -r line; do
+    [[ $line != BODY* ]] || printf 'READY\n'
+done
+SCRIPT
+    popup_module <<'SCRIPT'
+action_popup() {
+    [[ $1 != READY ]] || kill -TERM "$BASHPID"
+    return 1
+}
+com_dzen2_popup -render render_popup -on_action action_popup
+[[ $? == 143 ]] || exit 11
+SCRIPT
+    assert_absent "/proc/$(<"$TMP_DIR/popup-pid")"
+}
+
+test_popup_click_policy_independent_of_handler() {
+    stub nolifebar-replacer <<< cat
+    stub popup-backend <<'SCRIPT'
+printf '%s\n' "$@" > "$TMP_DIR/args"
+while IFS= read -r line; do
+    [[ $line != BODY* ]] || break
+done
+# An unknown command must not try to execute an empty callback.
+printf 'UNKNOWN\nREFRESH\n'
+while IFS= read -r line; do
+    [[ $line != BODY* ]] || break
+done
+SCRIPT
+    local options binding i
+    local -a opts=('-on_left_click refresh' '-on_action action_popup' '-on_left_click refresh -on_action action_popup')
+    local -a bindings=('button1=print:REFRESH' 'button1=exit' 'button1=print:REFRESH')
+    for i in 0 1 2; do
+        popup_module <<SCRIPT
+action_popup() { return 1; }
+com_dzen2_popup -render render_popup ${opts[i]}
+SCRIPT
+        file_text "$TMP_DIR/args"
+        assert_has "$text" $'-e\n'"onstart=uncollapse;${bindings[i]};button3=exit"$'\n'
+    done
+}
+
+test_popup_renderer_arguments() {
+    stub nolifebar-replacer <<< cat
+    stub popup-backend <<'SCRIPT'
+cat > "$TMP_DIR/frame"
+SCRIPT
+    popup_module <<'SCRIPT'
+render_popup() { printf '<%s>\n' "$@"; }
+com_dzen2_popup -render render_popup -- 'two words' '' '-height' $'line1\nline2'
+SCRIPT
+    file_text "$TMP_DIR/frame"
+    [[ $text == *$'<two words>\n<>\n<-height>\n<line1\nline2>\n' ]]
+}
+
+test_popup_rejects_invalid_options() {
+    stub nolifebar-replacer <<< cat
+    stub popup-backend <<< 'exit 99'
+    popup_module <<'SCRIPT'
+for options in '-width 0' '-on_left_click unknown' '-height 420 -rows 2' '-title X -height 420' '-rows bad' '-render missing' '-title'; do
+    com_dzen2_popup -render render_popup $options
+    [[ $? == 2 ]] || exit 11
+done
+SCRIPT
+    assert_absent "$TMP_DIR/geometry"
+}
+
+test_all_modules_preserve_config() {
+    cat > "$RESOURCE_FILE" <<'CONFIG'
+CFG_HEIGHT=30
+CFG_POPUP_LINE_HEIGHT=17
+CFG_DZEN2_POPUP_CMD=(custom-popup --flag)
+CFG_STATUS_BAR_CMD=(custom-bar --flag)
+CONFIG
+    local module
+    for module in "$CORE"/mod_*; do
+        [[ ${module##*/} != *.* ]] || continue
+        run_module "${module##*/mod_}" <<'SCRIPT'
+printf 'CONFIG %s %s %s\n' "$CFG_POPUP_LINE_HEIGHT" "${CFG_DZEN2_POPUP_CMD[*]}" "${CFG_STATUS_BAR_CMD[*]}"
+SCRIPT
+        assert_has "$output" $'CONFIG 17 custom-popup --flag custom-bar --flag\n'
+    done
+}
+
+test_fallbacks() {
+    run_module pulse <<'SCRIPT'
+mod_draw_default 42 no default
+mod_draw_default 42 yes default
+SCRIPT
+    assert_has "$output" $'Vol: 42%\nMuted   \n'
+    run_module network <<'SCRIPT'
+g_network_metric_values=([rx]=10 [tx]=20 [ping]=47)
+mod_draw_default
+SCRIPT
+    assert_eq "$output" $'Down:   10KB, Up:   20KB, Ping: 47ms\n'
+    stub nolifebar-xtitle <<'SCRIPT'
+printf 'abcdef\nabcdefghijkl\n'
+SCRIPT
+    run_module xtitle <<'SCRIPT'
+mod_init_vars
+c_max_length=8
+nolifebar-xtitle | xtitle_truncate_text "$c_ellipsis" "$c_max_length"
+SCRIPT
+    assert_eq "$output" $'abcdef\nabcdefg…\n'
+}
+
+test_network_ping_loss_and_recovery() {
+    export LC_ALL=C.utf8 LANGUAGE=uk:ru
+    stub ping <<'SCRIPT'
+[[ $LC_ALL == C && " $* " == *' -O '* && " $* " == *' -n '* ]] || exit 12
+printf '%s\n'     'PING example (192.0.2.1) 56(84) bytes of data.'     '64 bytes from 192.0.2.1: icmp_seq=1 ttl=64 time=47.8 ms'     'no answer yet for icmp_seq=2'     '64 bytes from 192.0.2.1: icmp_seq=3 ttl=64 time=21.5 ms'     'From 192.0.2.2 icmp_seq=4 Destination Host Unreachable'
+printf '%s\n' 'ping: sendmsg: Network is unreachable' >&2
+printf '%s\n'     '64 bytes from 192.0.2.1: icmp_seq=6 ttl=64 time<1 ms'     '64 bytes from 192.0.2.1: icmp_seq=7 ttl=64 time=invalid ms'
+SCRIPT
+    run_module network <<'SCRIPT'
+c_ping_host=example
+c_ping_interval=7
+c_ping_params=(-W 2)
+exec {_com_event_wait_fd}</dev/null
+com_snapshot_emit() { printf '%s\n' "${g_network_aux[ping]}"; }
+network_run_ping_cmd
+SCRIPT
+    assert_eq "$output" $'47\n--\n21\n--\n--\n1\n'
+}
+
+test_pactl_parser_locale_is_scoped() {
+    rm "$TMP_DIR/bin/awk"
+    export LC_ALL=C.utf8 LANGUAGE=uk:ru
+    stub pactl <<'SCRIPT'
+case $1 in
+    info)
+        [[ $LC_ALL == C ]] || exit 11
+        printf 'Default Source: test-source\n' ;;
+    get-sink-volume)
+        [[ $LC_ALL == C ]] || exit 12
+        printf 'Volume: front-left: 100 / 42%% / 0 dB\n' ;;
+    set-sink-volume) printf '%s\n' "$*" ;;
+esac
+SCRIPT
+    run_module cava_in <<'SCRIPT'
+mod_init_vars
+cava_in_default_create_config "$TMP_DIR/cava-config"
+printf '%s\n' "$LC_ALL"
+SCRIPT
+    [[ $output == *$'C.utf8\n' ]]
+    file_text "$TMP_DIR/cava-config"; assert_has "$text" 'source = "test-source"'
+    run_module pulse <<'SCRIPT'
+g_pulse_sink=test-sink
+c_toggle_volume_min=10
+pulse_toggle_volume_level
+printf '%s %s\n' "$g_pulse_toggle_volume" "$LC_ALL"
+SCRIPT
+    assert_eq "$output" $'set-sink-volume test-sink 10%\n42 C.utf8\n'
+}
+
+test_openvpn_does_not_parse_journal_language() {
+    export LC_ALL=C.utf8 LANGUAGE=uk:ru
+    stub systemctl <<'SCRIPT'
+[[ $LC_ALL == C ]] || exit 11
+if [[ -f $TMP_DIR/queried ]]; then
+    printf 'inactive\n'
+else
+    touch "$TMP_DIR/queried"
+    printf 'active\n'
+fi
+SCRIPT
+    stub journalctl <<'SCRIPT'
+printf 'Службу зупинено\n'
+SCRIPT
+    run_module openvpn <<'SCRIPT'
+c_services=(test)
+c_service_prefix=openvpn-
+com_snapshot_emit() { printf '%s\n' "${g_openvpn_services_status[test]}"; }
+mod_collect
+SCRIPT
+    assert_eq "$output" $'ON\nOFF\n'
+}
+
+test_memory_segments_and_swap_accounting() {
+    run_module mem <<'SCRIPT'
+g_mem_stats=(
+    [mem_total]=1000 [mem_free]=200 [mem_available]=400
+    [mem_buffers]=30 [mem_cached_raw]=300 [mem_shared]=50
+    [mem_sreclaimable]=40 [zfs_arc_size]=150
+    [mem_swap_total]=500 [mem_swap_free]=350 [mem_swap_cache]=40
+)
+mem_calculate_stats || exit 11
+printf '%s\n' "${g_mem_stats[mem_cached]} ${g_mem_stats[mem_used]} ${g_mem_stats[mem_used_without_arc]} ${g_mem_stats[mem_used_other]} ${g_mem_stats[used_percentage]} ${g_mem_stats[mem_used_swap]}"
+printf '%s\n' "$((g_mem_stats[mem_free] + g_mem_stats[zfs_arc_size] + g_mem_stats[mem_used_other] + g_mem_stats[mem_shared] + g_mem_stats[mem_buffers] + g_mem_stats[mem_cached]))"
+g_mem_stats[zfs_arc_size]=0
+g_mem_stats[mem_available]=0
+mem_calculate_stats || exit 12
+printf '%s\n' "${g_mem_stats[mem_used_without_arc]} ${g_mem_stats[mem_used_other]} ${g_mem_stats[used_percentage]} ${g_mem_stats[mem_available]}"
+g_mem_stats[zfs_arc_size]=600
+if mem_calculate_stats; then exit 13; fi
+SCRIPT
+    [[ $output == *$'290 480 330 280 33 150\n1000\n480 430 48 0\n' ]]
+}
+
+test_config_override_names() {
+    export RESOURCE_FILE=$CORE/cfg-top-bar.rc
+    run_module network <<'SCRIPT'
+mod_init_vars
+MOD_NETWORK_init_vars
+printf 'CONFIG %s %s %s\n' "$c_rx_min_log_scale" "$c_interval" "$c_interface"
+SCRIPT
+    assert_has "$output" $'CONFIG 2 2 [ew]*\n'
+    local name
+    for name in mem cpu_bars; do
+        run_module "$name" <<SCRIPT
+mod_init_vars
+c_interval=99
+MOD_${name^^}_init_vars
+printf 'INTERVAL %s\n' "\$c_interval"
+SCRIPT
+        assert_lacks "$output" 'INTERVAL 99'
+    done
+}
+
+test_default_template_has_no_accidental_clear() {
+    export RESOURCE_FILE=$CORE/cfg-top-bar.rc
+    run_module time <<'SCRIPT'
+sleep() { :; }
+MAIN_format_template
+SCRIPT
+    assert_has "${output%$'\n'}" '{out_time}'
+    [[ $output != *$'\n\n' ]]
+}
+
+test_cpu_custom_backend_does_not_build_dzen_graphics() {
+    export CFG_BACKEND=plain
+    run_module cpu_bars <<'SCRIPT'
+mod_init_vars
+com_dzen2_draw_h_stacked_bars() { echo WRONG_BACKEND; exit 11; }
+plain_draw() { printf 'CPU %s\n' "$3"; }
+_com_module_draw_fn=plain_draw
+g_cpu_bars_previous_stats=('cpu 10 0 0 90 0 0 0 0 0 0')
+g_cpu_bars_current_stats=('cpu 20 0 0 180 0 0 0 0 0 0')
+cpu_bars_calculate_and_print_usage
+SCRIPT
+    assert_has "$output" $'CPU 10\n'
+}
+
+test_battery_hotplug_and_clear() {
+    run_module battery <<'SCRIPT'
+mod_init_vars
+c_battery_path="$TMP_DIR/batteries"
+_com_module_draw_fn=mod_draw_default
+steps=0
+com_snapshot_emit() { mod_render; }
+com_event_collect_wait() {
+    steps=$((steps + 1))
+    case "$steps" in
+        1) [[ ${g_battery_info[missing]} == 1 ]] || exit 11
+           mkdir -p "$c_battery_path/BAT0"
+           printf '75\n' > "$c_battery_path/BAT0/capacity"
+           printf 'Charging\n' > "$c_battery_path/BAT0/status" ;;
+        2) mv "$c_battery_path/BAT0" "$c_battery_path/removed" ;;
+        3) [[ ${g_battery_info[missing]} == 1 ]] || exit 12
+           echo HOTPLUG_OK
+           exit 0 ;;
+    esac
+}
+mod_collect
+exit 13
+SCRIPT
+    assert_has "$output" 'Battery:  75% [Charging]'
+    assert_has "$output" HOTPLUG_OK
+}
+
+test_disk_clicks_keep_process_alive() {
+    start_module disk_io <<'SCRIPT'
+g_disk_io_show_short_metric=1
+c_visible_metrics_short=()
+c_visible_metrics_long=()
+disk_io_draw_dzen2_log_scaled_bar() { printf -v "$1" 'history-%s' "$g_disk_io_show_short_metric"; }
+_com_module_draw_fn=mod_draw_dzen2
+com_module_draw
+while :; do com_legacy_wait .05 com_module_draw; done
+SCRIPT
+    expect_line "$proc.err" $'Executing Disk IO Plugin\n'
+    read_line "$proc.out"
+    assert_has "$line" "kill -SIGUSR1 $pid"; assert_has "$line" "kill -SIGUSR2 $pid"
+    local action mode
+    for action in USR1 USR2 USR2; do
+        case $action:$mode in USR1:*) mode=0;; USR2:0) mode=1;; *) mode=0;; esac
+        signal "$action"
+        expect_line "$proc.err" "Signal received: g_disk_io_show_short_metric=$mode"$'\n'
+        expect_file "$FIFO_FILE" "history-$mode"
+        alive
+    done
+}
+
+test_click_during_large_frame_is_redrawn_by_main_process() {
+    mkfifo "$FIFO_FILE"; open_fifo output "$FIFO_FILE"
+    start_module disk_io <<'SCRIPT'
+g_disk_io_show_short_metric=1
+calls=0
+render() {
+    local mode="$g_disk_io_show_short_metric"
+    calls=$((calls + 1))
+    printf '%s:%s:' "$BASHPID" "$mode"
+    printf '%05000d' 0
+    if ((calls == 1)); then kill -USR1 "$$"; fi
+    printf ':%s\n' "$mode"
+}
+com_legacy_publish render
+printf 'WRITER %s CALLS %s\n' "$$" "$calls"
+SCRIPT
+    expect_exit 0
+    drain "$proc.out"; local report=$reply writer zeros
+    [[ $report =~ WRITER\ ([0-9]+)\ CALLS\ 2 ]]
+    writer=${BASH_REMATCH[1]}; repeat 0 5000 zeros
+    expect_frame "$writer:1:$zeros:1"$'\n'
+    expect_frame "$writer:0:$zeros:0"$'\n'
+    assert_eq "$frames" "$writer:1:$zeros:1"$'\n'"$writer:0:$zeros:0"$'\n'
+    assert_absent "$FIFO_FILE.lock"
+}
+
+test_wait_handles_click_without_advancing_sampling_deadline() {
+    run_module disk_io <<'SCRIPT'
+g_disk_io_show_short_metric=1
+render() { printf '%s\n' "$g_disk_io_show_short_metric"; }
+# An already pending click must be serviced even before entering read.
+kill -USR1 "$$"
+start=${EPOCHREALTIME/./}
+com_legacy_wait .1 render
+elapsed=$(( ${EPOCHREALTIME/./} - start ))
+[[ "$elapsed" -ge 90000 && "$elapsed" -lt 1000000 ]] || exit 11
+[[ "$_com_legacy_redraw_pending" == 0 ]] || exit 12
+cat "$FIFO_FILE"
+SCRIPT
+    [[ $output == *$'0\n' ]]
+}
+
+test_cpu_redraw_uses_last_complete_sample() {
+    export CFG_BACKEND=plain
+    run_module cpu_bars <<'SCRIPT'
+mod_init_vars
+g_cpu_bars_previous_stats=('cpu 10 0 0 90 0 0 0 0 0 0')
+g_cpu_bars_current_stats=('cpu 20 0 0 180 0 0 0 0 0 0')
+render() { printf '%s %s\n' "$3" "$g_cpu_bars_show_total_only"; }
+_com_module_draw_fn=render
+cpu_bars_calculate_and_print_usage
+# The next sampling interval may have a new baseline but no new final sample.
+g_cpu_bars_previous_stats=('cpu 40 0 0 360 0 0 0 0 0 0')
+kill -USR1 "$$"
+com_legacy_wait .01 cpu_bars_redraw
+cat "$FIFO_FILE"
+SCRIPT
+    [[ $output == *$'10 0\n10 1\n' ]]
+}
+
+test_stream_read_preserves_partial_lines_across_clicks_and_timeouts() {
+    start_module disk_io <<'SCRIPT'
+g_disk_io_show_short_metric=1
+sample=initial
+render() { printf '%s|%s\n' "$sample" "$g_disk_io_show_short_metric"; }
+while com_legacy_read_line record render; do
+    sample="$record"
+    com_legacy_publish render
+done
+printf 'EOF\n'
+SCRIPT
+    expect_line "$proc.err" $'Executing Disk IO Plugin\n'
+    input $'complete\n'; expect_file_eq "$FIFO_FILE" $'complete|1\n'
+    input part; pause 50; signal USR1
+    expect_file_eq "$FIFO_FILE" $'complete|0\n'
+    pause 300; input $'ial\n'; expect_file_eq "$FIFO_FILE" $'partial|0\n'
+    close_channel "$proc.in"; expect_exit 0
+    drain "$proc.out"; assert_eq "$reply" $'EOF\n'
+}
+
+test_click_handlers_only_request_redraw() {
+    local name
+    for name in disk_io network nvidia cpu_bars; do
+        run_module "$name" <<'SCRIPT'
+mod_init_vars
+com_module_draw() { exit 90; }
+update() { exit 91; }
+kill -USR1 "$$"
+[[ "$_com_legacy_redraw_pending" == 1 && ! -e "$FIFO_FILE" ]] || exit 92
+SCRIPT
+    done
+}
+
+test_nvidia_idle_click_keeps_collector_and_latest_sample() {
+    stub nvidia-smi <<< 'exec cat'
+    : > "$FIFO_FILE"
+    start_module nvidia <<'SCRIPT'
+mod_init_vars
+render() { printf '%s|%s\n' "${g_nvidia_metric_values[power.draw]:-none}" "$g_nvidia_dzen2_show_short_metric"; }
+_com_module_draw_fn=render
+mod_loop
+printf 'EOF\n'
+SCRIPT
+    local sample=$'0, Mock GPU, 10, 24.15, 100, 60, 40, 10, 50, 0, 0, 100, 200\n'
+    expect_file "$FIFO_FILE" $'none|1\n'
+    input "$sample"; expect_file "$FIFO_FILE" $'24|1\n'
+    signal USR1; expect_file "$FIFO_FILE" $'24|0\n'; alive
+    input "${sample/24.15/31.25}"; expect_file "$FIFO_FILE" $'31|0\n'
+    close_channel "$proc.in"; expect_exit 1
+    drain "$proc.err"; assert_has "$reply" 'no restart'
+}
+
+test_cava_range_and_stop_all_stages() {
+    export CFG_BACKEND=plain
+    stub cava <<'SCRIPT'
+printf '1;2;\n'
+exec sleep 30
+SCRIPT
+    local name
+    for name in cava_in cava_out; do
+        run_module "$name" <<'SCRIPT'
+mod_init_vars
+[[ "$c_height" -gt 0 ]] || exit 11
+c_fn_create_file=write_config
+write_config() { : > "$1"; }
+g_shared_cava_config_file="$TMP_DIR/cava.cfg"
+g_shared_cava_fifo="$FIFO_FILE"
+_com_module_draw_fn=cat
+shared_cava_start_cava
+pids=("$g_shared_cava_source_pid" "$g_shared_cava_filter_pid" "$g_shared_cava_pid")
+shared_cava_stop_cava
+for pid in "${pids[@]}"; do
+    if kill -0 "$pid" 2>/dev/null; then exit 12; fi
+done
+[[ -z "$g_shared_cava_pid" ]] || exit 13
+printf 'g_shared_cava_ok\n'
+SCRIPT
+        assert_has "$output" g_shared_cava_ok
+    done
+}
+
+test_dependency_checks_follow_renderer() {
+    ln -s "$TEST_BASH" "$TMP_DIR/bin/bash"
+    ln -s "$(command -v cat)" "$TMP_DIR/bin/cat"
+    # Limit only the child PATH; the test runner keeps its own tools available.
+    cat > "$RESOURCE_FILE" <<'CONFIG'
+CFG_BACKEND=plain
+MOD_XTITLE_draw_plain() { printf "custom\n"; }
+CONFIG
+    local saved=$PATH
+    export PATH=$TMP_DIR/bin
+    run_module xtitle <<'SCRIPT'
+MOD_NAME=MOD_XTITLE
+mod_loop() { com_module_draw title; exit 0; }
+com_module_run
+SCRIPT
+    assert_has "$output" custom
+    run_module xkbd <<'SCRIPT'
+g_xkbd_metrics=([layout]=English [capslock]=OFF)
+mod_draw_default
+SCRIPT
+    assert_has "$output" Eng
+    export PATH=$saved; rm "$TMP_DIR/bin/nolifebar-xtitle"; export PATH=$TMP_DIR/bin
+    run_module xworkspaces <<'SCRIPT'
+mod_init_vars
+mod_draw_default
+SCRIPT
+    export PATH=$saved
+}
+
+run_tests

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+source "${BASH_SOURCE[0]%/*}/testlib.bash"
+
+# One failure scenario, three triggers. The healthy module must keep rendering.
+exercise_failure() {
+    export AUDIT_DIR=$TMP_DIR AUDIT_FAILURE=$1
+    local config=$TMP_DIR/${TMP_DIR##*/}.rc
+    runtime_dir=/tmp/nolifebar--${config##*/}
+    cat > "$config" <<'CONFIG'
+CFG_MODULES=(probe healthy)
+CFG_STATUS_BAR_CMD=("$AUDIT_DIR/backend")
+MAIN_format_template() { printf '[{out_probe}|{out_healthy}]\n'; }
+CONFIG
+    cat > "$TMP_DIR/mod_probe" <<'SCRIPT'
+#!/usr/bin/env bash
+printf '%s\n' "$$" >> "$AUDIT_DIR/module-pids"
+if [[ "$AUDIT_FAILURE" == missing_dependency ]]; then
+    source "$MODULE_CORE_DIR/functions"
+    com_util_check_dependencies "__nolifebar_missing_${AUDIT_DIR##*/}"
+fi
+if [[ "$AUDIT_FAILURE" == event_worker ]]; then
+    source "$MODULE_CORE_DIR/functions"
+    mod_collect() {
+        printf '%s\n' "$BASHPID" >> "$AUDIT_DIR/collector-pids"
+        exec sleep 300
+    }
+    mod_render() {
+        printf '%s\n' "$BASHPID" > "$AUDIT_DIR/worker-pid"
+        printf 'stale\n'
+    }
+    com_event_run
+fi
+sleep 300 &
+printf '%s\n' "$!" >> "$AUDIT_DIR/collector-pids"
+printf 'stale\n' > "$FIFO_FILE"
+printf 'interrupted-record' > "$FIFO_FILE"
+wait
+SCRIPT
+    cat > "$TMP_DIR/mod_healthy" <<'SCRIPT'
+#!/usr/bin/env bash
+printf '%s\n' "$$" > "$AUDIT_DIR/healthy-pid"
+printf 'alive\n' > "$FIFO_FILE"
+exec sleep 300
+SCRIPT
+    cat > "$TMP_DIR/backend" <<'SCRIPT'
+#!/usr/bin/env bash
+printf '%s\n' "$$" > "$AUDIT_DIR/backend-pid"
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$AUDIT_DIR/frames"
+done
+SCRIPT
+    chmod +x "$TMP_DIR/mod_probe" "$TMP_DIR/mod_healthy" "$TMP_DIR/backend"
+    start_shell <<SCRIPT
+exec "\$TEST_BASH" "\$TEST_ROOT/bin/nolifebar-start" "$config" > "\$TMP_DIR/log" 2>&1
+SCRIPT
+    if [[ $1 == missing_dependency ]]; then
+        expect_file "$TMP_DIR/log" 'Missing executables:'
+    else
+        expect_file "$TMP_DIR/frames" $'[stale|alive]\n'
+        if [[ $1 == event_worker ]]; then signal KILL "$(<"$TMP_DIR/worker-pid")"
+        else signal USR2 "$(<"$TMP_DIR/module-pids")"; fi
+    fi
+    expect_file "$TMP_DIR/log" 'module stopped'
+    await file_ends "$TMP_DIR/frames" $'[|alive]\n'
+    pause 1300 # Longer than the old restart delay.
+    local -a modules collectors=() tracked
+    mapfile -t modules < "$TMP_DIR/module-pids"
+    assert_eq "${#modules[@]}" 1
+    assert_fails process_running "${modules[0]}"
+    if [[ -f $TMP_DIR/collector-pids ]]; then mapfile -t collectors < "$TMP_DIR/collector-pids"; fi
+    local child
+    for child in "${collectors[@]}"; do await process_stopped "$child"; done
+    local healthy=$(<"$TMP_DIR/healthy-pid") backend=$(<"$TMP_DIR/backend-pid")
+    process_running "$healthy"; alive
+    stop
+    tracked=("${modules[@]}" "${collectors[@]}" "$healthy" "$backend")
+    for child in "${tracked[@]}"; do await process_stopped "$child"; done
+}
+test_crash_clears_without_restart_and_stops_children() { exercise_failure crash; }
+test_missing_dependency_stops_without_restart() { exercise_failure missing_dependency; }
+test_event_worker_failure_clears_without_restart() { exercise_failure event_worker; }
+
+run_tests

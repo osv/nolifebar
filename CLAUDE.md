@@ -195,7 +195,7 @@ default against the last delivered value; `c_deduplicate_data=0` disables this,
 but not coalescing.
 Output deduplication must account for displayed, partial and pending frames.
 
-Run `test/perf-module-broker.py` with and without `--snapshot` against both built
+Run `test/perf-module-broker.bash` with and without `--snapshot` against both built
 checkouts for changes to the transport. It reports ptrace restrictions explicitly.
 See README for the 2026-09-24 comparison with `22f148c`: the new steady transport
 has no process creation, temporary pipes/files, opens, dup or close operations.

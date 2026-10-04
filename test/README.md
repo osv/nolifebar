@@ -1,0 +1,97 @@
+# Tests
+
+`make test` (also `make check`) builds a test-only C helper and runs the Bash
+suites. No Python, pip, GPU, audio server or X11 session is needed. The Linux
+integration tests use `/proc`, FIFO pipe sizing and util-linux `setsid`.
+`bc` is needed for the real logarithmic-scale unit test.
+
+The helper is a `check_PROGRAMS` target: normal builds and installs do not ship
+it. `make test-06-module-broker` builds it automatically. To select one scenario:
+
+```bash
+TEST_FILTER=partial_input make test-06-module-broker
+```
+
+Each `test_*` function runs in a fresh subshell with its own temporary directory,
+config, mock-command directory and helper. The runner prints the suite filename,
+status and scenario name, and continues after failures. Statuses are green `OK`,
+yellow `SKIP` and red `FAIL`; `NO_COLOR=1` disables colors. A scenario can call
+`skip` to exit with the conventional skip status 77. Failed commands stop that scenario immediately;
+stderr and the launched scripts are printed on failure. The helper terminates
+and reaps test processes on success and failure, including orphaned descendants.
+Modules must still clean up their own children: assertions check this **before**
+the helper's final cleanup.
+
+## Writing a scenario
+
+```bash
+test_partial_record_survives_click() {
+    start_cached_module  # Suite-specific fixture; initial frame already checked.
+    input part
+    signal USR1
+    expect_frame "initial:1:$pid"$'\n'
+    input $'ial\n'
+    expect_frame "partial:1:$pid"$'\n'
+    alive
+}
+```
+
+Prefer explicit actions and expectations to a scenario DSL. Repeated setup
+belongs in a named Bash function; parameter tables belong in the test when they
+make the cases easier to compare. Module scripts and mock commands use quoted
+heredocs so `$BASHPID`, `$$` and module variables expand in the tested process.
+Use an unquoted heredoc only when intentionally substituting test parameters.
+
+| Operation | Meaning |
+| --- | --- |
+| `stub command <<'SCRIPT'` | Replace a hardware/external command in the fixture PATH |
+| `start_shell <<'SCRIPT'` | Start a script; expose `$proc` and the real `$pid` |
+| `start_module name <<'SCRIPT'` | Load the real module definitions, then run the supplied script |
+| `run_module name <<'SCRIPT'` | Run to successful exit; capture `$output` and `$diagnostics` |
+| `input "$data"` / `source_send "$data"` | Write to module stdin / raw broker source |
+| `send channel "$data"` / `send_nul channel "$data"` | Send exact bytes / append a NUL delimiter |
+| `signal USR1 [pid]` | Signal the current process or an explicit child |
+| `expect_frame "$frame"` | Read until the exact newline-terminated frame; append to `$frames` |
+| `expect_line channel "$line" [ms]` | Check the next complete line, preserving newlines |
+| `expect_event "$event"` / `respond "$frame"` | Read broker length-prefixed events / send NUL-delimited replies |
+| `expect_quiet channel [ms]` | Assert no readable bytes or EOF arrive during the interval |
+| `expect_exit status [process] [ms]` | Wait and verify exit code (signals use 128 + signal) |
+| `expect_file path "$text"` / `expect_file_eq` | Wait for file contents to contain / equal the value |
+| `assert_eq`, `assert_has`, `assert_lacks`, `assert_absent`, `assert_fails` | Synchronous assertions |
+| `repeat char count variable` | Build a long test payload without external tools |
+
+Channels are named `output` (fixture FIFO) and `$proc.in`, `$proc.out`,
+`$proc.err`, `$proc.source`. `open_fifo` and `close_channel` manage additional
+channels; `pipe_size output 4096` creates real backpressure. `drain channel`
+returns currently available bytes in `$reply` without waiting. Reading never
+happens implicitly: a slow-consumer test keeps the FIFO full until its explicit
+read. Test payloads are capped at 8 MiB; operations have bounded deadlines.
+
+Bash variables cannot contain NUL. Use `send_nul` to produce binary delimiters;
+the C helper also parses event lengths in bytes. The tested protocol rejects NUL
+inside line records. Text replies and frames preserve trailing newlines and UTF-8.
+
+## Coverage retained from the Python suites
+
+The five migrated suites keep all 72 original scenario names: 26 module tests,
+6 multiplexer tests, 3 launcher tests, 36 broker/integration tests and 1 complete
+NVIDIA rendering test. Their parameter loops still cover popup policies, every
+shipped module, CAVA frame/legacy renderers, source-control modes, repeated
+samples, snapshot boundaries and 500 update/click cycles. The existing functions
+and replacer suites share the same runner; unit cases are grouped by function.
+
+## Optional performance measurements
+
+```bash
+make test/io-helper
+bash test/perf-module-broker.bash --root /path/to/built/checkout
+bash test/perf-module-broker.bash --root /path/to/built/checkout --snapshot
+```
+
+This benchmark requires `strace` and ptrace permission, reports unavailable
+tracing explicitly and does not run in the ordinary CI suite. It retains the
+repeat/change/burst/slow-consumer workloads, process/FD counts, syscall totals
+and ten click-latency measurements. The driver now uses Bash/C, so compare both
+checkouts with this same driver; timing and coalescing can differ from historical
+Python-driver measurements. Initialization and shutdown are outside the measured
+interval.

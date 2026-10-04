@@ -11,6 +11,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
     # Step 1: Checkout the repository
@@ -21,8 +22,8 @@ jobs:
     - name: Restore APT Cache
       uses: awalsh128/cache-apt-pkgs-action@v1.4.3
       with:
-        packages: autoconf automake libtool pkg-config libpulse-dev libx11-dev libxft-dev libxcb1-dev libxcb-ewmh-dev libxcb-icccm4-dev
-        version: 1.1
+        packages: build-essential autoconf automake libtool pkg-config bc libpulse-dev libx11-dev libxft-dev libxcb1-dev libxcb-ewmh-dev libxcb-icccm4-dev
+        version: 1.2
 
     # Step 3: Generate the configure script
     - name: Generate configure script
@@ -36,6 +37,6 @@ jobs:
     - name: Build the project
       run: make
 
-    # Step 6: Run the tests (assuming tests are defined in your Makefile)
+    # Bash scenarios and a C helper; no Python packages or display server needed.
     - name: Run tests
-      run: make test
+      run: make check

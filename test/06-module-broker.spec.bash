@@ -1,0 +1,552 @@
+#!/usr/bin/env bash
+source "${BASH_SOURCE[0]%/*}/testlib.bash"
+
+# Shared interactive fixture: source records update the cache; clicks flip view.
+start_cached_module() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+sample=initial
+view=0
+mod_collect() { exec cat; }
+mod_on_data() { sample=$1; }
+mod_on_action() { view=$((1-view)); }
+mod_render() { printf '%s:%s:%s\n' "$sample" "$view" "$$"; }
+com_event_run
+SCRIPT
+    expect_frame "initial:0:$pid"$'\n'
+}
+
+test_partial_input_and_pending_click_before_ack() {
+    start_broker
+    source_send part; signal USR1; pause 20
+    respond; expect_event 1
+    respond $'cached\n'; expect_frame $'cached\n'
+    source_send $'ial\n'; expect_event Dpartial
+}
+test_latest_snapshot_and_click_priority_under_load() {
+    start_broker
+    local records='' i
+    for ((i=0;i<1000;i++)); do records+="$i"$'\n'; done
+    source_send "$records"; signal USR2; pause 30
+    respond; expect_event 2
+    respond; expect_event D999
+}
+test_slow_fifo_keeps_partial_frame_and_replaces_pending_frame() {
+    pipe_size output 4096; start_broker
+    local first last data value
+    repeat A 60000 first; first+=$'\n'
+    respond "$first"; pause 30
+    for value in B C; do
+        source_send "$value"$'\n'; expect_event "D$value"
+        repeat "$value" 10000 data; respond "$data"$'\n'
+    done
+    signal USR1; expect_event 1; respond
+    expect_frame "$first"; expect_frame "$data"$'\n'
+    assert_eq "$frames" "$first$data"$'\n'
+}
+test_bad_records_are_dropped_and_next_record_recovers() {
+    start_broker; respond
+    local oversized; repeat x 65537 oversized
+    send_nul "$proc.source" a
+    source_send "bad"$'\n'"$oversized"$'\ngood\n'
+    expect_event Dgood
+}
+test_snapshot_source_accepts_newlines_inside_record() {
+    start_broker --nul-source; respond
+    send_nul "$proc.source" $'a\tb\tc\nd\te\tf\n'
+    expect_event $'Da\tb\tc\nd\te\tf\n'
+}
+test_timer_wakes_without_polling_or_input() {
+    start_idle_broker --interval-ms 80; respond
+    clock_ms; local started=$clock
+    expect_event T; clock_ms; ((clock-started > 40))
+    respond; signal USR1; expect_event 1
+}
+test_eof_delivers_complete_sample_and_drops_partial_tail() {
+    start_broker
+    source_send $'complete\npartial'; close_channel "$proc.source"
+    respond; expect_event Dcomplete
+    respond $'complete\n'; expect_event E
+    drain output; assert_eq "$reply" $'complete\n'
+    respond; expect_exit 0
+}
+test_oversized_renderer_reply_fails_without_hanging() {
+    start_broker
+    local oversized; repeat x 65537 oversized
+    respond "$oversized"$'\n' || : # Broker may close stdin before all bytes arrive.
+    expect_exit 1
+}
+test_renderer_incomplete_record_is_error() {
+    start_broker; respond 'no newline'; expect_exit 1
+    drain "$proc.err"; assert_has "$reply" 'incomplete frame'
+}
+test_idle_partial_source_clicks_and_stable_processes() {
+    start_cached_module
+    children; local -a before=("${child_pids[@]}")
+    assert_eq "${#before[@]}" 2
+    input part
+    local view
+    for view in 1 0 1; do signal USR1; expect_frame "initial:$view:$pid"$'\n'; done
+    input $'ial\n'; expect_frame "partial:1:$pid"$'\n'
+    children; assert_eq "${child_pids[*]}" "${before[*]}"
+    stop; assert_children_gone "${before[@]}"
+}
+test_rapid_clicks_after_updates_do_not_depend_on_bash_traps() {
+    start_cached_module
+    local i
+    for ((i=0;i<500;i++)); do
+        input "$i"$'\n'
+        expect_line output "$i:$((i%2)):$pid"$'\n'
+        signal USR1
+        expect_line output "$i:$((1-i%2)):$pid"$'\n'
+    done
+}
+test_worker_failure_stops_collector_and_broker() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+mod_collect() { exec cat; }
+mod_on_data() { :; }
+mod_render() { printf '%s\n' "$BASHPID"; }
+com_event_run
+SCRIPT
+    read_line output; local worker=${line%$'\n'}
+    [[ $worker != "$pid" ]]
+    children; local -a before=("${child_pids[@]}")
+    signal KILL "$worker"; expect_exit 1
+    assert_children_gone "${before[@]}"
+}
+test_interrupted_read_with_complete_bytes_and_utf8() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+# Model an interrupted read that already consumed all requested bytes.
+read() {
+    builtin read "$@"
+    local result=$?
+    if [[ " $* " == *' -N '* && $result == 0 ]]; then return 138; fi
+    return "$result"
+}
+sample=initial
+mod_collect() { exec cat; }
+mod_on_data() { sample=$1; }
+mod_render() { printf '%s\n' "$sample"; }
+com_event_run
+SCRIPT
+    expect_frame $'initial\n'
+    input $'Київ 🐈\n'; expect_frame $'Київ 🐈\n'
+    signal USR1; alive
+}
+test_click_during_render_does_not_change_inflight_state() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+view=0
+mod_collect() { exec cat; }
+mod_on_data() { :; }
+mod_on_action() { view=$((1-view)); }
+mod_render() {
+    printf '%s:' "$view"
+    printf '%05000d' 0
+    if ((view == 0)); then kill -USR1 "$$"; fi
+    printf ':%s\n' "$view"
+}
+com_event_run
+SCRIPT
+    local zeros; repeat 0 5000 zeros
+    expect_frame "0:$zeros:0"$'\n'; expect_frame "1:$zeros:1"$'\n'
+    assert_eq "$frames" "0:$zeros:0"$'\n'"1:$zeros:1"$'\n'; alive
+}
+test_snapshot_roundtrip_without_code_evaluation() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+declare -A values=([empty]='' [spaces]=' a b ' [escape]=$'one\ttwo\nthree%0A' [code]='$(touch "$TMP_DIR/bad")')
+array=('' ' a ' $'b\nc')
+exec {snapshot_fd}< <(com_snapshot_emit values array)
+IFS= read -r -d '' snapshot <&$snapshot_fd
+values=([stale]=old); array=(old stale)
+com_snapshot_read "$snapshot" values array || exit 11
+[[ ${values[spaces]} == ' a b ' && ${values[empty]+set} == set && ! ${values[stale]+set} ]] || exit 12
+[[ ${values[escape]} == $'one\ttwo\nthree%0A' && ${array[2]} == $'b\nc' && ${#array[@]} == 3 ]] || exit 13
+SCRIPT
+    expect_exit 0; assert_absent "$TMP_DIR/bad"
+}
+fifo_opened_by_broker() {
+    local fd
+    for fd in /proc/"$pid"/fd/*; do
+        [[ $(readlink "$fd") != "$FIFO_FILE" ]] || return 0
+    done
+    return 1
+}
+test_time_starts_before_fifo_reader_and_keeps_handling_clicks() {
+    close_channel output
+    start_module time <<'SCRIPT'
+mod_init_vars
+_com_module_draw_fn=mod_draw_dzen2
+mod_loop
+SCRIPT
+    await fifo_opened_by_broker
+    pause 600; alive; signal USR1
+    open_fifo output "$FIFO_FILE"
+    local today; printf -v today '%(%Y-%m-%d)T' -1
+    read_line output
+    if [[ $line != *"$today"* ]]; then read_line output; fi
+    assert_has "$line" "$today"; assert_has "$line" "kill -SIGUSR1 $pid"; alive
+}
+test_time_toggle_without_waiting_for_timer() {
+    start_module time <<'SCRIPT'
+mod_init_vars
+_com_module_draw_fn=mod_draw_default
+mod_loop
+SCRIPT
+    read_line output; clock_ms; local started=$clock today
+    printf -v today '%(%Y-%m-%d)T' -1
+    signal USR1; read_line output 400; assert_has "$line" "$today"
+    clock_ms; ((clock-started < 400))
+}
+test_cava_frame_and_legacy_renderers_pause_resume() {
+    stub pactl <<< 'exit 0'
+    stub cava <<'SCRIPT'
+printf 'start\n' >> "$TMP_DIR/starts"
+echo "$BASHPID" >> "$TMP_DIR/cava-pids"
+printf '1;2;\n'
+exec sleep 30
+SCRIPT
+    local legacy renderer count source_pid
+    for legacy in frame legacy; do
+        if [[ $legacy == frame ]]; then renderer="MOD_CAVA_draw_frame_plain() { printf 'frame:%s\\n' \"\$1\"; }"
+        else renderer="MOD_CAVA_draw_plain() { while IFS= read -r line; do printf 'legacy:%s\\n' \"\$line\"; done; }"; fi
+        start_module cava_out <<SCRIPT
+$renderer
+MOD_NAME=MOD_CAVA
+mod_init_vars
+write_config() { : > "\$1"; }
+c_fn_create_file=write_config
+mod_loop
+SCRIPT
+        expect_frame "$legacy:1,2"$'\n'
+        source_pid=$(tail -n 1 "$TMP_DIR/cava-pids")
+        signal USR2; await process_gone "$source_pid"
+        count=$(wc -l < "$TMP_DIR/starts"); pause 50
+        assert_eq "$(wc -l < "$TMP_DIR/starts")" "$count"
+        signal USR2; await file_line_count "$TMP_DIR/starts" "$((count+1))"
+        stop
+        drain output
+    done
+}
+file_line_count() { [[ -f $1 ]] && [[ $(wc -l < "$1") == "$2" ]]; }
+test_source_control_reaches_enabled_line_collector() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+c_source_control=1
+mod_collect() {
+    trap ':' USR2
+    printf 'sample\n'
+    local value
+    while true; do
+        value=''
+        IFS= read -r -N 1 -u "$_com_event_wait_fd" value || :
+        [[ -z $value ]] || printf '%s\n' "$value" >> "$TMP_DIR/controls"
+    done
+}
+state=0
+mod_on_data() { :; }
+mod_on_action() { state=$((1-state)); com_event_send_source_control "$state"; }
+mod_render() { printf 'ready\n'; }
+com_event_run
+SCRIPT
+    expect_frame $'ready\n'
+    signal USR1; expect_file_eq "$TMP_DIR/controls" $'1\n'
+    signal USR1; expect_file_eq "$TMP_DIR/controls" $'1\n0\n'; alive
+}
+test_source_control_rejects_modes_without_control_channel() {
+    local mode
+    for mode in '0 snapshot' '1000 timer' '0 idle'; do
+        start_shell <<SCRIPT
+source "\$MODULE_CORE_DIR/functions"
+mod_collect() { com_event_collect_wait 30; }
+mod_on_action() { com_event_send_source_control 1; }
+mod_render() { printf 'ready\n'; }
+com_event_run $mode
+SCRIPT
+        expect_frame $'ready\n'; signal USR1
+        rpc "wait $proc 3000"; [[ $reply != 0 ]]
+        drain "$proc.err"; assert_has "$reply" 'invalid source control command or mode'
+    done
+    start_shell <<'SCRIPT'
+exec "$BROKER" --output "$FIFO_FILE" --idle --source-control
+SCRIPT
+    expect_exit 2
+    drain "$proc.err"; assert_has "$reply" 'source control requires a line collector'
+}
+test_cpu_sampler_is_separate_and_click_reuses_complete_sample() {
+    start_module cpu_bars <<'SCRIPT'
+mod_init_vars
+c_adaptive_bars=0
+c_interval=.02
+counter=0
+cpu_bars_get_cpu_stats() {
+    counter=$((counter + 1))
+    local -n result=$1
+    result=("cpu $((counter*10)) 0 0 $((counter*90)) 0 0 0 0 0 0")
+    printf '%s\n' "$BASHPID" > "$TMP_DIR/sampler-pid"
+}
+render() { printf 'cpu:%s:%s\n' "$3" "$g_cpu_bars_show_total_only"; }
+_com_module_draw_fn=render
+mod_loop
+SCRIPT
+    expect_frame $'cpu:10:0\n'
+    [[ $(<"$TMP_DIR/sampler-pid") != "$pid" ]]
+    signal USR1; expect_frame $'cpu:10:1\n'
+}
+test_network_history_is_complete_when_rendering_skips_samples() {
+    stub bc <<< 'exit 0'; stub awk <<< 'exit 0'
+    start_module network <<'SCRIPT'
+mod_init_vars
+c_interval=1
+c_history_size=5
+c_ping_interval=0
+c_monitor_ssid_enable=0
+c_check_torrent_lock_file=''
+mod_init_draw
+counter=0
+network_get_network_data() {
+    local -n r=$1 t=$2
+    counter=$((counter+1)); r=$((counter*10)); t=$((counter*20))
+}
+network_get_wireless_interface_and_signal() { return 0; }
+com_event_collect_wait() { IFS= read -r -t .01 -u "$delay_fd" unused || :; }
+exec {delay_fd}<> <(:)
+render() {
+    # Slow renderer forces coalescing, while history stays in the collector.
+    IFS= read -r -t .06 -u "$delay_fd" unused || :
+    printf 'history:%s:%s\n' "${g_network_rx_history_values[*]}" "${g_network_metric_values[rx_60]}"
+}
+_com_module_draw_fn=render
+mod_loop
+SCRIPT
+    expect_frame $'history:10 10 10 10 10:10\n'
+    signal USR1; alive
+}
+test_nvidia_selects_gpu_before_broker_coalesces_records() {
+    stub nvidia-smi <<'SCRIPT'
+[[ $1 == -i && $2 == 3 ]] || exit 13
+printf '3, GPU, 10, 24.15, 100, 60, 40, 10, 50, 0, 0, 100, 200\n'
+exec sleep 30
+SCRIPT
+    start_module nvidia <<'SCRIPT'
+mod_init_vars
+c_gpu_index=3
+render() { printf 'gpu:%s:%s\n' "${g_nvidia_metric_values[power.draw]:-none}" "$g_nvidia_dzen2_show_short_metric"; }
+_com_module_draw_fn=render
+mod_loop
+SCRIPT
+    expect_frame $'gpu:24:1\n'; signal USR1; expect_frame $'gpu:24:0\n'
+}
+test_cava_failure_does_not_restart() {
+    stub pactl <<< 'exit 0'
+    stub cava <<'SCRIPT'
+printf 'start\n' >> "$TMP_DIR/starts"; exit 9
+SCRIPT
+    start_module cava_out <<'SCRIPT'
+MOD_NAME=MOD_CAVA
+mod_init_vars
+write_config() { : > "$1"; }
+c_fn_create_file=write_config
+MOD_CAVA_draw_frame_plain() { printf '%s\n' "$1"; }
+mod_loop
+SCRIPT
+    expect_exit 1; assert_file "$TMP_DIR/starts" $'start\n'
+}
+test_collector_exit_terminates_module_without_restart() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+mod_collect() { printf 'start\n' >> "$TMP_DIR/starts"; return 17; }
+mod_on_data() { :; }
+mod_render() { :; }
+com_event_run
+SCRIPT
+    expect_exit 1; assert_file "$TMP_DIR/starts" $'start\n'
+    drain "$proc.err"; assert_has "$reply" 'no restart'
+}
+test_duplicate_data_and_replaced_pending_snapshot() {
+    start_broker; respond
+    source_send $'A\n'; expect_event DA
+    source_send $'B\nA\n'; pause 30
+    respond $'A\n'; expect_quiet "$proc.out" 50
+    signal USR1; expect_event 1; respond $'A\n'
+    expect_frame $'A\n'; pause 30
+    drain output; assert_eq "$frames$reply" $'A\n'
+}
+test_disable_deduplication_delivers_each_sample() {
+    start_broker --no-deduplicate-data; respond
+    local i
+    for i in 1 2 3; do source_send $'A\n'; expect_event DA; respond; done
+}
+test_repeated_partial_frame_cancels_obsolete_pending() {
+    pipe_size output 4096; start_broker
+    local first; repeat A 60000 first; first+=$'\n'
+    respond "$first"; pause 30
+    source_send $'B\n'; expect_event DB; respond $'B\n'; pause 30
+    source_send $'A\n'; expect_event DA; respond "$first"; pause 30
+    expect_frame "$first"; pause 30; drain output
+    assert_eq "$frames$reply" "$first"
+}
+test_dynamic_timer_can_be_disabled_in_idle_mode() {
+    start_idle_broker --idle
+    send_nul "$proc.in" T30; respond; expect_event T
+    send_nul "$proc.in" T0; respond; expect_quiet "$proc.out" 100
+    signal USR2; expect_event 2
+}
+test_snapshot_bytes_sorting_bounds_and_atomic_rejection() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+declare -A values=([z]='Київ 🐈' [a]=$' :,%\t\n\\*?' ['odd key:[]']='value')
+array=('' ' a ')
+exec {fd}< <(com_snapshot_emit values array)
+IFS= read -r -d '' snapshot <&$fd
+values=([a]=$' :,%\t\n\\*?' ['odd key:[]']='value' [z]='Київ 🐈')
+exec {fd2}< <(com_snapshot_emit values array)
+IFS= read -r -d '' same <&$fd2
+[[ $snapshot == "$same" ]] || exit 10
+values=([old]=unchanged)
+com_snapshot_read "${snapshot%?}" values array && exit 11
+[[ ${values[old]} == unchanged ]] || exit 12
+com_snapshot_read "$snapshot" values array || exit 13
+[[ ${values[z]} == 'Київ 🐈' && ${values['odd key:[]']} == value && ${array[0]+set} ]] || exit 14
+com_snapshot_read '6:values1:11:x99999:oops' values && exit 15
+com_snapshot_read '6:values1:11:x1:a6:values1:0' values && exit 16
+# The exact 65536-byte envelope includes names/counts/keys/length fields.
+values=([x]='')
+printf -v 'values[x]' '%065516d' 0
+exec {fd3}< <(com_snapshot_emit values)
+IFS= read -r -d '' boundary <&$fd3
+LC_ALL=C
+[[ ${#boundary} == 65536 ]] || exit 17
+com_snapshot_read "$boundary" values || exit 18
+values[x]+=x
+com_snapshot_emit values && exit 19
+exit 0
+SCRIPT
+    expect_exit 0 '' 5000
+}
+test_collector_wait_and_auxiliary_channels_keep_fds_stable() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+declare -A data=([counter]=0 [aux]=none)
+auxiliary() {
+    local -A aux=([value]=0)
+    while :; do
+        aux[value]=$((aux[value]+1))
+        com_snapshot_emit aux
+        com_event_collect_wait .007 || return 1
+    done
+}
+mod_collectors_init() { com_event_register_collector auxiliary; }
+mod_collect_on_aux() {
+    local -A aux
+    com_snapshot_read "$1" aux || return 1
+    data[aux]=${aux[value]}
+}
+mod_collect() {
+    while :; do
+        data[counter]=$((data[counter]+1))
+        com_snapshot_emit data
+        com_event_collect_wait .005 || return 1
+    done
+}
+mod_on_data() { com_snapshot_read "$1" data; }
+mod_render() { printf '%s:%s\n' "${data[counter]}" "${data[aux]}"; }
+com_event_run 0 snapshot
+SCRIPT
+    expect_counter 10
+    tree_fds; local before=$tree; assert_eq "$tree_count" 4
+    expect_counter 200
+    tree_fds; assert_eq "$tree" "$before"
+    assert_lacks "$line" ':none'
+}
+expect_counter() {
+    local deadline=$(( ${EPOCHREALTIME/./} + 3000000 ))
+    while :; do
+        read_line output
+        [[ $line != "$1:"* ]] || break
+        (( ${EPOCHREALTIME/./} < deadline )) || { fail "missing counter $1"; return 1; }
+    done
+}
+test_keyboard_only_publishes_complete_blocks() {
+    stub nolifebar-kbd <<< 'exec cat'
+    start_module xkbd <<'SCRIPT'
+mod_init_vars
+_com_module_draw_fn=mod_draw_default
+mod_loop
+SCRIPT
+    input $'Layout: English\nCaps Lock: OFF\n'; expect_quiet output 50
+    input $'Num Lock: OFF\n\n'; expect_frame $'Eng\n'
+    input $'Layout: Українська\nCaps Lock: ON\nNum Lock: OFF\n\n'; expect_frame $'Укр Caps Lock \n'
+}
+test_openvpn_five_blinks_and_timer_stops() {
+    stub systemctl <<< 'echo active'; stub journalctl <<< 'exec cat'
+    start_module openvpn <<'SCRIPT'
+mod_init_vars
+c_services=(office)
+render() { printf 'blink:%s\n' "${g_openvpn_blink_steps:-0}"; }
+_com_module_draw_fn=render
+mod_loop
+SCRIPT
+    local i
+    for ((i=9;i>=0;i--)); do expect_line output "blink:$i"$'\n'; done
+    expect_quiet output 300
+}
+test_auxiliary_wait_survives_source_stdin_redirection() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+declare -A data=([value]=0)
+auxiliary() {
+    local -A auxiliary_data=([value]=0)
+    while IFS= read -r line; do
+        com_event_collect_wait .01 || return 1
+        auxiliary_data[value]=$line
+        com_snapshot_emit auxiliary_data
+    done < <(printf '1\n2\n'; exec sleep 30)
+}
+mod_collectors_init() { com_event_register_collector auxiliary; }
+mod_collect_on_aux() {
+    local -A auxiliary_data
+    com_snapshot_read "$1" auxiliary_data || return 1
+    data[value]=${auxiliary_data[value]}
+}
+mod_collect() {
+    while :; do
+        com_event_collect_wait .01 || return 1
+        com_snapshot_emit data
+    done
+}
+mod_on_data() { com_snapshot_read "$1" data; }
+mod_render() { printf 'aux:%s\n' "${data[value]}"; }
+com_event_run 0 snapshot
+SCRIPT
+    expect_frame $'aux:2\n'; alive
+}
+test_workspaces_keep_unfinished_block_private() {
+    stub nolifebar-xworkspaces <<< 'exec cat'
+    start_module xworkspaces <<'SCRIPT'
+mod_init_vars
+render() { printf 'ws:%s\n' "${g_xworkspaces_names[*]}"; }
+_com_module_draw_fn=render
+mod_loop
+SCRIPT
+    expect_frame $'ws:\n'
+    input $'0 A - 1 First workspace\n'; expect_quiet output 30
+    input $'1 - U 2 Second workspace\n\n'; expect_frame $'ws:First workspace Second workspace\n'
+}
+test_auxiliary_eof_stops_module_and_all_children() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+auxiliary() { com_event_collect_wait .05; }
+mod_collectors_init() { com_event_register_collector auxiliary; }
+mod_collect() { while :; do com_event_collect_wait .01 || return 1; done; }
+mod_render() { :; }
+com_event_run 0 snapshot
+SCRIPT
+    expect_exit 1
+    drain "$proc.err"; assert_has "$reply" 'auxiliary collector ended; no restart'
+}
+
+run_tests
