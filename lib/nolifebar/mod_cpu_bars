@@ -2,11 +2,11 @@
 
 set -e
 
-printf "Executing CPU Bars Plugin\n" >&2
-
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
+
+com_log_info "Executing CPU Bars Plugin"
 
 mod_init_vars() {
     c_interval=1
@@ -67,7 +67,7 @@ mod_draw_dzen2() {
 }
 
 cpu_bars_toggle_cpu_view() {
-  echo "Signal received: g_cpu_bars_show_total_only=${g_cpu_bars_show_total_only}" >&2
+  com_log_info "Signal received: g_cpu_bars_show_total_only=${g_cpu_bars_show_total_only}"
   g_cpu_bars_show_total_only=$((g_cpu_bars_show_total_only ? 0 : 1))
   com_legacy_request_redraw
 }
@@ -107,7 +107,7 @@ cpu_bars_popup_action() {
             # Refresh even when notification delivery fails.
             return 0
             ;;
-        *) printf 'Unknown popup command: %s\n' "$1" >&2; return 1 ;;
+        *) com_log_error "Unknown popup command: $1"; return 1 ;;
     esac
 }
 

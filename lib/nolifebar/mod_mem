@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
-printf "Executing Memory Plugin\n" >&2
-
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 source "$MODULE_CORE_DIR/functions"
+
+com_log_info "Executing Memory Plugin"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 
 # Declare the associative array memstat

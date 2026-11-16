@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 
-printf "Executing CAVA Input Plugin\n" >&2
-
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
+
+com_log_info "Executing CAVA Input Plugin"
 
 com_util_check_dependencies cava
 
@@ -65,11 +65,11 @@ noise_reduction = 15
 
 EOF
 
-    printf "Cava is configured with
-. FPS: %15i
-. Bars: %14i
-. Sensitivity: %7i
-. Source: %s\n" "$c_framerate" "$c_bars" "$c_sensitivity" "$default_source"
+    com_log_info "Cava is configured with:"
+    com_log_info "FPS: $c_framerate"
+    com_log_info "Bars: $c_bars"
+    com_log_info "Sensitivity: $c_sensitivity"
+    com_log_info "Source: $default_source"
 }
 
 mod_loop() {

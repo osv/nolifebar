@@ -124,6 +124,7 @@ launcher exports, Bash special variables, metric keys and units unchanged.
 | `com_event_run`, `com_event_set_timer`, `com_event_send_source_control`, `com_event_collect_wait`, `com_event_register_collector` | Event transport, timers and collectors |
 | `com_snapshot_emit`, `com_snapshot_read` | Structured snapshots |
 | `com_util_*`, `com_dzen2_draw_*`, `com_x11_*` | Utilities, drawing and X11 helpers |
+| `com_log_info`, `com_log_error` | Module diagnostics to stderr; `[ERROR]`-prefixed lines are highlighted by the launcher |
 | `shared_cava_*` | Shared CAVA helpers, including frame and stream renderer selection |
 | `com_legacy_*` | Legacy external-module transport helpers |
 | `c_interval`, `c_visible_metrics_short`, `c_fn_create_file` | Module settings |
@@ -180,7 +181,9 @@ helpers already meet them:
 All 15 shipped modules use the event API. Renderers print complete frames to
 stdout, never to a FIFO or a result variable (CAVA's explicitly supported legacy
 stream adapter is the exception to the frame callback shape). Diagnostics go to
-stderr. Preserve config/backend precedence and init hooks when changing this.
+stderr through `com_log_info`/`com_log_error`: plain stderr lines are info,
+`[ERROR] `-prefixed lines are errors and the launcher highlights them. Preserve
+config/backend precedence and init hooks when changing this.
 
 Use `com_event_collect_wait seconds` in snapshot collectors and `com_event_set_timer ms` in
 worker event hooks (`0` disables). `com_event_run 0 idle` is for static clickable

@@ -46,11 +46,11 @@ shared_cava_exec_cava() {
 }
 
 shared_cava_start_cava() {
-    echo "Starting Cava." >&2
+    com_log_info "Starting Cava."
     # Delimit any interrupted sample from a previous explicit stop/start.
     if [[ ${g_shared_cava_event_source:-0} == 1 ]]; then printf '\n'; fi
 
-    "$c_fn_create_file" "$g_shared_cava_config_file" >&2 || return $? # Create config file for cava
+    "$c_fn_create_file" "$g_shared_cava_config_file" >&2 || return $? # Create config file for cava; the redirect keeps any config chatter off the data channel
 
     if [[ ${g_shared_cava_frame_mode:-0} == 1 ]]; then
         shared_cava_exec_cava &
@@ -88,7 +88,7 @@ shared_cava_stop_cava() {
         g_shared_cava_source_pid=""
         g_shared_cava_filter_pid=""
         g_shared_cava_pid=""
-        echo "Stopped Cava." >&2
+        com_log_info "Stopped Cava."
     fi
 }
 
@@ -155,7 +155,7 @@ mod_collect() {
                 [[ -z $_shared_cava_collect_command ]] || shared_cava_apply_control "$_shared_cava_collect_command" || return $?
             done
             if [[ $g_shared_cava_pid == "$_shared_cava_collect_observed_pid" ]] && ! kill -0 "$_shared_cava_collect_observed_pid" 2>/dev/null; then
-                echo "CAVA worker exited ($_shared_cava_collect_status); no restart" >&2
+                com_log_error "CAVA worker exited ($_shared_cava_collect_status); no restart"
                 return 1
             fi
         else

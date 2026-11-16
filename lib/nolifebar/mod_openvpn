@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 
-printf "Executing OpenVPN Plugin\n" >&2
-
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
+
+com_log_info "Executing OpenVPN Plugin"
 
 com_util_check_dependencies systemctl journalctl
 
@@ -72,7 +72,7 @@ mod_on_tick() {
 mod_render() { if ((${#g_openvpn_services_status[@]})); then com_module_draw; fi; }
 mod_loop() {
     if ((${#c_services[@]} == 0)); then
-        echo 'No OpenVPN services configured; set c_services to enable monitoring' >&2
+        com_log_info 'No OpenVPN services configured; set c_services to enable monitoring'
         return 1
     fi
     com_event_run 0 snapshot

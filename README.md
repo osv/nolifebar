@@ -53,6 +53,7 @@ frame and stream renderers.
 | `com_util_apply_dictionary_value_format`, `com_util_update_threshold`, `com_util_extract_param_value` | Format metrics, evaluate thresholds and extract options |
 | `com_util_create_log_scale`, `com_util_find_scale_point`, `com_util_ceil_division`, `com_util_bytes_to_gigabytes_rounded`, `com_util_cpu_get_adaptive_bar_params` | Numeric and chart helpers |
 | `com_dzen2_draw_*`, `com_x11_*` | Drawing and X11 helpers |
+| `com_log_info`, `com_log_error` | Diagnostics to stderr; `com_log_error` prefixes `[ERROR] ` for launcher highlighting |
 | `shared_cava_*` | Shared CAVA configuration, process control and renderer selection |
 | `com_legacy_publish`, `com_legacy_wait`, `com_legacy_read_line`, `com_legacy_request_redraw`, `com_legacy_read_sleep`, `com_legacy_sleep_forever` | Legacy external-module transport helpers; use the event API for new modules |
 

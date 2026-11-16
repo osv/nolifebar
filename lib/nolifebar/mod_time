@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
-printf "Executing Time Plugin\n" >&2
-
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 source "$MODULE_CORE_DIR/functions"
+
+com_log_info "Executing Time Plugin"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 
 declare -A c_popup_cities=()
@@ -57,7 +57,7 @@ time_popup_render() {
 
 time_handle_toggle_short() {
     g_time_show_short=$((g_time_show_short ? 0 : 1))
-    printf "Signal received: g_time_show_short=%s\n" "${g_time_show_short}"
+    com_log_info "Signal received: g_time_show_short=${g_time_show_short}"
 }
 
 trap 'time_handle_toggle_short' SIGUSR1
@@ -66,7 +66,7 @@ trap 'time_show_popup&' SIGUSR2
 g_time_phase=0
 mod_on_action() {
     if [[ $1 == 1 ]]; then
-        time_handle_toggle_short >&2
+        time_handle_toggle_short
         g_time_phase=0
     else
         time_show_popup </dev/null >&2 &

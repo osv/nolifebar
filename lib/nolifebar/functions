@@ -46,6 +46,11 @@ com_util_generate_color_variables() {
 }
 com_util_generate_color_variables
 
+# Diagnostics go to stderr; stdout is the frame channel. The launcher renders
+# plain stderr lines as info and lines prefixed with [ERROR] as errors.
+com_log_info() { printf '%s\n' "$*" >&2; }
+com_log_error() { printf '%s\n' "[ERROR] $*" >&2; }
+
 
 com_util_check_dependencies() {
     local _com_util_check_dependencies_dep
@@ -60,8 +65,7 @@ com_util_check_dependencies() {
 
     # If there are missing dependencies, print them and exit
     if [ ${#_com_util_check_dependencies_missing_dependencies[@]} -ne 0 ]; then
-        echo >&2 "Missing executables: ${_com_util_check_dependencies_missing_dependencies[@]}"
-        echo >&2 "Exiting"
+        com_log_error "Missing executables: ${_com_util_check_dependencies_missing_dependencies[*]}"
         exit 1
     fi
 }
@@ -90,7 +94,7 @@ com_module_run() {
     done
 
     if declare -F shared_cava_select_renderer >/dev/null; then
-        shared_cava_select_renderer || { echo "No CAVA renderer for $CFG_BACKEND" >&2; exit 1; }
+        shared_cava_select_renderer || { com_log_error "No CAVA renderer for $CFG_BACKEND"; exit 1; }
     elif declare -f "${MOD_NAME}_draw_${CFG_BACKEND}" > /dev/null; then
         _com_module_draw_fn="${MOD_NAME}_draw_${CFG_BACKEND}"
     elif declare -f "${MOD_NAME}_draw" > /dev/null; then
@@ -100,18 +104,16 @@ com_module_run() {
     elif declare -f "mod_draw_default" > /dev/null; then
         _com_module_draw_fn="mod_draw_default"
     else
-        echo "CFG_BACKEND=${CFG_BACKEND}, but no draw function: ${MOD_NAME}_draw_${CFG_BACKEND}, ${MOD_NAME}_draw
-(or mod_draw_${CFG_BACKEND}, mod_draw_default in this module)
-Exiting" >&2
+        com_log_error "CFG_BACKEND=${CFG_BACKEND}, but no draw function: ${MOD_NAME}_draw_${CFG_BACKEND}, ${MOD_NAME}_draw (or mod_draw_${CFG_BACKEND}, mod_draw_default in this module); exiting"
         exit 1
     fi
 
     if declare -f "mod_loop" > /dev/null; then
         "mod_loop"
-        echo "Unexpected mod_loop() exit. Terminated." >&2
+        com_log_error "Unexpected mod_loop() exit. Terminated."
         exit 1
     else
-        echo "function mod_loop() is not declared" >&2
+        com_log_error "function mod_loop() is not declared"
     fi
 }
 
@@ -377,7 +379,7 @@ com_util_cpu_get_adaptive_bar_params() {
             -pcore_ecore_padding) _com_util_cpu_get_adaptive_bar_params_pcore_ecore_padding="$2"; shift 2;;
             -freq_threshold) _com_util_cpu_get_adaptive_bar_params_freq_threshold="$2"; shift 2;;
             *)
-                echo "com_util_cpu_get_adaptive_bar_params(): Unknown option: $1" 1>&2
+                com_log_error "com_util_cpu_get_adaptive_bar_params(): Unknown option: $1"
                 return 1
                 ;;
         esac
@@ -483,7 +485,7 @@ com_x11_get_mouse_position() {
 
     # Ensure xdotool is installed
     if ! command -v xdotool &>/dev/null; then
-        echo "Error: xdotool is not installed." >&2
+        com_log_error "xdotool is not installed."
         return 1
     fi
 
@@ -513,7 +515,7 @@ com_x11_get_good_tooltip_position() {
     local _com_x11_get_good_tooltip_position_ypos
     com_x11_get_mouse_position _com_x11_get_good_tooltip_position_xpos _com_x11_get_good_tooltip_position_ypos
     if ! command -v xdpyinfo &>/dev/null; then
-        printf "Error: xdpyinfo is not installed." >&2
+        com_log_error "xdpyinfo is not installed."
         return 1
     fi
 
@@ -565,7 +567,7 @@ com_dzen2_draw_stacked_bar() {
             -bg) _com_dzen2_draw_stacked_bar_bg="$2"; shift 2;;
             -draw_outline) _com_dzen2_draw_stacked_bar_draw_outline="yes"; shift 1;;
             *)
-                echo "com_dzen2_draw_stacked_bar(): Unknown option: $1" 1>&2
+                com_log_error "com_dzen2_draw_stacked_bar(): Unknown option: $1"
                 exit 1
                 ;;
         esac
@@ -651,7 +653,7 @@ com_dzen2_draw_h_stacked_bars() {
             -text_fg) _com_dzen2_draw_h_stacked_bars_text_fg="$2"; shift 2;;
             -text_fn) _com_dzen2_draw_h_stacked_bars_text_fn="$2"; shift 2;;
             *)
-                echo "com_dzen2_draw_h_stacked_bars(): Unknown option: $1" 1>&2
+                com_log_error "com_dzen2_draw_h_stacked_bars(): Unknown option: $1"
                 exit 1
                 ;;
         esac
@@ -811,7 +813,7 @@ com_dzen2_draw_centered_bars() {
             -text_fg) _com_dzen2_draw_centered_bars_text_fg="$2"; shift 2;;
             -text_fn) _com_dzen2_draw_centered_bars_text_fn="$2"; shift 2;;
             *)
-                echo "com_dzen2_draw_centered_bars(): Unknown option: $1" 1>&2
+                com_log_error "com_dzen2_draw_centered_bars(): Unknown option: $1"
                 exit 1
                 ;;
         esac

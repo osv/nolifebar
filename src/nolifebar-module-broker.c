@@ -58,6 +58,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+/* All broker diagnostics are genuine errors; [ERROR] lets the launcher
+ * highlight them. */
+#define BROKER_LOG_ERROR(fmt, ...) \
+    fprintf(stderr, "[ERROR] module-broker: " fmt, ##__VA_ARGS__)
 #include <unistd.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
@@ -219,7 +224,7 @@ static int read_records(int fd, struct record *partial, struct record *latest,
                     if (!source_control_enabled || partial->len != WORKER_COMMAND_BYTES ||
                         (partial->data[1] != SOURCE_CONTROL_USER_VALUE_0 &&
                          partial->data[1] != SOURCE_CONTROL_USER_VALUE_1)) {
-                        fprintf(stderr, "module-broker: invalid source control command or mode\n");
+                        BROKER_LOG_ERROR("invalid source control command or mode\n");
                         return RECORD_READ_ERROR;
                     }
                     requested_source_control = partial->data[1];
@@ -241,7 +246,7 @@ static int read_records(int fd, struct record *partial, struct record *latest,
             if ((!c && delimiter != SOURCE_DELIMITER_NUL) ||
                 partial->len == MAX_RECORD_BYTES +
                                 (fd == STDIN_FILENO ? WORKER_REPLY_PREFIX_BYTES : 0)) {
-                fprintf(stderr, "module-broker: invalid or oversized record dropped\n");
+                BROKER_LOG_ERROR("invalid or oversized record dropped\n");
                 partial->len = 0; partial->discard = 1;
                 if (fd == STDIN_FILENO) return RECORD_READ_ERROR;
             } else partial->data[partial->len++] = (char)c;
@@ -254,7 +259,7 @@ static int number(const char *text) {
     errno = 0;
     long value = strtol(text, &end, 10);
     if (errno || !*text || *end || value < 0 || value > INT_MAX) {
-        fprintf(stderr, "module-broker: invalid number: %s\n", text);
+        BROKER_LOG_ERROR("invalid number: %s\n", text);
         exit(INVALID_ARGUMENT_EXIT_STATUS);
     }
     return (int)value;
@@ -321,7 +326,7 @@ int main(int argc, char **argv) {
         else if (i + 1 < argc && !strcmp(argv[i], "--interval-ms")) interval = number(argv[++i]);
         else if (i + 1 < argc && !strcmp(argv[i], "--output")) output = argv[++i];
         else {
-            fprintf(stderr, "module-broker: invalid argument\n");
+            BROKER_LOG_ERROR("invalid argument\n");
             return INVALID_ARGUMENT_EXIT_STATUS;
         }
     }
@@ -332,7 +337,7 @@ int main(int argc, char **argv) {
     if (source_control_enabled &&
         (source < FIRST_APPLICATION_FD || wait_fd < FIRST_APPLICATION_FD ||
          source_pid <= 0 || delimiter != SOURCE_DELIMITER_NEWLINE || idle)) {
-        fprintf(stderr, "module-broker: source control requires a line collector and wait channel\n");
+        BROKER_LOG_ERROR("source control requires a line collector and wait channel\n");
         return INVALID_ARGUMENT_EXIT_STATUS;
     }
     if (delimiter == SOURCE_DELIMITER_NUL && wait_fd >= 0) controlled_source = source;
@@ -407,11 +412,11 @@ int main(int argc, char **argv) {
             pid_t child;
             while ((child = waitpid(-1, &status, WNOHANG)) > 0) {
                 if (child == worker_pid && !ending) {
-                    fprintf(stderr, "module-broker: Bash worker exited; module stopped\n");
+                    BROKER_LOG_ERROR("Bash worker exited; module stopped\n");
                     return EXIT_FAILURE;
                 }
                 if (child == source_pid && (!WIFEXITED(status) || WEXITSTATUS(status)))
-                    fprintf(stderr, "module-broker: collector exited with status %d; no restart\n",
+                    BROKER_LOG_ERROR("collector exited with status %d; no restart\n",
                             WIFEXITED(status) ? WEXITSTATUS(status) :
                                                 SIGNAL_EXIT_STATUS_BASE + WTERMSIG(status));
             }
@@ -421,7 +426,7 @@ int main(int argc, char **argv) {
              * and an output frame not yet started. */
             if (!frame.len || (frame.data[0] != WORKER_REPLY_FRAME &&
                                frame.data[0] != WORKER_REPLY_DISCARD)) {
-                fprintf(stderr, "module-broker: invalid callback reply\n");
+                BROKER_LOG_ERROR("invalid callback reply\n");
                 return EXIT_FAILURE;
             }
             if (frame.data[0] == WORKER_REPLY_DISCARD) {
@@ -434,7 +439,7 @@ int main(int argc, char **argv) {
             memmove(frame.data, frame.data + 1, frame.len);
             /* Each frame contains zero or more complete newline records. */
             if (frame.len && frame.data[frame.len - 1] != SOURCE_DELIMITER_NEWLINE) {
-                fprintf(stderr, "module-broker: renderer returned an incomplete frame\n");
+                BROKER_LOG_ERROR("renderer returned an incomplete frame\n");
                 return EXIT_FAILURE;
             }
             if (frame.len) {
@@ -582,7 +587,7 @@ int main(int argc, char **argv) {
             if (reply.discard) return EXIT_FAILURE;
             if (reply_eof) {
                 if (worker_pid && !ending)
-                    fprintf(stderr, "module-broker: Bash worker output closed unexpectedly\n");
+                    BROKER_LOG_ERROR("Bash worker output closed unexpectedly\n");
                 break;
             }
         }
@@ -634,7 +639,7 @@ int main(int argc, char **argv) {
                 if (requested_wait >= 0) a->deadline = milliseconds() + requested_wait;
                 controlled_source = saved_source; requested_wait = saved_wait;
                 if (a->eof) {
-                    fprintf(stderr, "module-broker: auxiliary collector ended; no restart\n");
+                    BROKER_LOG_ERROR("auxiliary collector ended; no restart\n");
                     return EXIT_FAILURE;
                 }
             }

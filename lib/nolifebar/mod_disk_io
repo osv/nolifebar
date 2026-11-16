@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
-printf "Executing Disk IO Plugin\n" >&2
-
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 source "$MODULE_CORE_DIR/functions"
+
+com_log_info "Executing Disk IO Plugin"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 
 declare -A c_metric_alert_treshold
@@ -64,7 +64,7 @@ mod_init_draw() {
     done
 
     g_disk_io_log_scale_max_value=$(((c_chart_height / 2) - c_chart_stack_padding))
-    printf "Log scale: %s points\n" "$g_disk_io_log_scale_max_value"
+    com_log_info "Log scale: $g_disk_io_log_scale_max_value points"
     g_disk_io_rx_scales=()
     com_util_create_log_scale g_disk_io_rx_scales "$c_rx_min_log_scale" "$c_rx_max_log_scale" "$g_disk_io_log_scale_max_value"
     g_disk_io_tx_scales=()
@@ -72,7 +72,7 @@ mod_init_draw() {
 
     # Get hardware sector size (in bytes) from sysfs for the device
     read -r g_disk_io_hw_sector_size < /sys/block/"$c_device"/queue/hw_sector_size
-    printf "Using disk for TX RX: %s\n" "$c_device"
+    com_log_info "Using disk for TX RX: $c_device"
 }
 
 mod_draw_default() {
@@ -146,7 +146,7 @@ mod_draw_dzen2() {
 
 disk_io_toggle_short_metric() {
     g_disk_io_show_short_metric=$((g_disk_io_show_short_metric ? 0 : 1))
-    printf "Signal received: g_disk_io_show_short_metric=%s\n" "$g_disk_io_show_short_metric" >&2
+    com_log_info "Signal received: g_disk_io_show_short_metric=$g_disk_io_show_short_metric"
     com_legacy_request_redraw
 }
 

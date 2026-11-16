@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 
-printf "Executing XTitle Plugin\n" >&2
-
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
+
+com_log_info "Executing XTitle Plugin"
 
 com_util_check_dependencies nolifebar-xtitle
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 
-printf "Executing UA Alerts Plugin, Left button click - open Ukrain alert map\n" >&2
-
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 source "$MODULE_CORE_DIR/functions"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
+
+com_log_info "Executing UA Alerts Plugin, Left button click - open Ukrain alert map"
 
 
 
@@ -39,22 +39,22 @@ ua_alerts_fetch_and_display_xpm_image() {
     mkdir -p "$temp_dir"
 
     # Fetch webpage content
-    echo "Fetching webpage content..." >&2
+    com_log_info "Fetching webpage content..."
     local page_content
     page_content=$(curl -s "$url")
 
     if [[ -z "$page_content" ]]; then
-        echo "Error: Failed to retrieve webpage content." >&2
+        com_log_error "Failed to retrieve webpage content."
         return 1
     fi
 
     # Extract image URL using grep and sed
-    echo "Parsing image URL..." >&2
+    com_log_info "Parsing image URL..."
     local img_line
     img_line=$(echo "$page_content" | grep -oE 'tgme_widget_message_photo_wrap[^>]+')
 
     if [[ -z "$img_line" ]]; then
-        echo "Error: No image elements found on the page." >&2
+        com_log_error "No image elements found on the page."
         return 1
     fi
 
@@ -63,43 +63,43 @@ ua_alerts_fetch_and_display_xpm_image() {
     img_url=$(echo "$img_line" | tail -n 1 | sed -E "s/.*background-image:url\('([^']+)'\).*/\1/")
 
     if [[ -z "$img_url" ]]; then
-        echo "Error: Failed to extract the image URL." >&2
+        com_log_error "Failed to extract the image URL."
         return 1
     fi
 
-    echo "Image URL found: $img_url" >&2
+    com_log_info "Image URL found: $img_url"
 
     # Download the image
     local original_image="$temp_dir/alert.jpg"
-    echo "Downloading image..." >&2
+    com_log_info "Downloading image..."
     curl -s -o "$original_image" "$img_url"
 
     if [[ ! -f "$original_image" ]]; then
-        echo "Error: Failed to download image." >&2
+        com_log_error "Failed to download image."
         return 1
     fi
 
-    echo "Image downloaded to $original_image" >&2
+    com_log_info "Image downloaded to $original_image"
 
     # Resize the image
     local resized_image="$temp_dir/resized_$(basename "$original_image")"
-    echo "Resizing image to max ${max_width}px width and ${max_height}px height..." >&2
+    com_log_info "Resizing image to max ${max_width}px width and ${max_height}px height..."
     convert "$original_image" -resize "x${max_height}>" "$resized_image"
 
     if [[ ! -f "$resized_image" ]]; then
-        echo "Error: Failed to resize image." >&2
+        com_log_error "Failed to resize image."
         return 1
     fi
 
-    echo "Image resized to $resized_image" >&2
+    com_log_info "Image resized to $resized_image"
 
     # Convert the image to XPM format
     xpm_image="$temp_dir/$(basename "${resized_image%.*}").xpm"
-    echo "Converting image to XPM format..." >&2
+    com_log_info "Converting image to XPM format..."
     convert "$resized_image" "$xpm_image"
 
     if [[ ! -f "$xpm_image" ]]; then
-        echo "Error: Failed to convert image to XPM format." >&2
+        com_log_error "Failed to convert image to XPM format."
         return 1
     fi
 

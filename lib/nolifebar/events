@@ -83,14 +83,14 @@ _com_event_dispatch() {
     local _com_event_dispatch_length _com_event_dispatch_event=''
     while true; do
         if ! _com_event_read_bytes _com_event_dispatch_length "$EVENT_LENGTH_DIGITS"; then
-            echo 'Module event broker closed unexpectedly' >&2
+            com_log_error 'Module event broker closed unexpectedly'
             return 1
         fi
         if [[ ! $_com_event_dispatch_length =~ ^[0-9]+$ ]] ||
            ((${#_com_event_dispatch_length} != EVENT_LENGTH_DIGITS)) ||
            ((10#$_com_event_dispatch_length < 1 ||
              10#$_com_event_dispatch_length > MAX_RECORD_BYTES + EVENT_TYPE_BYTES)); then
-            echo 'Invalid module event length' >&2
+            com_log_error 'Invalid module event length'
             return 1
         fi
         _com_event_read_bytes _com_event_dispatch_event "$((10#$_com_event_dispatch_length))" || return 1
@@ -101,9 +101,9 @@ _com_event_dispatch() {
             "$BROKER_EVENT_TICK") mod_on_tick || return $? ;;
             "$BROKER_EVENT_EOF")
                 printf '%s\0' "$WORKER_REPLY_FRAME"
-                echo 'Module collector ended; module stopped (no restart)' >&2
+                com_log_error 'Module collector ended; module stopped (no restart)'
                 return 1 ;;
-            *) echo 'Invalid module event' >&2; return 1 ;;
+            *) com_log_error 'Invalid module event'; return 1 ;;
         esac
         if [[ ${_com_event_discard_pending:-0} == 1 ]]; then
             printf '%s' "$WORKER_REPLY_DISCARD"
@@ -126,7 +126,7 @@ com_event_run() {
     if [[ ! $_com_event_run_interval =~ ^[0-9]{1,10}$ ]] || ((10#$_com_event_run_interval > 2147483647)) ||
        [[ $_com_event_run_mode != line && $_com_event_run_mode != snapshot && $_com_event_run_mode != timer && $_com_event_run_mode != idle ]] ||
        { [[ $_com_event_run_mode == timer ]] && ((10#$_com_event_run_interval == 0)); }; then
-        echo 'Invalid com_event_run interval or source mode' >&2
+        com_log_error 'Invalid com_event_run interval or source mode'
         return 2
     fi
     trap _com_event_collector_cleanup EXIT
@@ -316,10 +316,10 @@ com_snapshot_emit() {
         for _com_snapshot_emit_key in "${_com_snapshot_emit_keys[@]}"; do
             _com_snapshot_emit_value=${_com_snapshot_emit_ref[$_com_snapshot_emit_key]}
             _com_snapshot_emit_output+="${#_com_snapshot_emit_key}:$_com_snapshot_emit_key${#_com_snapshot_emit_value}:$_com_snapshot_emit_value"
-            ((${#_com_snapshot_emit_output}<=65536)) || { echo 'Snapshot exceeds 64 KiB' >&2; return 1; }
+            ((${#_com_snapshot_emit_output}<=65536)) || { com_log_error 'Snapshot exceeds 64 KiB'; return 1; }
         done
     done
-    ((${#_com_snapshot_emit_output}<=65536)) || { echo 'Snapshot exceeds 64 KiB' >&2; return 1; }
+    ((${#_com_snapshot_emit_output}<=65536)) || { com_log_error 'Snapshot exceeds 64 KiB'; return 1; }
     printf '%s\0' "$_com_snapshot_emit_output"
 }
 

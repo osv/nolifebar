@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 
-printf "Executing Nvidia GPU Stats Plugin\n" >&2
-
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 
 : "${TMP_DIR:=/tmp}"
+
+com_log_info "Executing Nvidia GPU Stats Plugin"
 
 com_util_check_dependencies nvidia-smi
 
@@ -107,7 +107,7 @@ mod_draw_dzen2() {
 
 nvidia_toggle_short_metric() {
     g_nvidia_dzen2_show_short_metric=$((g_nvidia_dzen2_show_short_metric ? 0 : 1))
-    printf "Signal received: g_nvidia_dzen2_show_short_metric=%s\n" "$g_nvidia_dzen2_show_short_metric" >&2
+    com_log_info "Signal received: g_nvidia_dzen2_show_short_metric=$g_nvidia_dzen2_show_short_metric"
     com_legacy_request_redraw
 }
 

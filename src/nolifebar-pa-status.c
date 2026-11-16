@@ -5,7 +5,10 @@
 #include <math.h>
 
 #define ERROR_PREFIX "[nolifebar-pa-status] "
-#define LOG_ERROR(fmt, ...) fprintf(stderr, ERROR_PREFIX fmt, ##__VA_ARGS__)
+/* Info goes to stderr as a plain line; real errors carry the [ERROR] marker
+ * the launcher highlights. */
+#define LOG_INFO(fmt, ...) fprintf(stderr, ERROR_PREFIX fmt, ##__VA_ARGS__)
+#define LOG_ERROR(fmt, ...) fprintf(stderr, "[ERROR] " ERROR_PREFIX fmt, ##__VA_ARGS__)
 
 static pa_mainloop *pa_ml;
 static pa_mainloop_api *pa_mlapi;
@@ -45,7 +48,7 @@ void server_info_callback(pa_context *c, const pa_server_info *i, void *userdata
     if (sink_name_to_monitor && strcmp(sink_name_to_monitor, "default") == 0) {
         if (strcmp(i->default_sink_name, default_sink_name) != 0) {
             strncpy(default_sink_name, i->default_sink_name, sizeof(default_sink_name) - 1);
-            LOG_ERROR("Default sink changed to: %s\n", default_sink_name);
+            LOG_INFO("Default sink changed to: %s\n", default_sink_name);
 
             // Get the initial status of the new default sink
             pa_operation *o = pa_context_get_sink_info_by_name(c, default_sink_name, sink_info_callback, NULL);
@@ -58,7 +61,7 @@ void server_info_callback(pa_context *c, const pa_server_info *i, void *userdata
 
 void subscribe_callback(pa_context *c, pa_subscription_event_type_t type, uint32_t idx, void *userdata) {
     if ((type & PA_SUBSCRIPTION_EVENT_FACILITY_MASK) == PA_SUBSCRIPTION_EVENT_SERVER) {
-        LOG_ERROR("Server event received, checking for default sink change...\n");
+        LOG_INFO("Server event received, checking for default sink change...\n");
         pa_operation *o = pa_context_get_server_info(c, server_info_callback, NULL);
         if (o) {
             pa_operation_unref(o);
@@ -75,7 +78,7 @@ void subscribe_callback(pa_context *c, pa_subscription_event_type_t type, uint32
 void context_state_callback(pa_context *c, void *userdata) {
     switch (pa_context_get_state(c)) {
         case PA_CONTEXT_READY:
-            LOG_ERROR("Connection to PulseAudio established.\n");
+            LOG_INFO("Connection to PulseAudio established.\n");
             // If monitoring the default sink, get the current server info (including default sink)
             if (sink_name_to_monitor && strcmp(sink_name_to_monitor, "default") == 0) {
                 pa_operation *o = pa_context_get_server_info(c, server_info_callback, NULL);
@@ -112,9 +115,9 @@ int main(int argc, char *argv[]) {
     // Check if a sink name is provided as a command-line argument
     if (argc > 1) {
         sink_name_to_monitor = argv[1];
-        LOG_ERROR("Monitoring sink: %s\n", sink_name_to_monitor);
+        LOG_INFO("Monitoring sink: %s\n", sink_name_to_monitor);
     } else {
-        LOG_ERROR("Monitoring all sinks.\n");
+        LOG_INFO("Monitoring all sinks.\n");
     }
 
     pa_ml = pa_mainloop_new();

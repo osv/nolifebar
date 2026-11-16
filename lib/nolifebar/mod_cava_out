@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 
-printf "Executing CAVA Output Plugin\n" >&2
-
 : "${MODULE_CORE_DIR:=$(dirname $0)}"
 . "$MODULE_CORE_DIR/functions"
 [ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
 : "${TMP_DIR:=/tmp}"
+
+com_log_info "Executing CAVA Output Plugin"
 
 com_util_check_dependencies cava pactl
 
@@ -51,9 +51,9 @@ mono_option = average
 noise_reduction = 20
 EOF
 
-    printf "Cava is configured with
-. FPS: %15i
-. Bars: %14i\n" "$c_framerate" "$c_bars"
+    com_log_info "Cava is configured with:"
+    com_log_info "FPS: $c_framerate"
+    com_log_info "Bars: $c_bars"
 }
 
 mod_loop() {
