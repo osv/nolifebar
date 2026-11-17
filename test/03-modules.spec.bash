@@ -274,20 +274,21 @@ test_memory_segments_and_swap_accounting() {
 g_mem_stats=(
     [mem_total]=1000 [mem_free]=200 [mem_available]=400
     [mem_buffers]=30 [mem_cached_raw]=300 [mem_shared]=50
-    [mem_sreclaimable]=40 [zfs_arc_size]=150
+    [mem_sreclaimable]=40 [zfs_arc_size]=150 [zfs_arc_c_min]=100
     [mem_swap_total]=500 [mem_swap_free]=350 [mem_swap_cache]=40
 )
 mem_calculate_stats || exit 11
-printf '%s\n' "${g_mem_stats[mem_cached]} ${g_mem_stats[mem_used]} ${g_mem_stats[mem_used_without_arc]} ${g_mem_stats[mem_used_other]} ${g_mem_stats[used_percentage]} ${g_mem_stats[mem_used_swap]}"
+printf '%s\n' "${g_mem_stats[mem_cached]} ${g_mem_stats[mem_used]} ${g_mem_stats[mem_used_without_arc]} ${g_mem_stats[mem_used_other]} ${g_mem_stats[mem_used_effective]} ${g_mem_stats[used_percentage]} ${g_mem_stats[mem_used_swap]}"
 printf '%s\n' "$((g_mem_stats[mem_free] + g_mem_stats[zfs_arc_size] + g_mem_stats[mem_used_other] + g_mem_stats[mem_shared] + g_mem_stats[mem_buffers] + g_mem_stats[mem_cached]))"
 g_mem_stats[zfs_arc_size]=0
 g_mem_stats[mem_available]=0
 mem_calculate_stats || exit 12
-printf '%s\n' "${g_mem_stats[mem_used_without_arc]} ${g_mem_stats[mem_used_other]} ${g_mem_stats[used_percentage]} ${g_mem_stats[mem_available]}"
+printf '%s\n' "${g_mem_stats[mem_used_without_arc]} ${g_mem_stats[mem_used_other]} ${g_mem_stats[mem_used_effective]} ${g_mem_stats[used_percentage]} ${g_mem_stats[mem_available]}"
 g_mem_stats[zfs_arc_size]=600
 if mem_calculate_stats; then exit 13; fi
 SCRIPT
-    [[ $output == *$'290 480 330 280 33 150\n1000\n480 430 48 0\n' ]]
+    # ARC 150 with c_min 100 pins 100: effective used 330 + 100 = 430 (43%).
+    [[ $output == *$'290 480 330 280 430 43 150\n1000\n480 430 480 48 0\n' ]]
 }
 
 test_config_override_names() {
