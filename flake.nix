@@ -6,21 +6,18 @@
       url =
         "github:NixOS/nixpkgs/51063ed4"; # temporary pin nixos-23.11 because of cava segfault
     };
+    # Update with `nix flake update dzen2`
+    dzen2 = {
+      url = "github:osv/dzen";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, ... }:
+  outputs = { self, nixpkgs, dzen2, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
 
-      myDzen2Fork = pkgs:
-        pkgs.dzen2.overrideAttrs (oldAttrs: rec {
-          src = pkgs.fetchFromGitHub {
-            owner = "osv";
-            repo = "dzen";
-            rev = "8d7d7d0";
-            sha256 = "sha256-Bm3CK/iNG1P8i88C3AougTz3y+QzkGr7ptp1S50OdlU=";
-          };
-        });
+      myDzen2Fork = pkgs: dzen2.packages.${pkgs.system}.default;
 
     in rec {
       defaultOptions = {
