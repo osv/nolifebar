@@ -364,6 +364,7 @@ SCRIPT
 
 test_xmonad_properties_and_renderers() {
     run_module xmonad <<'SCRIPT'
+CFG_HEIGHT=30
 mod_init_vars
 c_layout_icons=([tall]='^i(tall.xbm)')
 xmonad_parse_property '_XMONAD_LOG_LAYOUT = "a\"b\\c^d \303\251 = \"x\""' || exit 11
@@ -384,11 +385,11 @@ mod_init_vars
 for icon in "${c_layout_icons[@]}"; do icon=${icon#'^i('}; [[ -s ${icon%')'} ]] || exit 17; done
 SCRIPT
     local expected='<a"b\c^d é = "x">
-^fg(<WIDGET_ACTIVE>)a"b\c^^d é = "x"^fg()
+^fn(<FN_MEDIUM>)^fg(<WIDGET_ACTIVE>)a"b\c^^d é = "x"^fg()^fn()
 <t n x \n>
 
 
-^fg(<WIDGET_ACTIVE>)^i(tall.xbm)^fg() 2/7 ^fg(<WIDGET_INACTIVE>)+3^fg() ^fg(<WIDGET_ACTIVE>)float^fg() ^bg(<WIDGET_ACTIVE>)^fg(<WIDGET_FLAG_BG>) M-x ^fg()^bg()
+^fn(<FN_MEDIUM>)^fg(<WIDGET_ACTIVE>)^i(tall.xbm)^fg()^p(2)^ib(1)^fn(<FN_2_ROWS>)^fg(<WIDGET_INACTIVE>)^p(_TOP)^p(_LOCK_X)^p(0;15)+3^p(0;-15)^p(_UNLOCK_X)^p(-1)^p(0;2)2/7^p()^ib()^fg()^fn(<FN_MEDIUM>) ^fg(<WIDGET_ACTIVE>)float^fg() ^bg(<WIDGET_ACTIVE>)^fg(<WIDGET_FLAG_BG>) M-x ^fg()^bg()^fn()
 tall 2/7 +3 float M-x
 '
     assert_eq "$output" "$expected"
@@ -404,12 +405,12 @@ g_xmonad_state=([layout]=tall [position]=1/2)
 mod_draw_dzen2'
     stub xmonadctl <<< 'exit 0'
     run_module xmonad <<< "$script"
-    assert_eq "$output" $'^ca(1, custom-command arg)^ca(4, xmonadctl next-layout)^fg(<WIDGET_ACTIVE>)ICON^fg()^ca()^ca() 1/2\n'
+    assert_eq "$output" $'^fn(<FN_MEDIUM>)^ca(1, custom-command arg)^ca(4, xmonadctl next-layout)^fg(<WIDGET_ACTIVE>)ICON^fg()^ca()^ca()^p(2)^ib(1)^fn(<FN_2_ROWS>)^fg(<WIDGET_INACTIVE>)^p(_TOP)^p(0;2)1/2^p()^ib()^fg()^fn(<FN_MEDIUM>)^fn()\n'
     assert_lacks "$diagnostics" 'not found'
     # Hide any real xmonadctl; other commands keep working without it.
     run_module xmonad <<< "type() { [[ \$1 != xmonadctl ]] && builtin type \"\$@\"; }
 $script"
-    assert_eq "$output" $'^ca(1, custom-command arg)^fg(<WIDGET_ACTIVE>)ICON^fg()^ca() 1/2\n'
+    assert_eq "$output" $'^fn(<FN_MEDIUM>)^ca(1, custom-command arg)^fg(<WIDGET_ACTIVE>)ICON^fg()^ca()^p(2)^ib(1)^fn(<FN_2_ROWS>)^fg(<WIDGET_INACTIVE>)^p(_TOP)^p(0;2)1/2^p()^ib()^fg()^fn(<FN_MEDIUM>)^fn()\n'
     assert_has "$diagnostics" 'xmonadctl not found'
 }
 

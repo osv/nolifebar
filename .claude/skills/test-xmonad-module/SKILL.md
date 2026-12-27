@@ -41,6 +41,8 @@ Reading with `xprop -root` is fine. Stop only processes the test started.
 
 ## Known traps
 
+- **dzen2 builds differ.** Some ignore `^p(;Y)` without X. To test another build,
+  put it first in `PATH`; compare the `shot*-all.png` pictures for overlaps.
 - **xprop started before the property exists** prints `no such atom` and never
   reports it later. The module's `-f NAME 8u` creates the atom; keep it.
 - **Bar without `-dock`**: windows cover it and clicks silently go to them.

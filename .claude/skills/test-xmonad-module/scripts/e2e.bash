@@ -87,6 +87,8 @@ click 1; expect 'left click resets' 'tall|1/2|||'
 echo '== key prefix'
 xdotool key super+x; expect 'M-x pressed' 'tall|1/2|||M-x'; shot prefix
 xdotool key g; expect 'M-x g' 'grid|1/2|||'
+# Every field at once, long counters: look for overlaps in the picture.
+setp LAYOUT tall; setp POSITION 10/13; setp HIDDEN 12; setp FLOAT 1; setp KEY_PREFIX M-x; shot all
 if grep -q 'ERROR|' "$OUT/bar.log"; then bad 'bar log has errors'; else ok 'no errors in bar log'; fi
 stop bar
 

@@ -482,7 +482,8 @@ MOD_XMONAD_init_vars() {
 }
 ```
 
-With dzen2 the layout icon accepts mouse actions, sent through `xmonadctl` to the
+With dzen2 the window counters are drawn in two rows in `<FN_2_ROWS>`: position
+above, hidden windows below. The layout icon accepts mouse actions, sent through `xmonadctl` to the
 `XMonad.Hooks.ServerMode` hook from the example. Set a command to an empty
 string to disable it; without `xmonadctl` the state is shown but not clickable:
 

@@ -422,7 +422,7 @@ MAIN_format_template() {
   if [ "$state" = 'one' ]; then
       printf "{out_mem}\n"
  else
-      printf "^fn(<FN_MEDIUM>){out_xworkspaces} ^fg(<FG>){out_xmonad} {out_xtitle}\
+      printf "^fn(<FN_MEDIUM>){out_xworkspaces} ^fg(<FG>){out_xmonad} ^fn(<FN_MEDIUM>){out_xtitle}\
 ^right() {out_network}{out_openvpn} {out_cpu_bars} {out_mem}{out_nvidia} {out_disk_io}\
 ^fg()^fn() ^i(./share/nolifebar/vol20b.xbm)\
  {out_pulse} {out_cava_out}{out_cava_in} ^fg(<FG>){out_time}\

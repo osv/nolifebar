@@ -84,11 +84,23 @@ mod_draw_dzen2() {
     if [[ -n $layout ]]; then
         out+="$g_xmonad_click_open^fg(<WIDGET_ACTIVE>)${c_layout_icons[$layout]:-${layout//^/^^}}^fg()$g_xmonad_click_close"
     fi
-    out+="${position:+ $position}"
-    out+="${hidden:+ ^fg(<WIDGET_INACTIVE>)+$hidden^fg()}"
+    if [[ -n $position ]]; then
+        # Two rows in a small font: position above, hidden below. Hidden goes
+        # first with the cursor locked; "1/3" is always wider than "+1", so the
+        # cursor ends after both and the next item cannot overlap them.
+        # dzen2 details: _TOP and _UNLOCK_X also move the cursor by 2 and 1 px,
+        # and some builds ignore "^p(;Y)", so X is always written.
+        local row=$((CFG_HEIGHT / 2))
+        out+="^p(2)^ib(1)^fn(<FN_2_ROWS>)^fg(<WIDGET_INACTIVE>)^p(_TOP)"
+        if [[ -n $hidden ]]; then
+            out+="^p(_LOCK_X)^p(0;$row)+$hidden^p(0;-$row)^p(_UNLOCK_X)^p(-1)"
+        fi
+        out+="^p(0;2)$position^p()^ib()^fg()^fn(<FN_MEDIUM>)"
+    fi
     out+="${g_xmonad_state[float]:+ ^fg(<WIDGET_ACTIVE>)$c_float_label^fg()}"
     out+="${key_prefix:+ ^bg(<WIDGET_ACTIVE>)^fg(<WIDGET_FLAG_BG>) $key_prefix ^fg()^bg()}"
-    printf '%s\n' "${out# }"
+    out=${out# }
+    printf '%s\n' "${out:+^fn(<FN_MEDIUM>)$out^fn()}"
 }
 
 # Store one line of xprop output: 'NAME = "value"', 'NAME = ' for an empty
