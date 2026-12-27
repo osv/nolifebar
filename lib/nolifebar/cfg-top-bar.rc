@@ -361,6 +361,8 @@ MOD_BATTERY_init_vars() {
 MOD_NVIDIA_draw_dzen2() {
   local memory_total="${g_nvidia_metric_values[memory.total]}"
   local memory_used="${g_nvidia_metric_values[memory.used]}"
+  # Empty before the first sample, "[N/A]" on some GPUs: draw an empty bar.
+  [[ $memory_total =~ ^[1-9][0-9]*$ && $memory_used =~ ^[0-9]+$ ]] || memory_total=1 memory_used=0
 
   local mem_bar
   com_dzen2_draw_stacked_bar mem_bar \

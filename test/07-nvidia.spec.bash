@@ -69,4 +69,21 @@ SCRIPT
     assert_children_gone "${before[@]}"
 }
 
+# The shipped config draws a memory bar; it must survive the frame rendered
+# before nvidia-smi answers, and unsupported "[N/A]" memory values.
+test_nvidia_shipped_config_renders_without_memory_values() {
+    export CFG_BACKEND=dzen2 MOD_NAME=MOD_NVIDIA RESOURCE_FILE=$CORE/cfg-top-bar.rc
+    stub nvidia-smi <<< 'exec cat'
+    start_shell <<'SCRIPT'
+exec bash "$MODULE_CORE_DIR/mod_nvidia"
+SCRIPT
+    local filled='^fg(<BAR1>)^r(' line
+    read_line output; assert_has "$line" "^ca(1, kill -SIGUSR1 $pid)"; assert_lacks "$line" "$filled"
+    input $'0, GPU, 11, 24.15, [N/A], [N/A], [N/A], 71, 69, 2, 0, 1500, 900\n'
+    read_line output; assert_has "$line" 'Pwr  24W'; assert_lacks "$line" "$filled"
+    input $'0, GPU, 11, 25.15, 8192, 4096, 4096, 71, 69, 2, 0, 1500, 900\n'
+    read_line output; assert_has "$line" 'Pwr  25W'; assert_has "$line" "$filled"
+    alive
+}
+
 run_tests
