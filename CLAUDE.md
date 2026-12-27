@@ -178,7 +178,7 @@ helpers already meet them:
   Test partial records, slow consumers, clicks under load and child cleanup when
   changing the transport; use the existing module-broker regression suite.
 
-All 15 shipped modules use the event API. Renderers print complete frames to
+All 16 shipped modules use the event API. Renderers print complete frames to
 stdout, never to a FIFO or a result variable (CAVA's explicitly supported legacy
 stream adapter is the exception to the frame callback shape). Diagnostics go to
 stderr through `com_log_info`/`com_log_error`: plain stderr lines are info,

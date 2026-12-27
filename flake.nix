@@ -39,7 +39,7 @@
             lib = pkgs.lib;
             actualOptions = lib.recursiveUpdate defaultOptions options;
             runtimeDeps = with pkgs;
-              [ bash bc xkb-switch util-linux ]
+              [ bash bc xkb-switch util-linux xorg.xprop ]
               ++ lib.optional actualOptions.useOSVDzen2Fork (myDzen2Fork pkgs)
               ++ lib.optional actualOptions.useCava cava
               ++ lib.optional actualOptions.usePulseaudio pulseaudio
@@ -137,6 +137,7 @@
             pulseaudio # pactl
             wirelesstools # iwgetid, iwevent
             xorg.xdpyinfo.out   # for dzen2 popup
+            xorg.xprop          # xmonad plugin
             valgrind
 
             (myDzen2Fork pkgs) # Include the overridden dzen2 in the devShell

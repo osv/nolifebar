@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# xmonad state published as _XMONAD_LOG_* root window properties.
+# Renderers take no arguments and read g_xmonad_state; an empty value means
+# "nothing to show":
+#   layout      "tall", "Mirror Tall"   description of the current layout
+#   position    "2/7"                   focused window / number of windows
+#   hidden      "3"                     windows the layout does not show
+#   float       "1"                     the focused window is floating
+#   key_prefix  "M-x"                   key prefix waiting for the next key
+#
+# xmonad has to publish these properties and accept the xmonadctl commands used
+# for clicks. Minimal working config: share/nolifebar/examples/xmonad.hs
+
+: "${MODULE_CORE_DIR:=$(dirname $0)}"
+. "$MODULE_CORE_DIR/functions"
+[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
+: "${TMP_DIR:=/tmp}"
+
+com_log_info "Executing XMonad Plugin"
+
+com_util_check_dependencies xprop
+
+declare -gA c_layout_icons
+declare -gA g_xmonad_state
+
+mod_init_vars() {
+    c_icons_dir="$MODULE_CORE_DIR/../../share/nolifebar/xmonad"
+    # Layout description -> dzen2 markup: ^i(icon) or a font glyph.
+    # A layout without an icon is shown by name.
+    c_layout_icons=(
+        ["tall"]="^i($c_icons_dir/tall.xbm)"
+        ["monocle"]="^i($c_icons_dir/monocle.xbm)"
+        ["floats"]="^i($c_icons_dir/floats.xbm)"
+        ["tabs"]="^i($c_icons_dir/tabs.xbm)"
+        ["grid"]="^i($c_icons_dir/grid.xbm)"
+        ["spirals"]="^i($c_icons_dir/spirals.xbm)"
+        ["threeCol"]="^i($c_icons_dir/three_col.xbm)"
+        ["threeRow"]="^i($c_icons_dir/three_row.xbm)"
+        ["tallAccordion"]="^i($c_icons_dir/tall_accordion.xbm)"
+        ["wideAccordion"]="^i($c_icons_dir/wide_accordion.xbm)"
+        # Default names of the stock xmonad layouts
+        ["Tall"]="^i($c_icons_dir/tall.xbm)"
+        ["Mirror Tall"]="^i($c_icons_dir/mirror_tall.xbm)"
+        ["Full"]="^i($c_icons_dir/monocle.xbm)"
+    )
+    c_float_label="float"
+    # Mouse commands on the layout icon, run by dzen2; empty disables an action.
+    # A command must not contain ")".
+    c_layout_click_cmd="xmonadctl default-layout"
+    c_layout_wheel_up_cmd="xmonadctl next-layout"
+    c_layout_wheel_down_cmd="xmonadctl prev-layout"
+}
+
+# Build the clickable area once, after the config overrides.
+mod_init_dzen2_draw() {
+    local binding cmd missing=0
+    g_xmonad_click_open='' g_xmonad_click_close=''
+    for binding in "1:$c_layout_click_cmd" "4:$c_layout_wheel_up_cmd" "5:$c_layout_wheel_down_cmd"; do
+        cmd=${binding#*:}
+        [[ -n $cmd ]] || continue
+        if [[ ${cmd%% *} == xmonadctl ]] && ! type xmonadctl &>/dev/null; then missing=1; continue; fi
+        g_xmonad_click_open+="^ca(${binding%%:*}, $cmd)"
+        g_xmonad_click_close+="^ca()"
+    done
+    ((missing == 0)) || com_log_info 'xmonadctl not found; layout mouse actions are disabled'
+}
+
+mod_draw_default() {
+    local out="${g_xmonad_state[layout]}"
+    out+="${g_xmonad_state[position]:+ ${g_xmonad_state[position]}}"
+    out+="${g_xmonad_state[hidden]:+ +${g_xmonad_state[hidden]}}"
+    out+="${g_xmonad_state[float]:+ $c_float_label}"
+    out+="${g_xmonad_state[key_prefix]:+ ${g_xmonad_state[key_prefix]}}"
+    printf '%s\n' "${out# }"
+}
+
+mod_draw_dzen2() {
+    local layout="${g_xmonad_state[layout]}"
+    local position="${g_xmonad_state[position]//^/^^}"
+    local hidden="${g_xmonad_state[hidden]//^/^^}"
+    local key_prefix="${g_xmonad_state[key_prefix]//^/^^}"
+    local out=''
+
+    if [[ -n $layout ]]; then
+        out+="$g_xmonad_click_open^fg(<WIDGET_ACTIVE>)${c_layout_icons[$layout]:-${layout//^/^^}}^fg()$g_xmonad_click_close"
+    fi
+    out+="${position:+ $position}"
+    out+="${hidden:+ ^fg(<WIDGET_INACTIVE>)+$hidden^fg()}"
+    out+="${g_xmonad_state[float]:+ ^fg(<WIDGET_ACTIVE>)$c_float_label^fg()}"
+    out+="${key_prefix:+ ^bg(<WIDGET_ACTIVE>)^fg(<WIDGET_FLAG_BG>) $key_prefix ^fg()^bg()}"
+    printf '%s\n' "${out# }"
+}
+
+# Store one line of xprop output: 'NAME = "value"', 'NAME = ' for an empty
+# string or 'NAME:  not found.' for a missing property.
+xmonad_parse_property() {
+    local line=$1 key value=''
+    [[ $line =~ ^_XMONAD_LOG_([A-Z_]+)(.*)$ ]] || return 1
+    key=${BASH_REMATCH[1],,}
+    if [[ ${BASH_REMATCH[2]} =~ ^\ =\ \"(.*)\"$ ]]; then
+        # In the C locale xprop escapes quotes, backslashes and non-ASCII bytes.
+        value=${BASH_REMATCH[1]//\\\"/\\042}
+        printf -v value '%b' "$value"
+        value=${value//[[:cntrl:]]/ }   # a newline would split the frame
+    fi
+    g_xmonad_state[$key]=$value
+}
+
+mod_collect() {
+    local line name
+    local -a formats=() names=()
+    for name in LAYOUT POSITION HIDDEN FLOAT KEY_PREFIX; do
+        names+=("_XMONAD_LOG_$name")
+        # -f also creates the atom. Otherwise xprop started before xmonad would
+        # report "no such atom" and never notice the property.
+        formats+=(-f "_XMONAD_LOG_$name" 8u)
+    done
+    while IFS= read -r line; do
+        if xmonad_parse_property "$line"; then com_snapshot_emit g_xmonad_state; fi
+    done < <(LC_ALL=C exec xprop -spy -root -notype "${formats[@]}" "${names[@]}" {_com_event_wait_fd}<&-)
+}
+
+mod_on_data() { com_snapshot_read "$1" g_xmonad_state; }
+mod_render() { if ((${#g_xmonad_state[@]})); then com_module_draw; fi; }
+mod_loop() { com_event_run 0 snapshot; }
+
+com_module_run

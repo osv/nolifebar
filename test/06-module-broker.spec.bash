@@ -481,6 +481,34 @@ SCRIPT
     input $'Num Lock: OFF\n\n'; expect_frame $'Eng\n'
     input $'Layout: Українська\nCaps Lock: ON\nNum Lock: OFF\n\n'; expect_frame $'Укр Caps Lock \n'
 }
+test_xmonad_follows_properties_with_one_source() {
+    export LC_ALL=C.utf8 LANGUAGE=uk:ru
+    stub xprop <<'SCRIPT'
+[[ $LC_ALL == C ]] || exit 11
+# -f must name every property: it creates atoms xmonad has not published yet.
+for name in LAYOUT POSITION HIDDEN FLOAT KEY_PREFIX; do
+    [[ " $* " == *" -f _XMONAD_LOG_$name 8u "* ]] || exit 12
+done
+[[ $* == '-spy -root -notype '*' _XMONAD_LOG_LAYOUT _XMONAD_LOG_POSITION _XMONAD_LOG_HIDDEN _XMONAD_LOG_FLOAT _XMONAD_LOG_KEY_PREFIX' ]] || exit 13
+exec cat
+SCRIPT
+    start_module xmonad <<'SCRIPT'
+mod_init_vars
+_com_module_draw_fn=mod_draw_default
+mod_loop
+SCRIPT
+    expect_quiet output 50
+    input $'_XMONAD_LOG_LAYOUT:  not found.\n'; expect_frame $'\n'
+    children; local -a before=("${child_pids[@]}")
+    # Coalesced updates still carry the complete state.
+    input $'_XMONAD_LOG_LAYOUT = "Mirror Tall"\n_XMONAD_LOG_POSITION = "2/7"\n_XMONAD_LOG_HIDDEN = \n'
+    expect_frame $'Mirror Tall 2/7\n'
+    input $'_XMONAD_LOG_KEY_PREFIX = "M-x"\n'; expect_frame $'Mirror Tall 2/7 M-x\n'
+    input $'_XMONAD_LOG_KEY_PREFIX = \n'; expect_frame $'Mirror Tall 2/7\n'
+    children; assert_eq "${child_pids[*]}" "${before[*]}"
+    close_channel "$proc.in"; expect_exit 1
+    assert_children_gone "${before[@]}"
+}
 test_openvpn_five_blinks_and_timer_stops() {
     stub systemctl <<< 'echo active'; stub journalctl <<< 'exec cat'
     start_module openvpn <<'SCRIPT'

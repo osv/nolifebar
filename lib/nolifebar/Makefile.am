@@ -19,6 +19,7 @@ dist_plugins_SCRIPTS = \
 	mod_time \
 	mod_ua_alerts \
 	mod_xkbd \
+	mod_xmonad \
 	mod_xtitle \
 	mod_xworkspaces
 

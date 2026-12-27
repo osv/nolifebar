@@ -4,7 +4,7 @@ source "${BASH_SOURCE[0]%/*}/testlib.bash"
 modules_setup() {
     export CFG_BACKEND=dzen2
     local name
-    for name in nolifebar-xtitle nolifebar-xworkspaces nolifebar-kbd nolifebar-pa-status pactl cava bc awk systemctl journalctl nvidia-smi convert; do
+    for name in nolifebar-xtitle nolifebar-xworkspaces nolifebar-kbd nolifebar-pa-status pactl cava bc awk systemctl journalctl nvidia-smi convert xprop; do
         stub "$name" <<< 'exit 0'
     done
     # Legacy module tests publish to a regular file, as in the original suite.
@@ -360,6 +360,57 @@ exit 13
 SCRIPT
     assert_has "$output" 'Battery:  75% [Charging]'
     assert_has "$output" HOTPLUG_OK
+}
+
+test_xmonad_properties_and_renderers() {
+    run_module xmonad <<'SCRIPT'
+mod_init_vars
+c_layout_icons=([tall]='^i(tall.xbm)')
+xmonad_parse_property '_XMONAD_LOG_LAYOUT = "a\"b\\c^d \303\251 = \"x\""' || exit 11
+printf '<%s>\n' "${g_xmonad_state[layout]}"
+mod_draw_dzen2
+xmonad_parse_property '_XMONAD_LOG_LAYOUT = "t\tn\nx \\n"' || exit 12
+printf '<%s>\n' "${g_xmonad_state[layout]}"
+if xmonad_parse_property 'unrelated'; then exit 13; fi
+xmonad_parse_property '_XMONAD_LOG_LAYOUT:  not found.' || exit 14
+xmonad_parse_property '_XMONAD_LOG_POSITION = ' || exit 15
+mod_draw_dzen2
+mod_draw_default
+g_xmonad_state=([layout]=tall [position]=2/7 [hidden]=3 [float]=1 [key_prefix]=M-x)
+mod_draw_dzen2
+mod_draw_default
+for icon in "$c_icons_dir"/*.xbm; do [[ -s $icon ]] || exit 16; done
+mod_init_vars
+for icon in "${c_layout_icons[@]}"; do icon=${icon#'^i('}; [[ -s ${icon%')'} ]] || exit 17; done
+SCRIPT
+    local expected='<a"b\c^d é = "x">
+^fg(<WIDGET_ACTIVE>)a"b\c^^d é = "x"^fg()
+<t n x \n>
+
+
+^fg(<WIDGET_ACTIVE>)^i(tall.xbm)^fg() 2/7 ^fg(<WIDGET_INACTIVE>)+3^fg() ^fg(<WIDGET_ACTIVE>)float^fg() ^bg(<WIDGET_ACTIVE>)^fg(<WIDGET_FLAG_BG>) M-x ^fg()^bg()
+tall 2/7 +3 float M-x
+'
+    assert_eq "$output" "$expected"
+}
+
+test_xmonad_layout_mouse_actions() {
+    local script='mod_init_vars
+c_layout_icons=([tall]=ICON)
+c_layout_click_cmd="custom-command arg"
+c_layout_wheel_down_cmd=""
+mod_init_dzen2_draw
+g_xmonad_state=([layout]=tall [position]=1/2)
+mod_draw_dzen2'
+    stub xmonadctl <<< 'exit 0'
+    run_module xmonad <<< "$script"
+    assert_eq "$output" $'^ca(1, custom-command arg)^ca(4, xmonadctl next-layout)^fg(<WIDGET_ACTIVE>)ICON^fg()^ca()^ca() 1/2\n'
+    assert_lacks "$diagnostics" 'not found'
+    # Hide any real xmonadctl; other commands keep working without it.
+    run_module xmonad <<< "type() { [[ \$1 != xmonadctl ]] && builtin type \"\$@\"; }
+$script"
+    assert_eq "$output" $'^ca(1, custom-command arg)^fg(<WIDGET_ACTIVE>)ICON^fg()^ca() 1/2\n'
+    assert_has "$diagnostics" 'xmonadctl not found'
 }
 
 test_disk_clicks_keep_process_alive() {

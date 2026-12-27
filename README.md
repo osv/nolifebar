@@ -438,7 +438,7 @@ own process/I/O costs. Legacy helpers also retain their old costs.
 
 ## Module renderer interfaces
 
-All 15 shipped modules use the event loop. `com_legacy_publish`, `com_legacy_wait`,
+All 16 shipped modules use the event loop. `com_legacy_publish`, `com_legacy_wait`,
 `com_legacy_read_line`, `com_legacy_read_sleep` and `com_legacy_sleep_forever` remain only for compatibility
 with external modules; do not use them in new event callbacks or collectors.
 Renderers receive module data as arguments or read cached module state, and
@@ -456,6 +456,41 @@ renderers take no arguments and read `g_openvpn_services_status`. UA Alerts rend
 take no arguments. Title renderers receive one title argument; the built-in dzen2 source truncates/escapes the title and runs the
 persistent Xft formatter with `c_dzen2_fonts`. Keep diagnostics on stderr and
 let the broker own all writes to `$FIFO_FILE`.
+
+XMonad renderers take no arguments and read cached `g_xmonad_state`. `mod_xmonad`
+follows the `_XMONAD_LOG_*` root window properties with one persistent
+`xprop -spy`; an empty value means there is nothing to show:
+
+| Key | Property | Example |
+| --- | --- | --- |
+| `layout` | `_XMONAD_LOG_LAYOUT` | `tall`, `Mirror Tall` |
+| `position` | `_XMONAD_LOG_POSITION` | `2/7`: focused window / number of windows |
+| `hidden` | `_XMONAD_LOG_HIDDEN` | `3`: windows the layout does not show |
+| `float` | `_XMONAD_LOG_FLOAT` | `1`: the focused window is floating |
+| `key_prefix` | `_XMONAD_LOG_KEY_PREFIX` | `M-x`: prefix waiting for the next key |
+
+xmonad must publish these properties as UTF-8 strings from its log hook, for example with
+`xmonadPropLog'` from `XMonad.Hooks.StatusBar`. A minimal
+working config is in [examples/xmonad.hs](share/nolifebar/examples/xmonad.hs),
+installed as `$prefix/share/nolifebar/examples/xmonad.hs`. `c_layout_icons` maps a layout
+description to dzen2 markup; a layout without an entry is shown by name:
+
+```bash
+MOD_XMONAD_init_vars() {
+    c_layout_icons["tall"]="^i(/path/to/tall.xbm)"
+    c_layout_icons["My Layout"]="▦"
+}
+```
+
+With dzen2 the layout icon accepts mouse actions, sent through `xmonadctl` to the
+`XMonad.Hooks.ServerMode` hook from the example. Set a command to an empty
+string to disable it; without `xmonadctl` the state is shown but not clickable:
+
+| Action | Setting | Default |
+| --- | --- | --- |
+| Left click | `c_layout_click_cmd` | `xmonadctl default-layout` |
+| Wheel up | `c_layout_wheel_up_cmd` | `xmonadctl next-layout` |
+| Wheel down | `c_layout_wheel_down_cmd` | `xmonadctl prev-layout` |
 
 CAVA retains its separate streaming compatibility adapter, which normalizes
 samples using Bash builtins. Its control pipe is allocated by the broker at

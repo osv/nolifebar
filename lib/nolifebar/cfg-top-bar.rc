@@ -16,7 +16,9 @@
 #   $TMP_DIR - path to temp directory. Module must create temp files in this directory
 #   $MOD_NAME - upper case of current module, usuful if you want to have shared code between modules and eval
 #   $MODULE_CORE_DIR - dir to library of this project (shared bash code, modules)
-CFG_MODULES=("disk_io" "ua_alerts" "pulse" "xkbd" "xworkspaces" "xtitle" "mem" "time" "network" "cpu_bars" "cava_out" "cava_in" "openvpn" "nvidia" "battery")
+CFG_MODULES=("disk_io" "ua_alerts" "pulse" "xkbd" "xworkspaces" "xmonad" "xtitle" "mem" "time" "network" "cpu_bars" "cava_out" "cava_in"
+             # "openvpn"
+             "nvidia" "battery")
 
 # # Draw backend: dzen2 (default), lemonbar, text
 # # Depending on the value, the appropriate draw function will be selected
@@ -385,6 +387,23 @@ MOD_XTITLE_init_vars() {
     # dzen2_fonts=("Noto Sans:size=12:style=Light" "Noto Sans CJK JP:size=12:style=Light" "Noto Color Emoji:size=12:style=Light")
 }
 
+# ############################### XMONAD
+# Reads the _XMONAD_LOG_* root window properties published by xmonad.
+# MOD_XMONAD_init_vars() {
+#     c_layout_icons["tall"]="^i(/path/to/icon.xbm)"  # icon by layout description
+#     c_layout_icons["grid"]="▦"                      # or any text / font glyph
+#     c_float_label="float"                           # shown for a floating window
+#     # Mouse actions on the layout icon, "" - disable
+#     c_layout_click_cmd="xmonadctl default-layout"
+#     c_layout_wheel_up_cmd="xmonadctl next-layout"
+#     c_layout_wheel_down_cmd="xmonadctl prev-layout"
+# }
+#
+# # Values: layout, position, hidden, float, key_prefix
+# MOD_XMONAD_draw_dzen2() {
+#     printf '%s %s\n' "${c_layout_icons[${g_xmonad_state[layout]:-none}]}" "${g_xmonad_state[key_prefix]}"
+# }
+
 ###############################
 # Widget layout format function
 ###############################
@@ -403,7 +422,7 @@ MAIN_format_template() {
   if [ "$state" = 'one' ]; then
       printf "{out_mem}\n"
  else
-      printf "^fn(<FN_MEDIUM>){out_xworkspaces} ^fg(<FG>){out_xtitle}\
+      printf "^fn(<FN_MEDIUM>){out_xworkspaces} ^fg(<FG>){out_xmonad} {out_xtitle}\
 ^right() {out_network}{out_openvpn} {out_cpu_bars} {out_mem}{out_nvidia} {out_disk_io}\
 ^fg()^fn() ^i(./share/nolifebar/vol20b.xbm)\
  {out_pulse} {out_cava_out}{out_cava_in} ^fg(<FG>){out_time}\
