@@ -13,7 +13,7 @@ EXTRA_DIST = test/01-functions.spec.bash test/02-replacer.spec.bash \
              test/06-module-broker.spec.bash test/07-nvidia.spec.bash test/08-lemonbar.spec.bash \
              test/testlib.bash test/perf-module-broker.bash test/README.md \
              test/visual/run.bash test/visual/panel.rc test/visual/cava-samples.py \
-             test/visual/clicks.bash \
+             test/visual/clicks.bash test/visual/readme-images.bash docs/images \
              test/visual/data test/visual/expected nix/lemonbar-xft-emoji.patch
 
 TEST_ENV = TEST_HELPER="$(abs_builddir)/test/io-helper" \

@@ -10,6 +10,7 @@ START=${NOLIFEBAR_START:-$ROOT/bin/nolifebar-start}
 OUT=${VISUAL_RESULTS:-$HERE/out}
 GEOMETRY=2560x40x24
 cd "$ROOT" || exit 2 # The shipped config uses icon paths relative to the checkout.
+source "$HERE/readme-images.bash" || exit 2
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/nolifebar-visual-XXXXXX") || exit 2
 bar='' xvfb='' runtime=''
@@ -212,14 +213,36 @@ run_scenario() {
     return "$status"
 }
 
+# The pictures in README.md are cut from the expected ones, see readme-images.bash.
+readme_scenario() {
+    local mode=$1 scenario=$2 expected=$HERE/expected/$2.png image=docs/images/$2.png
+    local fresh=$work/readme.png
+    [[ ${scenario#*-} == @(normal|alert) && -f $expected ]] || return 0
+    readme_image "${scenario%%-*}" "$expected" "$fresh" "$work" ||
+        { printf 'FAIL  %s  cannot make %s\n' "$scenario" "$image"; return 1; }
+    [[ ! -f $ROOT/$image || $(differing "$fresh" "$ROOT/$image") != 0 ]] || return 0
+    if [[ $mode == check ]]; then
+        printf 'FAIL  %s  %s is missing or out of date; run: make test-visual-update SCENARIOS=%s\n' \
+            "$scenario" "$image" "$scenario"
+        return 1
+    fi
+    mkdir -p "$ROOT/docs/images" && cp "$fresh" "$ROOT/$image" || return 1
+    printf 'NEW   %s  look at %s\n' "$scenario" "$image"
+}
+
 mode=${1:-check}; shift || :
 case $mode in
     record) record ;;
     check|update)
         select_scenarios "$@"
-        need Xvfb import compare
+        need Xvfb import compare magick awk od
         failed=0
-        for scenario in "${selected[@]}"; do run_scenario "$mode" "$scenario" || failed=1; done
+        for scenario in "${selected[@]}"; do
+            # A failed update leaves README pictures alone; a check reports both.
+            if run_scenario "$mode" "$scenario"; then :
+            else failed=1; [[ $mode == check ]] || continue; fi
+            readme_scenario "$mode" "$scenario" || failed=1
+        done
         exit "$failed" ;;
     *) die "unknown command $mode" ;;
 esac

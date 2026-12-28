@@ -3,6 +3,25 @@ A Unix way and easy-to-use tool for generating status bars.
 ![Build Status](https://github.com/osv/nolifebar/actions/workflows/build-and-test.yml/badge.svg)
 ![GitHub License](https://img.shields.io/github/license/osv/nolifebar)
 
+The panels below are cut into rows to stay readable; click a picture to see the
+whole 2560 px strip.
+
+### dzen2: [`cfg-top-bar.rc`](lib/nolifebar/cfg-top-bar.rc)
+
+[![dzen2 panel: workspaces, layout, window title, network, CPU, memory, GPU, disk, volume, audio spectra, clock, battery and keyboard](docs/images/dzen2-normal.png)](test/visual/expected/dzen2-normal.png)
+
+With values over their limits:
+
+[![dzen2 panel with alerts: urgent workspace, high memory and GPU load, muted volume, low battery and Caps Lock](docs/images/dzen2-alert.png)](test/visual/expected/dzen2-alert.png)
+
+### lemonbar: [`cfg-lemonbar.rc`](lib/nolifebar/cfg-lemonbar.rc)
+
+[![lemonbar panel: workspaces, layout, window title, network, CPU, memory, GPU, disk, volume, audio spectra, battery, keyboard and clock](docs/images/lemonbar-normal.png)](test/visual/expected/lemonbar-normal.png)
+
+With values over their limits:
+
+[![lemonbar panel with alerts: urgent workspace, high memory, swap and GPU load, muted volume, low battery and Caps Lock in red](docs/images/lemonbar-alert.png)](test/visual/expected/lemonbar-alert.png)
+
 # BUILD
 
     autoreconf --install

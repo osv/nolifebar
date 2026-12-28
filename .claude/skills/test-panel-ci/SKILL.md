@@ -35,6 +35,10 @@ lemonbar. Expected pictures are `test/visual/expected/<name>.png`.
 update. It clicks the real lemonbar with xdotool, records the commands with
 stubs and checks that lemonbar shows the last frame of a burst.
 
+`docs/images/` holds the `normal` and `alert` pictures cut into rows for
+README.md. `update` regenerates them; after a change of the panel layout look at
+them too, no row may end inside a block.
+
 ## A visual test failed
 
 1. Look at `test/visual/out/<scenario>.actual.png`, `.expected.png` and

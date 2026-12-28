@@ -88,6 +88,10 @@ Pictures are named `<program>-<scenario>`, for example
 With `VISUAL_CONFIG`, name the program explicitly so only that program uses
 your config, e.g. `VISUAL_CONFIG=custom.rc make test-visual SCENARIOS=lemonbar`.
 
+The pictures in the top README, `docs/images/`, are the `normal` and `alert`
+ones cut into rows between blocks (`test/visual/readme-images.bash`). Updating
+a scenario regenerates its image; a check fails when the two do not match.
+
 `test/visual/panel.rc` sources `cfg-top-bar.rc` or `cfg-lemonbar.rc` and uses
 `MOD_<NAME>_init_draw` hooks to replace `mod_collect` with recorded data.
 The real renderers, broker, multiplexer, replacer and dzen2 or lemonbar run
