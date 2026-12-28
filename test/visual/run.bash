@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Panel screenshots from recorded module data; see test/README.md.
 #   run.bash record            environment: MODULES, DURATION, FORCE
-#   run.bash check  [scenario...]
-#   run.bash update [scenario...]
+#   run.bash check  [backend|scenario|backend-scenario ...]
+#   run.bash update [backend|scenario|backend-scenario ...]
 set -u
 ROOT=$(cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd) || exit 2
 HERE=$ROOT/test/visual
@@ -32,15 +32,20 @@ start_panel() {
     bar=$!
 }
 
-export VISUAL_CONFIG=${VISUAL_CONFIG:-$ROOT/lib/nolifebar/cfg-top-bar.rc}
+declare -A configs=(
+    [dzen2]=$ROOT/lib/nolifebar/cfg-top-bar.rc
+    [lemonbar]=$ROOT/lib/nolifebar/cfg-lemonbar.rc
+)
 
 record() {
+    local -x VISUAL_CONFIG=${VISUAL_CONFIG:-${configs[dzen2]}}
     local duration=${DURATION:-90} name file failed=0 recorded=0
     local -a names wanted=()
     [[ $duration =~ ^[1-9][0-9]*$ ]] || die 'DURATION must be a number of seconds'
     if [[ -n ${MODULES:-} ]]; then read -r -a names <<< "${MODULES//,/ }"
     else mapfile -t names < <(bash -c 'source "$1" >/dev/null; printf "%s\n" "${CFG_MODULES[@]}"' _ "$VISUAL_CONFIG"); fi
     for name in "${names[@]}"; do
+        [[ $name != *.* ]] || die "expected a module name, got $name"
         file=$HERE/data/normal/$name.bash
         if [[ -f $file && $(head -n 1 "$file") == '# synthetic'* && ${FORCE:-0} != 1 ]]; then
             [[ -z ${MODULES:-} ]] || printf '%-12s kept: synthetic, FORCE=1 replaces it\n' "$name"
@@ -108,14 +113,48 @@ wait_stable() {
     return 1
 }
 
+# Only implicit backend choices depend on the shipped configs. An explicit
+# backend can also run with a caller-supplied VISUAL_CONFIG.
+select_scenarios() {
+    local backend scenario name arg dir count
+    local -a scenarios=(normal) available=() names=()
+    for dir in "$HERE"/data/*; do
+        [[ -d $dir && ${dir##*/} != normal && ${dir##*/} != no-data ]] || continue
+        scenarios+=("${dir##*/}")
+    done
+    scenarios+=(no-data)
+    for backend in dzen2 lemonbar; do
+        [[ -f ${configs[$backend]} ]] && available+=("$backend")
+        for scenario in "${scenarios[@]}"; do names+=("$backend-$scenario"); done
+    done
+    (($#)) || set -- "${available[@]}"
+    selected=()
+    for arg; do
+        count=${#selected[@]}
+        for name in "${names[@]}"; do
+            backend=${name%%-*}
+            if [[ $arg == "$backend" || $arg == "$name" ]]; then
+                selected+=("$name")
+            elif [[ $arg == "${name#*-}" && -f ${configs[$backend]} ]]; then
+                selected+=("$name")
+            fi
+        done
+        ((${#selected[@]} > count)) || die "unknown name $arg; known names: ${names[*]}"
+    done
+    ((${#selected[@]})) || die 'no backend configs found'
+}
+
 run_scenario() {
     local mode=$1 scenario=$2 expected=$HERE/expected/$2.png status=0 kind
-    export VISUAL_MODE=replay VISUAL_MODULES=''
-    case $scenario in
+    local backend=${2%%-*} data=${2#*-}
+    local -x VISUAL_CONFIG=${VISUAL_CONFIG:-${configs[$backend]}}
+    [[ -f $VISUAL_CONFIG ]] || die "missing config $VISUAL_CONFIG"
+    need "$backend"
+    export VISUAL_MODE=replay VISUAL_MODULES='' VISUAL_BACKEND=$backend
+    case $data in
         no-data) export VISUAL_DATA='' ;;
-        *)
-            [[ -d $HERE/data/$scenario ]] || die "unknown scenario $scenario"
-            export VISUAL_DATA="$HERE/data/$scenario $HERE/data/normal" ;;
+        normal) export VISUAL_DATA=$HERE/data/normal ;;
+        *) export VISUAL_DATA="$HERE/data/$data $HERE/data/normal" ;;
     esac
     # Collectors are replaced, but modules still check that their tools exist.
     mkdir -p "$work/stub"
@@ -162,10 +201,10 @@ mode=${1:-check}; shift || :
 case $mode in
     record) record ;;
     check|update)
-        need Xvfb import compare dzen2
-        (($#)) || set -- normal alert no-data
+        select_scenarios "$@"
+        need Xvfb import compare
         failed=0
-        for scenario; do run_scenario "$mode" "$scenario" || failed=1; done
+        for scenario in "${selected[@]}"; do run_scenario "$mode" "$scenario" || failed=1; done
         exit "$failed" ;;
     *) die "unknown command $mode" ;;
 esac
