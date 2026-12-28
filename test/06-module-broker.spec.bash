@@ -205,28 +205,37 @@ test_cava_frame_and_legacy_renderers_pause_resume() {
     stub pactl <<< 'exit 0'
     stub cava <<'SCRIPT'
 printf 'start\n' >> "$TMP_DIR/starts"
+if [[ -s $TMP_DIR/cava-pids ]]; then sample='7;0;'; else sample='1;2;'; fi
 echo "$BASHPID" >> "$TMP_DIR/cava-pids"
-printf '1;2;\n'
+printf '%s\n' "$sample"
 exec sleep 30
 SCRIPT
-    local legacy renderer count source_pid
-    for legacy in frame legacy; do
-        if [[ $legacy == frame ]]; then renderer="MOD_CAVA_draw_frame_plain() { printf 'frame:%s\\n' \"\$1\"; }"
-        else renderer="MOD_CAVA_draw_plain() { while IFS= read -r line; do printf 'legacy:%s\\n' \"\$line\"; done; }"; fi
+    local mode renderer count source_pid expected resumed
+    for mode in frame legacy text; do
+        : > "$TMP_DIR/cava-pids"
+        expected="$mode:1,2"
+        resumed="$mode:7,0"
+        case $mode in
+            frame) renderer="MOD_CAVA_draw_frame_plain() { printf 'frame:%s\\n' \"\$1\"; }" ;;
+            legacy) renderer="MOD_CAVA_draw_plain() { while IFS= read -r line; do printf 'legacy:%s\\n' \"\$line\"; done; }" ;;
+            text) renderer=''; expected='▂▃'; resumed='█▁' ;;
+        esac
         start_module cava_out <<SCRIPT
 $renderer
 MOD_NAME=MOD_CAVA
+CFG_HEIGHT=9
 mod_init_vars
 write_config() { : > "\$1"; }
 c_fn_create_file=write_config
 mod_loop
 SCRIPT
-        expect_frame "$legacy:1,2"$'\n'
+        expect_frame "$expected"$'\n'
         source_pid=$(tail -n 1 "$TMP_DIR/cava-pids")
         signal USR2; await process_gone "$source_pid"
         count=$(wc -l < "$TMP_DIR/starts"); pause 50
         assert_eq "$(wc -l < "$TMP_DIR/starts")" "$count"
         signal USR2; await file_line_count "$TMP_DIR/starts" "$((count+1))"
+        expect_frame "$resumed"$'\n'
         stop
         drain output
     done

@@ -30,6 +30,44 @@ mod_draw_frame_dzen2() {
     printf "^ca(3, kill -SIGUSR2 $$)^ca(1, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$_shared_cava_draw_frame_dzen2_out"
 }
 
+shared_cava_frame_text() {
+    local -n _shared_cava_frame_text_result_ref=$1
+    local -a _shared_cava_frame_text_values _shared_cava_frame_text_chars=("${c_bar_chars[@]}")
+    local _shared_cava_frame_text_value
+    local -i _shared_cava_frame_text_height=1 _shared_cava_frame_text_index
+    if ((${#_shared_cava_frame_text_chars[@]} == 0)); then
+        _shared_cava_frame_text_chars=(▁ ▂ ▃ ▄ ▅ ▆ ▇ █)
+    fi
+    local -i _shared_cava_frame_text_last="${#_shared_cava_frame_text_chars[@]} - 1"
+    if [[ -n ${c_height:-} && $c_height != *[!0-9]* ]] && ((10#$c_height > 0)); then
+        _shared_cava_frame_text_height=10#$c_height
+    fi
+
+    com_util_str_split _shared_cava_frame_text_values "$2" ,
+    _shared_cava_frame_text_result_ref=''
+    for _shared_cava_frame_text_value in "${_shared_cava_frame_text_values[@]}"; do
+        _shared_cava_frame_text_index=0
+        if [[ -n $_shared_cava_frame_text_value && $_shared_cava_frame_text_value != *[!0-9]* ]]; then
+            # Strip leading zeros before comparing lengths so oversized samples clamp before arithmetic.
+            _shared_cava_frame_text_value=${_shared_cava_frame_text_value#"${_shared_cava_frame_text_value%%[!0]*}"}
+            if ((${#_shared_cava_frame_text_value} <= ${#_shared_cava_frame_text_height} &&
+                 _shared_cava_frame_text_value < _shared_cava_frame_text_height)); then
+                _shared_cava_frame_text_index='(_shared_cava_frame_text_value * _shared_cava_frame_text_last +
+                    _shared_cava_frame_text_height / 2) / _shared_cava_frame_text_height'
+            else
+                _shared_cava_frame_text_index=_shared_cava_frame_text_last
+            fi
+        fi
+        _shared_cava_frame_text_result_ref+=${_shared_cava_frame_text_chars[_shared_cava_frame_text_index]}
+    done
+}
+
+shared_cava_draw_frame_text() {
+    local _shared_cava_draw_frame_text_out
+    shared_cava_frame_text _shared_cava_draw_frame_text_out "$1"
+    printf '%s\n' "$_shared_cava_draw_frame_text_out"
+}
+
 # Compatibility for existing callers and stream renderers in configuration.
 mod_draw_dzen2() {
     local _shared_cava_draw_dzen2_line _shared_cava_draw_dzen2_last_line=''
@@ -122,7 +160,8 @@ shared_cava_select_renderer() {
             return
         fi
     done
-    return 1
+    _com_module_draw_fn=shared_cava_draw_frame_text
+    g_shared_cava_frame_mode=1
 }
 
 shared_cava_apply_control() {

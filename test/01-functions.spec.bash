@@ -157,6 +157,34 @@ test_helper_scope() (
        $w == sentinel && $p == sentinel && $suffix == sentinel && $prefix == sentinel ]] || exit 1
 )
 
+test_cava_frame_text() {
+    source "$MODULE_CORE_DIR/sc.functions"
+    local c_height=7 result
+    unset c_bar_chars
+    shared_cava_frame_text result '0,1,2,3,4,5,6,7,8'
+    assert_eq "$result" '▁▂▃▄▅▆▇██'
+    shared_cava_frame_text result ',3,,bad,-1,2+3,7,'
+    assert_eq "$result" '▁▄▁▁▁▁█▁'
+    shared_cava_frame_text result '000,00003,18446744073709551616'
+    assert_eq "$result" '▁▄█'
+
+    c_height=28
+    local -a c_bar_chars=()
+    shared_cava_frame_text result '0,1,2,08,09,010,25,26,28,99'
+    assert_eq "$result" '▁▁▂▃▃▄▇███'
+    c_bar_chars=(. + '#')
+    shared_cava_frame_text result '0,6,7,14,20,21,28,29'
+    assert_eq "$result" '..+++###'
+
+    for c_height in 0 -1 ''; do
+        shared_cava_frame_text result '0,1'
+        assert_eq "$result" '.#'
+    done
+    unset c_height
+    shared_cava_frame_text result '0,1'
+    assert_eq "$result" '.#'
+}
+
 test_lifecycle_and_renderer_precedence() (
     MOD_NAME=MOD_TEST
     CFG_BACKEND=plain
@@ -209,6 +237,9 @@ test_lifecycle_and_renderer_precedence() (
         esac
         unset -f "$expected"
     done
+    shared_cava_select_renderer
+    assert_eq "$_com_module_draw_fn" shared_cava_draw_frame_text
+    assert_eq "$g_shared_cava_frame_mode" 1
 )
 
 
