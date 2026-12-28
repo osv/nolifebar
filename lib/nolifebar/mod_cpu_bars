@@ -35,6 +35,10 @@ g_cpu_bars_bar_params=""  # Cached adaptive bar parameters
 declare -A g_cpu_bars_usage=()  # Snapshot: total/cores "nice,user,system,virt" in 0.1%, *_perc, bar_params
 g_cpu_bars_draw_args=()         # Renderer arguments built from the last snapshot
 
+mod_draw_default() {
+    printf 'CPU %3s%%\n' "${3:---}"
+}
+
 mod_draw_dzen2() {
     local total_stats_dzen="$1"
     local cores_stats_dzen="$2"

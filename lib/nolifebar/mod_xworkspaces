@@ -141,7 +141,8 @@ mod_collect() {
 
 mod_on_data() { com_snapshot_read "$1" g_xworkspaces_indexes g_xworkspaces_actives g_xworkspaces_urgents g_xworkspaces_names g_xworkspaces_counts; }
 mod_loop() {
-    if [[ "$CFG_BACKEND" == dzen2 && $_com_module_draw_fn == mod_draw_default ]] &&
+    if [[ $CFG_BACKEND == lemonbar ||
+          ( $CFG_BACKEND == dzen2 && $_com_module_draw_fn == mod_draw_default ) ]] &&
        [[ -n "$c_print_action_cmd$c_print_action_cmd_prev$c_print_action_cmd_next" ]]; then
         com_util_check_dependencies xdotool
     fi

@@ -77,7 +77,10 @@ mod_collect() {
 mod_on_data() { com_snapshot_read "$1" g_xkbd_metrics; }
 mod_render() { if ((${#g_xkbd_metrics[@]})); then com_module_draw; fi; }
 mod_loop() {
-    [[ $CFG_BACKEND != dzen2 || $_com_module_draw_fn != mod_draw_dzen2 ]] || com_util_check_dependencies xkb-switch
+    if [[ $CFG_BACKEND == dzen2 && $_com_module_draw_fn == mod_draw_dzen2 ]] ||
+       [[ $CFG_BACKEND == lemonbar && $_com_module_draw_fn == MOD_XKBD_draw_lemonbar ]]; then
+        com_util_check_dependencies xkb-switch
+    fi
     com_event_run 0 snapshot
 }
 

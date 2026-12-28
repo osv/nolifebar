@@ -98,6 +98,11 @@ nvidia_draw_flags() {
         "${c_additional_render_params[@]}"
 }
 
+mod_draw_default() {
+    printf 'GPU %3s%% %3s°\n' "${g_nvidia_metric_values[utilization.gpu]:---}" \
+        "${g_nvidia_metric_values[temperature.gpu]:---}"
+}
+
 # First arg - fifo file for output
 mod_draw_dzen2() {
     local output=""

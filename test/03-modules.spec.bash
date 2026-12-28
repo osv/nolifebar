@@ -4,7 +4,7 @@ source "${BASH_SOURCE[0]%/*}/testlib.bash"
 modules_setup() {
     export CFG_BACKEND=dzen2
     local name
-    for name in nolifebar-xtitle nolifebar-xworkspaces nolifebar-kbd nolifebar-pa-status pactl cava bc awk systemctl journalctl nvidia-smi convert xprop; do
+    for name in nolifebar-xtitle nolifebar-xworkspaces nolifebar-kbd nolifebar-pa-status pactl cava bc awk systemctl journalctl nvidia-smi convert xprop xdotool xkb-switch; do
         stub "$name" <<< 'exit 0'
     done
     # Legacy module tests publish to a regular file, as in the original suite.
@@ -197,6 +197,23 @@ SCRIPT
     assert_eq "$output" $'abcdef\nabcdefg…\n'
 }
 
+test_xtitle_backend_escaping_after_truncation() {
+    run_module xtitle <<'SCRIPT'
+mod_init_vars
+CFG_BACKEND=lemonbar
+printf '%s\n' '%{A:reboot:}x%{A}' '%%{F#fff}' '👾^' | xtitle_truncate_text "$c_ellipsis" "$c_max_length"
+xtitle_truncate_text "$c_ellipsis" 5 <<< 'abc%{A}'
+xtitle_truncate_text '{A}' 5 <<< 'abc%xyz'
+CFG_BACKEND=dzen2
+xtitle_truncate_text "$c_ellipsis" 5 <<< 'a^%{'
+xtitle_truncate_text "$c_ellipsis" 5 <<< 'a^%{A}'
+CFG_BACKEND=plain
+xtitle_truncate_text "$c_ellipsis" 5 <<< 'a^%{'
+xtitle_truncate_text "$c_ellipsis" 5 <<< 'a^%{A}'
+SCRIPT
+    assert_eq "$output" $'% {A:reboot:}x% {A}\n%% {F#fff}\n👾^\nabc%…\nabc% {A}\na^^%{\na^^%{…\na^%{\na^%{…\n'
+}
+
 test_network_ping_loss_and_recovery() {
     export LC_ALL=C.utf8 LANGUAGE=uk:ru
     stub ping <<'SCRIPT'
@@ -319,6 +336,23 @@ MAIN_format_template
 SCRIPT
     assert_has "${output%$'\n'}" '{out_time}'
     [[ $output != *$'\n\n' ]]
+}
+
+test_cpu_default_renderer() {
+    export CFG_BACKEND=plain MOD_NAME=MOD_CPU_BARS
+    run_module cpu_bars <<'SCRIPT'
+com_event_run() {
+    g_cpu_bars_usage=([total_perc]=9 [nice_perc]=1 [user_perc]=2 [system_perc]=3 [virt_perc]=3)
+    cpu_bars_build_draw_args
+    mod_render
+    g_cpu_bars_usage=([total_perc]=100 [nice_perc]=0 [user_perc]=100 [system_perc]=0 [virt_perc]=0)
+    cpu_bars_build_draw_args
+    mod_render
+    exit 0
+}
+com_module_run
+SCRIPT
+    assert_eq "$output" $'CPU   9%\nCPU 100%\n'
 }
 
 test_cpu_custom_backend_does_not_build_dzen_graphics() {
@@ -610,6 +644,44 @@ printf 'g_shared_cava_ok\n'
 SCRIPT
         assert_has "$output" g_shared_cava_ok
     done
+}
+
+test_lemonbar_workspace_action_dependencies() {
+    export CFG_BACKEND=lemonbar
+    run_module xworkspaces <<'SCRIPT'
+com_event_run() { :; }
+com_util_check_dependencies() { printf '%s %s %s\n' "$CFG_BACKEND" "$_com_module_draw_fn" "$*"; }
+for _com_module_draw_fn in mod_draw_default MOD_XWORKSPACES_draw_lemonbar; do
+    mod_init_vars
+    mod_loop
+    c_print_action_cmd='xdotool set_desktop %i' mod_loop
+    c_print_action_cmd_prev='xdotool set_desktop %i' mod_loop
+    c_print_action_cmd_next='xdotool set_desktop %i' mod_loop
+done
+CFG_BACKEND=dzen2
+mod_init_vars
+_com_module_draw_fn=MOD_XWORKSPACES_draw_dzen2
+mod_loop
+_com_module_draw_fn=mod_draw_default
+mod_loop
+CFG_BACKEND=plain
+mod_loop
+SCRIPT
+    local default=$'lemonbar mod_draw_default xdotool\n'
+    local custom=$'lemonbar MOD_XWORKSPACES_draw_lemonbar xdotool\n'
+    assert_eq "$output" "$default$default$default$custom$custom$custom"$'dzen2 mod_draw_default xdotool\n'
+}
+
+test_lemonbar_keyboard_renderer_dependencies() {
+    export CFG_BACKEND=lemonbar
+    run_module xkbd <<'SCRIPT'
+com_event_run() { printf 'run\n'; }
+com_util_check_dependencies() { printf '%s\n' "$@"; }
+for _com_module_draw_fn in mod_draw_default MOD_XKBD_draw MOD_XKBD_draw_lemonbar; do
+    mod_loop
+done
+SCRIPT
+    assert_eq "$output" $'run\nrun\nxkb-switch\nrun\n'
 }
 
 test_dependency_checks_follow_renderer() {
