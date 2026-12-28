@@ -10,6 +10,8 @@ on:
 
 jobs:
   build:
+    # Branches of this repository already run on push; pull requests add forks.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -43,6 +45,7 @@ jobs:
 
   # Builds the Nix package and compares panel screenshots, see test/README.md.
   visual:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
