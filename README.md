@@ -27,6 +27,64 @@ FIFO transport and launcher. `make check` runs the same suite. Tests use Bash an
 a test-only C helper, mock collectors and a mock backend; they do not require
 Python or an X11 session. See [test conventions](test/README.md).
 
+# Lemonbar panel
+
+From the checkout, run one of:
+
+```bash
+nix run .#nolifebar-start -- lib/nolifebar/cfg-lemonbar.rc
+bin/nolifebar-start lib/nolifebar/cfg-lemonbar.rc    # after make, without Nix
+```
+
+Use an X11 session with Terminus, Noto Sans and Noto Color Emoji. The flake's
+`packageWithOptions` enables `useLemonbar` by default, adding coreutils and
+our patched lemonbar-xft to the launcher's PATH. Set `options.useLemonbar = false;`
+to omit those dependencies. Unpatched lemonbar-xft shows boxes for emoji above
+U+FFFF even with the fallback font installed.
+
+Without Nix, put these programs on `PATH` in addition to the built
+`nolifebar-*` binaries. A module that finds one of its programs missing stops,
+and the log names it in `Missing executables`.
+
+| Needed for | Programs |
+| --- | --- |
+| Launcher and panel | `bash`, `setsid`, `stdbuf`, lemonbar with Xft |
+| Workspace and keyboard clicks | `xdotool`, `xkb-switch` |
+| Volume and audio spectra | `pactl`, `cava` |
+| Network | `bc`, `awk`, `ping`, `iwgetid`, `iwevent` |
+| XMonad layout | `xprop`; `xmonadctl` for its clicks |
+| NVIDIA GPU | `nvidia-smi` |
+| Popups | `dzen2`, `xdotool`, `xdpyinfo` |
+
+The panel uses Terminus at size 12 and truncates live window titles to 35
+characters including the ellipsis. Network rates appear as `12↓ 12↑` followed
+by latency. CPU, memory and swap turn red at 90% in the default theme.
+
+The selected workspace is drawn on a coloured background. Other workspaces with
+windows use the normal text colour, and empty ones are hidden. The panel shows
+at most 15 workspaces besides the selected one.
+
+| Block | Left click | Wheel up / down | Right click |
+| --- | --- | --- | --- |
+| Workspace | Switch to it | Previous / next desktop | |
+| XMonad layout (with `xmonadctl`) | Default layout | Next / previous layout | |
+| Keyboard | Next layout | | |
+| Volume | Toggle mute | +5% / −5% | Set to 20% or restore |
+| CAVA output or input | Pause or resume that spectrum | | |
+| Network, CPU, memory, GPU | | | Show details |
+| Battery | Show details | | |
+| Clock | Toggle date and seconds | | Show world clocks |
+
+To customize the panel, edit `CFG_MODULES` and the matching `{out_name}` slots
+in `MAIN_format_template`. Change `THEME_CATPPUCCIN_MACCHIATO` in
+`CFG_REPLACE_TXT` to switch themes. A theme of your own must give colours as
+`#RRGGBB`: lemonbar does not understand X11 names such as `white`.
+
+The multiplexer consumes braces in the template. Put `<LB_RIGHT>` there and
+expand it to `%{r}` in `CFG_REPLACE_TXT`. Keep raw `%{…}` out of the template.
+Replacements also apply to window titles. Never put `%{A` in a replacement,
+leave a value empty or start it with `{`.
+
 # Writing a module
 
 Use Bash and the shared event loop for new modules. A module supplies collection,

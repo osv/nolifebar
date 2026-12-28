@@ -74,19 +74,27 @@ inside line records. Text replies and frames preserve trailing newlines and UTF-
 ## Panel screenshots
 
 ```bash
-make test-visual                            # compare; all scenarios
-make test-visual SCENARIOS=alert            # one scenario
-make test-visual-update                     # replace the expected pictures
-nix flake check                             # the same comparison in a sandbox
+make test-visual                             # both programs, including clicks
+make test-visual SCENARIOS="lemonbar-alert"  # one picture
+make test-visual SCENARIOS=lemonbar          # all lemonbar scenarios
+make test-visual SCENARIOS=alert             # alert for both programs
+make test-visual SCENARIOS=lemonbar-clicks   # real clicks and a two-frame burst
+make test-visual-update                      # replace pictures, skip clicks
+nix flake check                              # run the checks in a sandbox
 ```
 
-`test/visual/panel.rc` sources the shipped `cfg-top-bar.rc` and uses the
-`MOD_<NAME>_init_draw` hooks to replace `mod_collect` with recorded data. Module
-renderers, the broker, multiplexer, replacer and dzen2 are the real ones, running
-on a private Xvfb. The clock shows 12:34. Collectors are not covered here; they
-belong to `03-modules` and `06-module-broker`.
+Pictures are named `<program>-<scenario>`, for example
+`test/visual/expected/lemonbar-alert.png`. Overlapping selections run once.
+With `VISUAL_CONFIG`, name the program explicitly so only that program uses
+your config, e.g. `VISUAL_CONFIG=custom.rc make test-visual SCENARIOS=lemonbar`.
 
-A scenario fails on any different pixel, an error in the panel log or a module
+`test/visual/panel.rc` sources `cfg-top-bar.rc` or `cfg-lemonbar.rc` and uses
+`MOD_<NAME>_init_draw` hooks to replace `mod_collect` with recorded data.
+The real renderers, broker, multiplexer, replacer and dzen2 or lemonbar run
+on a private Xvfb. The clock shows 12:34. Collector tests belong to
+`03-modules` and `06-module-broker`.
+
+A screenshot fails on any different pixel, an error in the panel log or a module
 without data. It leaves `actual`, `expected`, `diff` pictures and the log in
 `test/visual/out/`. Nix pins fonts and tools, which is why these tests are not
 part of `make test`. Expected pictures are verified on x86_64 only.
@@ -97,8 +105,15 @@ part of `make test`. Expected pictures are verified on x86_64 only.
 | `alert` | `data/alert/`, falling back to `data/normal/` for other modules |
 | `no-data` | none: collectors stay silent, as before the first sample |
 
-A new directory in `data/` is a new scenario; put only the changed modules there
-and name it in `SCENARIOS` (add it to the default list in `run.bash`).
+New directories in `test/visual/data/` are discovered automatically. Put only
+the changed modules there. In each directory, `<module>.<program>.bash` takes
+precedence over `<module>.bash` before falling back to `data/normal/`.
+
+`lemonbar-clicks` uses four normal samples and has no expected PNG. It checks
+that the second of two frames sent together reaches the screen, then uses
+xdotool to click the keyboard, first workspace and CAVA output and scroll
+over volume. Stubs record the external commands. The CAVA collector checks
+for a pause request and the picture must stay unchanged.
 
 ### Recording data
 
@@ -128,6 +143,16 @@ sample_line='Volume: 55 Muted: no Sink: test-sink'    # line modules
 
 The window title, Wi-Fi name and audio sink are replaced while recording
 (`visual_sanitize` in `panel.rc`). Review the files before committing.
+
+To regenerate the lemonbar spectra, run Python 3 with `cava` on PATH. The
+script feeds synthetic audio through a FIFO and selects a frame after warm-up.
+Review the new samples before updating the pictures and the literal glyph
+checks in `test/08-lemonbar.spec.bash`.
+
+```bash
+python3 test/visual/cava-samples.py cava_out > test/visual/data/normal/cava_out.lemonbar.bash
+python3 test/visual/cava-samples.py cava_in > test/visual/data/normal/cava_in.lemonbar.bash
+```
 
 ## Coverage retained from the Python suites
 
