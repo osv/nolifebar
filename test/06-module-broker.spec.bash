@@ -375,6 +375,24 @@ SCRIPT
     expect_exit 1; assert_file "$TMP_DIR/starts" $'start\n'
     drain "$proc.err"; assert_has "$reply" 'no restart'
 }
+# The broker exits on the reply to EOF without waiting for the worker, so the
+# reason must be logged before it. The source succeeds to keep the broker silent.
+test_collector_end_is_logged_before_broker_exits() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+exec {delay_fd}<> <(:)
+com_log_error() {
+    IFS= read -r -t .5 -u "$delay_fd" unused || :
+    printf '[ERROR] %s\n' "$*" >&2
+}
+mod_collect() { :; }
+mod_on_data() { :; }
+mod_render() { :; }
+com_event_run
+SCRIPT
+    expect_exit 1
+    drain "$proc.err"; assert_has "$reply" 'collector ended; module stopped (no restart)'
+}
 test_duplicate_data_and_replaced_pending_snapshot() {
     start_broker; respond
     source_send $'A\n'; expect_event DA
