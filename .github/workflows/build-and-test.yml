@@ -3,7 +3,7 @@ name: Build and Test
 on:
   push:
     branches:
-      - main
+      - '**'
   pull_request:
     branches:
       - main
@@ -52,6 +52,13 @@ jobs:
 
     - name: Install Nix
       uses: cachix/install-nix-action@v31
+
+    # Keeps fonts, tools and the dzen2 fork; the panel itself is rebuilt.
+    - name: Cache the Nix store
+      uses: nix-community/cache-nix-action@v7
+      with:
+        primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'flake.nix') }}
+        restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Check the flake
       run: nix flake check -L
