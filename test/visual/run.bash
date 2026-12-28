@@ -116,7 +116,8 @@ wait_stable() {
 # Only implicit backend choices depend on the shipped configs. An explicit
 # backend can also run with a caller-supplied VISUAL_CONFIG.
 select_scenarios() {
-    local backend scenario name arg dir count
+    local backend scenario name arg dir matched
+    local -A seen=()
     local -a scenarios=(normal) available=() names=()
     for dir in "$HERE"/data/*; do
         [[ -d $dir && ${dir##*/} != normal && ${dir##*/} != no-data ]] || continue
@@ -127,33 +128,38 @@ select_scenarios() {
         [[ -f ${configs[$backend]} ]] && available+=("$backend")
         for scenario in "${scenarios[@]}"; do names+=("$backend-$scenario"); done
     done
+    names+=(lemonbar-clicks)
     (($#)) || set -- "${available[@]}"
     selected=()
     for arg; do
-        count=${#selected[@]}
+        matched=0
         for name in "${names[@]}"; do
             backend=${name%%-*}
-            if [[ $arg == "$backend" || $arg == "$name" ]]; then
-                selected+=("$name")
-            elif [[ $arg == "${name#*-}" && -f ${configs[$backend]} ]]; then
-                selected+=("$name")
-            fi
+            [[ $arg == "$backend" || $arg == "$name" ||
+               ( $arg == "${name#*-}" && -f ${configs[$backend]} ) ]] || continue
+            matched=1
+            [[ -z ${seen[$name]:-} ]] || continue
+            seen[$name]=1
+            if [[ $mode == update && $name == lemonbar-clicks ]]; then
+                echo "skip  $name: no picture to update"
+            else selected+=("$name"); fi
         done
-        ((${#selected[@]} > count)) || die "unknown name $arg; known names: ${names[*]}"
+        ((matched)) || die "unknown name $arg; known names: ${names[*]}"
     done
-    ((${#selected[@]})) || die 'no backend configs found'
+    ((${#seen[@]})) || die 'no backend configs found'
 }
 
 run_scenario() {
     local mode=$1 scenario=$2 expected=$HERE/expected/$2.png status=0 kind
-    local backend=${2%%-*} data=${2#*-}
+    local backend=${2%%-*} data=${2#*-} deadline real_xdotool
+    local -x PATH=$PATH
     local -x VISUAL_CONFIG=${VISUAL_CONFIG:-${configs[$backend]}}
     [[ -f $VISUAL_CONFIG ]] || die "missing config $VISUAL_CONFIG"
     need "$backend"
     export VISUAL_MODE=replay VISUAL_MODULES='' VISUAL_BACKEND=$backend
     case $data in
         no-data) export VISUAL_DATA='' ;;
-        normal) export VISUAL_DATA=$HERE/data/normal ;;
+        normal|clicks) export VISUAL_DATA=$HERE/data/normal ;;
         *) export VISUAL_DATA="$HERE/data/$data $HERE/data/normal" ;;
     esac
     # Collectors are replaced, but modules still check that their tools exist.
@@ -162,15 +168,24 @@ run_scenario() {
     : > "$work/display"
     Xvfb -displayfd 9 -noreset -screen 0 "$GEOMETRY" 9> "$work/display" 2> "$work/xvfb.log" &
     xvfb=$!
+    deadline=$((SECONDS + 10))
     until [[ -s $work/display ]]; do
-        kill -0 "$xvfb" 2>/dev/null || { cat "$work/xvfb.log" >&2; die 'Xvfb did not start'; }
+        ((SECONDS < deadline)) && kill -0 "$xvfb" 2>/dev/null ||
+            { tail "$work/xvfb.log" >&2; die 'Xvfb did not start'; }
         sleep .05
     done
-    DISPLAY=:$(<"$work/display") PATH=$PATH:$work/stub
-    export DISPLAY PATH
-    start_panel "$scenario"
+    export DISPLAY=:$(<"$work/display")
+    if [[ $scenario == lemonbar-clicks ]]; then
+        source "$HERE/clicks.bash" || die 'cannot load clicks.bash'
+        start_click_panel
+    else
+        PATH=$PATH:$work/stub
+        start_panel "$scenario"
+    fi
 
-    if [[ $mode == update ]]; then
+    if [[ $scenario == lemonbar-clicks ]]; then
+        check_clicks || status=1
+    elif [[ $mode == update ]]; then
         wait_stable || { echo "$scenario: picture keeps changing"; status=1; }
     elif [[ ! -f $expected ]]; then
         echo "$scenario: no expected picture; run: make test-visual-update"; wait_stable; status=1
