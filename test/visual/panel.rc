@@ -1,0 +1,117 @@
+# Test-only wrapper around the shipped config; see test/README.md.
+# MOD_<NAME>_init_draw runs after a module has defined its functions and before
+# mod_loop, so the hook can swap mod_collect without changing any module.
+#
+# VISUAL_MODE     record | replay
+# VISUAL_CONFIG   config under test
+# VISUAL_MODULES  optional module list replacing CFG_MODULES
+# VISUAL_DATA     replay: data directories, first match wins; empty = no samples
+# VISUAL_OUT      record: directory for new samples
+source "$VISUAL_CONFIG"
+
+[[ -z $VISUAL_MODULES ]] || read -r -a CFG_MODULES <<< "$VISUAL_MODULES"
+if [[ $VISUAL_MODE == record ]]; then
+    CFG_STATUS_BAR_CMD=(bash -c 'exec cat >/dev/null')
+fi
+
+# Replace private or machine-specific text before it reaches a data file.
+visual_sanitize() {
+    local -n visual_sanitize_ref=$1
+    case $visual_module in
+        xtitle) visual_sanitize_ref='^fn(Noto Color Emoji)👾^fn(Noto Sans) Заголовок окна: Window title, 0123456789…' ;;
+        pulse) visual_sanitize_ref="${visual_sanitize_ref%%Sink: *}Sink: test-sink" ;;
+        network)
+            local ssid=${g_network_metric_values[wifi_ssid]:-}
+            [[ -z $ssid || $ssid == - ]] || visual_sanitize_ref=${visual_sanitize_ref//"$ssid"/TestNet} ;;
+    esac
+}
+
+visual_save() {
+    local name key value file=$VISUAL_OUT/$visual_module.bash
+    local -a keys
+    {
+        if ((${#visual_names[@]})); then
+            printf 'sample_vars=(%s)\n' "${visual_names[*]}"
+            for name in "${visual_names[@]}"; do
+                local -n array=$name
+                if [[ ${array@a} == *A* ]]; then
+                    mapfile -t keys < <(printf '%s\n' "${!array[@]}" | LC_ALL=C sort)
+                    printf 'declare -A %s=(\n' "$name"
+                    for key in "${keys[@]}"; do
+                        [[ -n $key ]] || continue
+                        value=${array[$key]}; visual_sanitize value
+                        printf '    [%s]=%s\n' "${key@Q}" "${value@Q}"
+                    done
+                    printf ')\n'
+                else
+                    printf '%s=(' "$name"
+                    for value in "${array[@]}"; do visual_sanitize value; printf ' %s' "${value@Q}"; done
+                    printf ' )\n'
+                fi
+                unset -n array
+            done
+        else
+            value=$1; visual_sanitize value
+            printf 'sample_line=%s\n' "${value@Q}"
+        fi
+    } > "$file.tmp"
+    mv "$file.tmp" "$file"
+}
+
+visual_record() {
+    eval "visual_real_$(declare -f mod_on_data)"
+    eval "visual_real_$(declare -f com_snapshot_read)"
+    visual_names=()
+    # The variables holding a snapshot are the arguments mod_on_data decodes.
+    com_snapshot_read() {
+        ((!${visual_in_data:-0})) || visual_names=("${@:2}")
+        visual_real_com_snapshot_read "$@"
+    }
+    mod_on_data() {
+        visual_in_data=1
+        visual_real_mod_on_data "$1" || return $?
+        visual_in_data=0
+        visual_save "$1"
+    }
+}
+
+visual_replay() {
+    local dir
+    visual_file=''
+    for dir in $VISUAL_DATA; do
+        if [[ -f $dir/$visual_module.bash ]]; then visual_file=$dir/$visual_module.bash; break; fi
+    done
+    if [[ -n $VISUAL_DATA && -z $visual_file ]]; then
+        com_log_error "No recorded data; run: make snapshot-record MODULES=$visual_module"
+        exit 1
+    fi
+    mod_collectors_init() { :; }
+    mod_collect() {
+        local sample_line=''
+        local -a sample_vars=()
+        if [[ -n $visual_file ]]; then
+            source "$visual_file"
+            if ((${#sample_vars[@]})); then com_snapshot_emit "${sample_vars[@]}"
+            else printf '%s\n' "$sample_line"; fi
+        fi
+        exec sleep infinity
+    }
+}
+
+visual_hook() {
+    visual_module=${MOD_NAME#MOD_}; visual_module=${visual_module,,}
+    if declare -F "visual_config_${MOD_NAME}_init_draw" >/dev/null; then "visual_config_${MOD_NAME}_init_draw"; fi
+    if ! declare -F mod_collect >/dev/null; then
+        [[ $VISUAL_MODE != record ]] || : > "$VISUAL_OUT/$visual_module.nocollector"
+    elif [[ $VISUAL_MODE == record ]]; then visual_record
+    else visual_replay; fi
+    if [[ $VISUAL_MODE == replay && $visual_module == time ]]; then
+        mod_render() { com_module_draw 12:34; }
+    fi
+}
+
+for visual_name in "${CFG_MODULES[@]}"; do
+    visual_name=MOD_${visual_name^^}_init_draw
+    if declare -F "$visual_name" >/dev/null; then eval "visual_config_$(declare -f "$visual_name")"; fi
+    eval "$visual_name() { visual_hook; }"
+done

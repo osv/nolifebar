@@ -48,16 +48,16 @@ CFG_REPLACE_TXT="$THEME_CATPPUCCIN_MACCHIATO"
 CFG_HEIGHT=30
 CFG_POPUP_LINE_HEIGHT=22
 # Status bar command, dzen2
-# CFG_STATUS_BAR_CMD=(/home/osv/work/other/repos/github.com/robm/dzen/dzen2 -dock
+# CFG_STATUS_BAR_CMD=(dzen2 -dock
 #                     -bg "$BG"
 #                     -fg "$FG"
 #                     -ta l -h "${CFG_HEIGHT}")
 
-CFG_STATUS_BAR_CMD=(/home/osv/work/other/repos/github.com/robm/dzen/src/dzen2 -dock
+CFG_STATUS_BAR_CMD=(dzen2 -dock
                     -e "button3="
                     -ta l -h "${CFG_HEIGHT}")
 
-CFG_DZEN2_POPUP_CMD=(/home/osv/work/other/repos/github.com/robm/dzen/src/dzen2
+CFG_DZEN2_POPUP_CMD=(dzen2
                      -b "1,#777"
                      -pad "5,5")
 
@@ -361,6 +361,8 @@ MOD_BATTERY_init_vars() {
 MOD_NVIDIA_draw_dzen2() {
   local memory_total="${g_nvidia_metric_values[memory.total]}"
   local memory_used="${g_nvidia_metric_values[memory.used]}"
+  # Empty before the first sample, "[N/A]" on some GPUs: draw an empty bar.
+  [[ $memory_total =~ ^[1-9][0-9]*$ && $memory_used =~ ^[0-9]+$ ]] || memory_total=1 memory_used=0
 
   local mem_bar
   com_dzen2_draw_stacked_bar mem_bar \

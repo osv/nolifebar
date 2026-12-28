@@ -159,6 +159,15 @@ void process_line_inplace(char *buffer, size_t buffer_size, Replacement *replace
     }
 }
 
+// Print a line with replacements. Three passes, so that a replacement which
+// refers to another one is resolved too.
+static void print_replaced(char *buffer, const char *line, Replacement *replacements) {
+    memcpy(buffer, line, strlen(line) + 1);
+    for (int i = 0; i < 3; i++) process_line_inplace(buffer, BUFFER_SIZE, replacements);
+    printf("%s\n", buffer);
+    fflush(stdout);
+}
+
 int main(int argc, char *argv[]) {
     if (argc < 2) {
         printf("Usage: %s <replacement_file>\n"
@@ -190,9 +199,10 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    char buffer[BUFFER_SIZE];
-    char last_line[BUFFER_SIZE];
-    last_line[0] = '\0';  // Initialize last line as an empty string
+    static char buffer[BUFFER_SIZE];
+    static char last_line[BUFFER_SIZE];  // Empty until the first line
+    static char input[BUFFER_SIZE];      // Unprocessed input, may end with a partial line
+    size_t input_used = 0;
 
     fd_set fds;
     int max_fd = (STDIN_FILENO > inotify_fd) ? STDIN_FILENO : inotify_fd;
@@ -209,27 +219,36 @@ int main(int argc, char *argv[]) {
         }
 
         if (FD_ISSET(STDIN_FILENO, &fds)) {
-            if (fgets(buffer, BUFFER_SIZE, stdin) == NULL) {
-                if (feof(stdin)) {
-                    break;
-                } else {
-                    perror("fgets");
-                    continue;
-                }
+            // Not stdio: select() cannot see lines left in a FILE buffer, and the
+            // last of several lines read at once would wait for the next update.
+            ssize_t count = read(STDIN_FILENO, input + input_used, sizeof(input) - 1 - input_used);
+            if (count < 0) {
+                if (errno == EINTR || errno == EAGAIN) continue;
+                perror("read");
+                break;
             }
+            input_used += (size_t)count;
 
-            // Remove trailing newline
-            buffer[strcspn(buffer, "\n")] = '\0';
+            char *line = input;
+            char *end = input + input_used;
+            char *newline;
+            while ((newline = memchr(line, '\n', (size_t)(end - line))) != NULL) {
+                *newline = '\0';
+                memcpy(last_line, line, strlen(line) + 1);
+                print_replaced(buffer, line, replacements);
+                line = newline + 1;
+            }
+            input_used = (size_t)(end - line);
 
-            // Copy to last line buffer
-            strncpy(last_line, buffer, BUFFER_SIZE);
-
-            // Process line with replacements in place. 3 times - to ensure replacement reference will be replaced too
-            process_line_inplace(buffer, BUFFER_SIZE, replacements);
-            process_line_inplace(buffer, BUFFER_SIZE, replacements);
-            process_line_inplace(buffer, BUFFER_SIZE, replacements);
-            printf("%s\n", buffer);
-            fflush(stdout);
+            // Flush an unterminated line at EOF or when it fills the buffer.
+            if (input_used > 0 && (count == 0 || input_used == sizeof(input) - 1)) {
+                *end = '\0';
+                memcpy(last_line, line, strlen(line) + 1);
+                print_replaced(buffer, line, replacements);
+                input_used = 0;
+            }
+            if (count == 0) break;
+            memmove(input, line, input_used);
         }
 
         if (FD_ISSET(inotify_fd, &fds)) {
@@ -252,13 +271,7 @@ int main(int argc, char *argv[]) {
                         break;
                     }
 
-                    // Reprocess the last line, 3 times - to ensure replacement reference will be replaced too
-                    strncpy(buffer, last_line, BUFFER_SIZE);
-                    process_line_inplace(buffer, BUFFER_SIZE, replacements);
-                    process_line_inplace(buffer, BUFFER_SIZE, replacements);
-                    process_line_inplace(buffer, BUFFER_SIZE, replacements);
-                    printf("%s\n", buffer);
-                    fflush(stdout);
+                    print_replaced(buffer, last_line, replacements);
                 }
                 i += EVENT_SIZE + event->len;
             }

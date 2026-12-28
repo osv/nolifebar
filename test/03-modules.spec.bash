@@ -330,7 +330,9 @@ plain_draw() { printf 'CPU %s\n' "$3"; }
 _com_module_draw_fn=plain_draw
 g_cpu_bars_previous_stats=('cpu 10 0 0 90 0 0 0 0 0 0')
 g_cpu_bars_current_stats=('cpu 20 0 0 180 0 0 0 0 0 0')
-cpu_bars_calculate_and_print_usage
+cpu_bars_calculate_usage
+cpu_bars_build_draw_args
+cpu_bars_redraw
 SCRIPT
     assert_has "$output" $'CPU 10\n'
 }
@@ -479,6 +481,36 @@ SCRIPT
     [[ $output == *$'0\n' ]]
 }
 
+# Snapshots carry numbers only, so the renderer stays out of the collector.
+test_cpu_collector_emits_data_without_markup() {
+    export CFG_BACKEND=dzen2 CFG_HEIGHT=24
+    run_module cpu_bars <<'SCRIPT'
+mod_init_vars
+c_adaptive_bars=0
+mod_collect_once() {
+    local samples=0
+    cpu_bars_get_cpu_stats() {
+        local -n stats_ref=$1
+        stats_ref=("cpu $((samples * 10)) 0 0 $((samples * 90)) 0 0 0 0 0 0"
+                   "cpu0 $((samples * 30)) 0 0 $((samples * 70)) 0 0 0 0 0 0")
+        samples=$((samples + 1))
+    }
+    com_event_collect_wait() { ((samples < 3)) || exit 0; }
+    mod_collect
+}
+IFS= read -r -d '' payload < <(com_dzen2_draw_h_stacked_bars() { echo DRAWN_IN_COLLECTOR; }; mod_collect_once)
+printf 'payload=%s\n' "$payload"
+mod_on_data "$payload"
+printf 'usage=%s;%s;%s\n' "${g_cpu_bars_usage[total]}" "${g_cpu_bars_usage[cores]}" "${g_cpu_bars_usage[total_perc]}"
+_com_module_draw_fn=mod_draw_dzen2
+printf 'frame='; mod_render
+SCRIPT
+    assert_has "$output" 'usage=0,100,0,0;0,300,0,0;10'
+    local payload=${output%%$'\nusage='*}
+    assert_lacks "$payload" '^'; assert_lacks "$payload" DRAWN_IN_COLLECTOR
+    assert_has "${output#*frame=}" 'CPU 10%'; assert_has "${output#*frame=}" '^r('
+}
+
 test_cpu_redraw_uses_last_complete_sample() {
     export CFG_BACKEND=plain
     run_module cpu_bars <<'SCRIPT'
@@ -487,7 +519,9 @@ g_cpu_bars_previous_stats=('cpu 10 0 0 90 0 0 0 0 0 0')
 g_cpu_bars_current_stats=('cpu 20 0 0 180 0 0 0 0 0 0')
 render() { printf '%s %s\n' "$3" "$g_cpu_bars_show_total_only"; }
 _com_module_draw_fn=render
-cpu_bars_calculate_and_print_usage
+cpu_bars_calculate_usage
+cpu_bars_build_draw_args
+cpu_bars_redraw
 # The next sampling interval may have a new baseline but no new final sample.
 g_cpu_bars_previous_stats=('cpu 40 0 0 360 0 0 0 0 0 0')
 kill -USR1 "$$"

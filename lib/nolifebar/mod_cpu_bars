@@ -32,7 +32,8 @@ mod_init_vars() {
 
 g_cpu_bars_show_total_only=0
 g_cpu_bars_bar_params=""  # Cached adaptive bar parameters
-g_cpu_bars_draw_args=()
+declare -A g_cpu_bars_usage=()  # Snapshot: total/cores "nice,user,system,virt" in 0.1%, *_perc, bar_params
+g_cpu_bars_draw_args=()         # Renderer arguments built from the last snapshot
 
 mod_draw_dzen2() {
     local total_stats_dzen="$1"
@@ -128,8 +129,8 @@ cpu_bars_get_cpu_stats() {
     done < /proc/stat
 }
 
-# Function to calculate and print CPU usage
-cpu_bars_calculate_and_print_usage() {
+# Calculate CPU usage between the two samples into g_cpu_bars_usage
+cpu_bars_calculate_usage() {
     local i
     local result_cores=""
     local result_total=""
@@ -214,6 +215,15 @@ cpu_bars_calculate_and_print_usage() {
         fi
     done
 
+    g_cpu_bars_usage=(
+        [total]="$result_total" [cores]="$result_cores" [bar_params]="$g_cpu_bars_bar_params"
+        [total_perc]="$total_cpu_perc" [nice_perc]="$total_nice_perc" [user_perc]="$total_user_perc"
+        [system_perc]="$total_system_perc" [virt_perc]="$total_virt_perc"
+    )
+}
+
+# Build renderer arguments once per snapshot; clicks redraw them unchanged.
+cpu_bars_build_draw_args() {
     local total_stats_dzen="" cores_stats_dzen=""
     if [[ "$CFG_BACKEND" == dzen2 ]]; then
         com_dzen2_draw_h_stacked_bars total_stats_dzen \
@@ -222,40 +232,36 @@ cpu_bars_calculate_and_print_usage() {
             "${c_additional_total_params[@]}" \
             -max_value 1000 \
             -stacks 4 \
-            -values "$result_total"
+            -values "${g_cpu_bars_usage[total]}"
 
         if ((c_adaptive_bars)); then
             # Use cached adaptive bar parameters
             com_dzen2_draw_h_stacked_bars cores_stats_dzen \
                 "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
-                -text "CPU ${total_cpu_perc}%" \
+                -text "CPU ${g_cpu_bars_usage[total_perc]}%" \
                 "${c_additional_core_params[@]}" \
                 -max_value 1000 \
                 -stacks 4 \
-                -values "$result_cores" \
-                -bar_params "$g_cpu_bars_bar_params"
+                -values "${g_cpu_bars_usage[cores]}" \
+                -bar_params "${g_cpu_bars_usage[bar_params]}"
         else
             # Use uniform bar width and padding
             com_dzen2_draw_h_stacked_bars cores_stats_dzen \
                 "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
                 -bar_width 3 \
-                -text "CPU ${total_cpu_perc}%" \
+                -text "CPU ${g_cpu_bars_usage[total_perc]}%" \
                 "${c_additional_core_params[@]}" \
                 -max_value 1000 \
                 -stacks 4 \
-                -values "$result_cores"
+                -values "${g_cpu_bars_usage[cores]}"
         fi
     fi
 
     g_cpu_bars_draw_args=(
-        "$total_stats_dzen" "$cores_stats_dzen" "$total_cpu_perc"
-        "$total_nice_perc" "$total_user_perc" "$total_system_perc" "$total_virt_perc"
+        "$total_stats_dzen" "$cores_stats_dzen" "${g_cpu_bars_usage[total_perc]}"
+        "${g_cpu_bars_usage[nice_perc]}" "${g_cpu_bars_usage[user_perc]}"
+        "${g_cpu_bars_usage[system_perc]}" "${g_cpu_bars_usage[virt_perc]}"
     )
-    if [[ ${g_cpu_bars_collecting:-0} == 1 ]]; then
-        com_snapshot_emit g_cpu_bars_draw_args
-    else
-        cpu_bars_redraw
-    fi
 }
 
 cpu_bars_redraw() {
@@ -277,18 +283,21 @@ mod_collect() {
             -freq_threshold "$c_freq_threshold"
     fi
 
-    g_cpu_bars_collecting=1
     while true; do
         declare -a g_cpu_bars_previous_stats
         cpu_bars_get_cpu_stats g_cpu_bars_previous_stats
         com_event_collect_wait "$c_interval"
         declare -a g_cpu_bars_current_stats
         cpu_bars_get_cpu_stats g_cpu_bars_current_stats
-        cpu_bars_calculate_and_print_usage
+        cpu_bars_calculate_usage
+        com_snapshot_emit g_cpu_bars_usage
     done
 }
 
-mod_on_data() { com_snapshot_read "$1" g_cpu_bars_draw_args; }
+mod_on_data() {
+    com_snapshot_read "$1" g_cpu_bars_usage || return 1
+    cpu_bars_build_draw_args
+}
 mod_on_action() {
     if [[ $1 == 1 ]]; then cpu_bars_toggle_cpu_view; else cpu_bars_show_popup </dev/null >&2 & fi
 }

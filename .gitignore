@@ -11,6 +11,7 @@ bin/nolifebar-xtitle
 bin/nolifebar-multiplexer
 bin/nolifebar-module-broker
 test/io-helper
+test/visual/out/
 
 # Ignore build and configuration artifacts
 /aclocal.m4

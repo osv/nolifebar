@@ -23,6 +23,19 @@ test_multiple_nested_replacements() {
     replacement $'<cat> : dog\n# 1st\n<bird> : eagle\n# 2nd\n<predator> : <bird>\n# 3rd\n<creature> : <predator>' \
         'cat, <predator> <bird> <creature>' 'cat, eagle eagle eagle'
 }
+# The second line must not wait in a buffer until more input arrives.
+test_lines_from_one_write_are_all_printed_at_once() {
+    printf 'a: b\n' > "$TMP_DIR/rules"
+    start_shell <<'SCRIPT'
+exec "$REPLACER" "$TMP_DIR/rules"
+SCRIPT
+    input $'a1\na2\n\na3\npart'
+    expect_line "$proc.out" $'b1\n'; expect_line "$proc.out" $'b2\n'
+    expect_line "$proc.out" $'\n'; expect_line "$proc.out" $'b3\n'
+    expect_quiet "$proc.out"
+    input $'-a\ntail a'; expect_line "$proc.out" $'pbrt-b\n'
+    close_channel "$proc.in"; expect_line "$proc.out" $'tbil b\n'; expect_exit 0
+}
 test_reload_replacements() {
     printf 'test: initial\n' > "$TMP_DIR/rules"
     start_shell <<'SCRIPT'
