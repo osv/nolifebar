@@ -40,3 +40,31 @@ jobs:
     # Bash scenarios and a C helper; no Python packages or display server needed.
     - name: Run tests
       run: make check
+
+  # Builds the Nix package and compares panel screenshots, see test/README.md.
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+    - name: Checkout source code
+      uses: actions/checkout@v4
+
+    - name: Install Nix
+      uses: cachix/install-nix-action@v31
+
+    - name: Check the flake
+      run: nix flake check -L
+
+    # The sandbox discards pictures of a failed check, so render them again.
+    - name: Collect pictures
+      if: failure()
+      run: nix run .#test-visual || true
+
+    - name: Upload pictures
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: visual-test
+        path: test/visual/out/
+        if-no-files-found: ignore
