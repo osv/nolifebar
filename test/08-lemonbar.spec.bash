@@ -144,15 +144,89 @@ check_normal_width() {
     ((width <= 1920)) || fail "normal panel needs about $width px"
 }
 
+# Render desktops given as "active urgent window-count" triples.
+render_workspaces() (
+    local MOD_NAME=MOD_XWORKSPACES show_empty=$1
+    shift
+    source <(module_definitions xworkspaces)
+    mod_loop() {
+        local desktop i=0
+        c_show_empty=$show_empty
+        c_show_index=${show_index:-1}
+        for desktop in "${desktops[@]}"; do
+            read -r 'g_xworkspaces_actives[i]' 'g_xworkspaces_urgents[i]' 'g_xworkspaces_counts[i]' <<< "$desktop"
+            g_xworkspaces_indexes[i]=$((i+1))
+            g_xworkspaces_names[i]=${desktop_name:-w$((i+1))}
+            ((++i))
+        done
+        mod_render
+        exit 0
+    }
+    local -a desktops=("$@")
+    com_module_run 2>"$TMP_DIR/log"
+)
+
+# Strip the wheel and click areas so that only the look remains.
+workspace_look() {
+    local text markup='%\{A([1-5]:[^}]*)?\}'
+    text=$(render_workspaces "$@")
+    while [[ $text =~ $markup ]]; do text=${text/"${BASH_REMATCH[0]}"/}; done
+    printf '%s' "$text"
+}
+
+test_workspace_states() {
+    local with='- - 1' empty='- - 0' urgent='- U 1'
+
+    # Selected with windows; not selected with windows, empty and urgent.
+    assert_eq "$(workspace_look 0 'A - 1' "$with" "$empty" "$urgent")" \
+        '%{B<BAR3>} %{F<BG>}1:w1 %{B-} %{F<FG>}2:w2  %{F<BAR1>}4:w4 %{F<FG>}'
+    # Selected and empty, last on the line: background and colour are reset.
+    assert_eq "$(workspace_look 0 "$with" "$empty" 'A - 0')" \
+        ' %{F<FG>}1:w1 %{B<WIDGET_INACTIVE>} %{F<BG>}3:w3 %{B-}%{F<FG>}'
+    # Selected and urgent, with or without windows.
+    local count
+    for count in 0 1; do
+        assert_eq "$(workspace_look 0 "A U $count" "$with")" \
+            '%{B<BAR1>} %{F<BG>}1:w1 %{B-} %{F<FG>}2:w2 '
+    done
+    # Empty desktops appear in grey when c_show_empty is set.
+    assert_eq "$(workspace_look 1 'A - 1' "$empty" "$empty" "$with" '- U 0')" \
+        '%{B<BAR3>} %{F<BG>}1:w1 %{B-} %{F<WIDGET_INACTIVE>}2:w2  3:w3  %{F<FG>}4:w4  %{F<BAR1>}5:w5 %{F<FG>}'
+}
+
+test_workspace_names_stay_literal() {
+    local desktop_name='%{A:x:}' show_index
+    assert_eq "$(workspace_look 0 'A - 1')" '%{B<BAR3>} %{F<BG>}1:% {A:x:} %{B-}%{F<FG>}'
+    show_index=0
+    assert_eq "$(workspace_look 0 'A - 1')" '%{B<BAR3>} %{F<BG>}% {A:x:} %{B-}%{F<FG>}'
+}
+
+test_workspace_limit_keeps_the_active_one() {
+    local show_empty i output
+    local -a desktops=()
+    for ((i=0; i<20; i++)); do desktops+=('- - 0'); done
+    desktops+=('A - 0')
+    for show_empty in 0 1; do
+        output=$(workspace_look "$show_empty" "${desktops[@]}")
+        assert_has "$output" '%{B<WIDGET_INACTIVE>} %{F<BG>}21:w21 %{B-}'
+        if ((show_empty)); then
+            assert_has "$output" ' 15:w15 '
+            assert_lacks "$output" '16:w16'
+        else
+            assert_lacks "$output" '1:w1 '
+        fi
+    done
+}
+
 test_normal_frame_and_clicks() {
     panel_frame normal
     check_normal_width
     assert_lacks " ${CFG_MODULES[*]} " ' ua_alerts '
     assert_has "$frame" '%{A5:xdotool set_desktop 2:}%{A4:xdotool set_desktop 0:}'
-    assert_has "$frame" '1:DEV%{A} %{U#c6a0f6}%{+u}%{A1:xdotool set_desktop 1:}%{F#cad3f5}2:WWW%{A}%{-u}'
+    assert_has "$frame" '1:DEV %{A}%{B#c6a0f6}%{A1:xdotool set_desktop 1:} %{F#24273a}2:WWW %{A}%{B-}%{A1:xdotool set_desktop 3:} %{F#cad3f5}4:DOC'
     assert_lacks "$frame" '3:SYS'
     assert_has "$frame" '%{A1:xmonadctl default-layout:}%{A4:xmonadctl next-layout:}%{A5:xmonadctl prev-layout:}floats'
-    assert_has "$frame" '👾 Заголовок окна: Window title, 012…%{r}'
+    assert_has "$frame" '👾 Заголовок окна: Window title, 01…%{r}'
     local label
     for label in cpu mem gpu; do
         assert_has "$frame" "%{A3:kill -USR2 $$:}%{F#6e738d}$label"
@@ -241,7 +315,7 @@ test_empty_renderers_leave_no_labels() {
 test_frame_limits() {
     panel_frame worst
     assert_has "$frame" '%{A5:xdotool set_desktop 0:}%{A4:xdotool set_desktop 62:}'
-    assert_has "$frame" ' %{U#c6a0f6}%{+u}%{A1:xdotool set_desktop 63:}%{F#cad3f5}64:👾'
+    assert_has "$frame" '%{B#c6a0f6}%{A1:xdotool set_desktop 63:} %{F#24273a}64:👾'
     assert_has "$frame" 'swap %{F#ed8796}100%'
     assert_has "$frame" 'bat %{F#cad3f5}100%+'
     local LC_ALL=C open close
@@ -261,21 +335,20 @@ test_layout_commands_and_colons() {
     assert_has "$(MOD_PULSE_draw_lemonbar 50 no sink:0)" "'sink\:0' toggle"
 }
 
-test_named_bar_colors() {
+# Lemonbar rejects X11 colour names, both in its options and in markup.
+test_theme_bar_colors_are_hex() {
     stub lemonbar <<'SCRIPT'
 printf '%s\n' "$@" > "$TMP_DIR/args"
 SCRIPT
-    CFG_REPLACE_TXT=$THEME_MODUS_OPERANDI
-    com_util_build_replace_file
-    lemonbar_start </dev/null
-    file_text "$TMP_DIR/args"
-    assert_has "$text" $'-B\n#ffffff\n-F\n#000000\n'
-
-    CFG_REPLACE_TXT=$'<BG> : black\n<FG> : white'
-    com_util_build_replace_file
-    lemonbar_start </dev/null
-    file_text "$TMP_DIR/args"
-    assert_has "$text" $'-B\n#000000\n-F\n#ffffff\n'
+    local theme hex='#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})'
+    local colors=$'-B\n'$hex$'\n-F\n'$hex$'\n'
+    for theme in "${THEMES[@]}"; do
+        CFG_REPLACE_TXT=${!theme}
+        com_util_build_replace_file
+        lemonbar_start </dev/null
+        file_text "$TMP_DIR/args"
+        [[ $text =~ $colors ]] || fail "$theme: bar colours are not hex: $text"
+    done
 }
 
 test_bar_launch_and_independent_clicks() {
@@ -308,7 +381,7 @@ CONFIG
     start_shell <<SCRIPT
 exec "\$TEST_BASH" "\$TEST_ROOT/bin/nolifebar-start" "$config" > "\$TMP_DIR/log" 2>&1
 SCRIPT
-    expect_file "$runtime_dir/input" '%{r} %<X>{A:cmd:} % {A:cmd:}👾%…%{r}'
+    expect_file "$runtime_dir/input" '%{r} %<X>{A:cmd:} % {A:cmd:}👾…%{r}'
     expect_file_eq "$runtime_dir/result" $'second\n'
     local bar_pid=$(<"$runtime_dir/bar-pid")
     stop

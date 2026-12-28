@@ -297,7 +297,7 @@ THEME_MIRROR_EDGE="
 "
 
 THEME_MODUS_OPERANDI="
-<bg-main> : white
+<bg-main> : #ffffff
 <bg-dim> : #f0f0f0
 <fg-main> : #000000
 <fg-dim> : #595959

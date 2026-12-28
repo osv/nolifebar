@@ -21,7 +21,7 @@ $THEME_CATPPUCCIN_MACCHIATO
 
 MAIN_format_template() {
     printf '%s%s%s%s\n' \
-        '{out_xworkspaces}   {out_xmonad}   {out_xtitle}' \
+        '{out_xworkspaces}  {out_xmonad}   {out_xtitle}' \
         '<LB_RIGHT>{out_network}   {out_cpu_bars}   {out_mem}{out_nvidia}   {out_disk_io}' \
         '   {out_pulse}  <LB_OUT>{out_cava_out}  <LB_IN>{out_cava_in}<LB_FG>' \
         '{out_battery}   {out_xkbd}   {out_time} '
@@ -30,9 +30,6 @@ MAIN_format_template() {
 lemonbar_start() {
     local colors cmd
     colors=$(printf '%s\n' '<BG> <FG>' | nolifebar-replacer "$CFG_REPLACER_FILE") || return
-    # Lemonbar needs hex colours even when the theme uses X11 names.
-    colors=${colors//white/#ffffff}
-    colors=${colors//black/#000000}
     # Stay in the launcher's bar process group. Clicks must neither consume
     # further commands nor feed their output back to MAIN_format_template.
     stdbuf -i0 lemonbar -a 64 -u 2 -g "x$CFG_HEIGHT" \
@@ -43,50 +40,65 @@ lemonbar_start() {
         done
 }
 
-MOD_XTITLE_init_vars() { c_max_length=36; }
+MOD_XTITLE_init_vars() { c_max_length=35; }
 
 MOD_XWORKSPACES_init_vars() {
     c_show_empty=0
     c_print_action_cmd='%%{A1:xdotool set_desktop %i:}%s%%{A}'
     c_print_action_cmd_prev='%%{A4:xdotool set_desktop %i:}%s%%{A}'
     c_print_action_cmd_next='%%{A5:xdotool set_desktop %i:}%s%%{A}'
-    c_print_with_windows=' %s'
-    c_print_current_with_windows='%s'
-    c_print_current_no_windows='%s'
-    c_print_current_wrapped=' %%{U<BAR3>}%%{+u}%s%%{-u}'
-    c_print_urgent=' %s'
+    c_print_no_windows=' %s '
+    c_print_with_windows=' %s '
+    c_print_current_no_windows=' %s '
+    c_print_current_with_windows=' %s '
+    c_print_urgent=' %s '
 }
 
 MOD_XWORKSPACES_init_draw() {
-    # Bound the input to mod_draw_default without renumbering desktops.
-    # Keep the active one and up to 15 others within lemonbar's line limit.
+    # Choose colours and bound the input to mod_draw_default without
+    # renumbering desktops. Keep the active one and up to 15 others within
+    # lemonbar's line limit.
     mod_render() {
-        local i visible=0 name color previous='' c_print_wrapped='%s'
+        local i visible=0 name color background previous=''
+        local show_empty=$c_show_empty c_show_empty=0
+        local c_print_current_wrapped='%s' c_print_wrapped='%s'
         local -a g_xworkspaces_indexes=("${g_xworkspaces_indexes[@]}")
         local -a g_xworkspaces_names=("${g_xworkspaces_names[@]}")
         local -a g_xworkspaces_counts=("${g_xworkspaces_counts[@]}")
         local -a g_xworkspaces_urgents=("${g_xworkspaces_urgents[@]}")
         if (( ! ${#g_xworkspaces_indexes[@]} )); then printf '\n'; return; fi
         for i in "${!g_xworkspaces_indexes[@]}"; do
-            color='<WIDGET_INACTIVE>'
+            color='<FG>'
+            (( g_xworkspaces_counts[i] )) || color='<WIDGET_INACTIVE>'
+            [[ ${g_xworkspaces_urgents[i]} != U ]] || color='<BAR1>'
             if [[ ${g_xworkspaces_actives[i]} == A ]]; then
-                color='<FG>'
+                # The selected desktop swaps to a coloured background.
+                background=$color
+                [[ $background != '<FG>' ]] || background='<BAR3>'
+                c_print_current_wrapped="%%{B$background}%s%%{B-}"
+                color='<BG>'
             else
-                if (( !g_xworkspaces_counts[i] )) && [[ ${g_xworkspaces_urgents[i]} != U ]]; then continue; fi
+                if (( !g_xworkspaces_counts[i] && !show_empty )) &&
+                   [[ ${g_xworkspaces_urgents[i]} != U ]]; then continue; fi
                 if ((++visible > 15)); then
                     g_xworkspaces_counts[i]=0
                     g_xworkspaces_urgents[i]=-
                     continue
                 fi
-            fi
-            [[ ${g_xworkspaces_urgents[i]} != U ]] || color='<BAR1>'
-            # Only the displayed index gets markup. Actions use the array position.
-            if [[ $color != "$previous" ]]; then
-                g_xworkspaces_indexes[i]="%{F$color}${g_xworkspaces_indexes[i]}"
-                previous=$color
+                # mod_draw_default must not hide an empty desktop chosen here.
+                g_xworkspaces_counts[i]=1
             fi
             name=${g_xworkspaces_names[i]:0:8}
             g_xworkspaces_names[i]=${name//'%{'/'% {'}
+            # Only the displayed text gets markup. Actions use the array position.
+            if [[ $color != "$previous" ]]; then
+                if ((c_show_index)); then
+                    g_xworkspaces_indexes[i]="%{F$color}${g_xworkspaces_indexes[i]}"
+                else
+                    g_xworkspaces_names[i]="%{F$color}${g_xworkspaces_names[i]}"
+                fi
+                previous=$color
+            fi
         done
         [[ $previous == '<FG>' || -z $previous ]] || c_print_wrapped='%s%%{F<FG>}'
         com_module_draw
