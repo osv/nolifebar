@@ -41,7 +41,7 @@
             lib = pkgs.lib;
             actualOptions = lib.recursiveUpdate defaultOptions options;
             runtimeDeps = with pkgs;
-              [ bash bc xkb-switch util-linux xorg.xprop xdotool ]
+              [ bash bc xkb-switch util-linux xorg.xprop xorg.xdpyinfo xdotool ]
               ++ lib.optional actualOptions.useOSVDzen2Fork (myDzen2Fork pkgs)
               ++ lib.optionals actualOptions.useLemonbar [ (lemonbarXft pkgs) coreutils ]
               ++ lib.optional actualOptions.useCava cava
