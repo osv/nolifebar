@@ -97,6 +97,58 @@
         };
       }) systems);
 
+      # Screenshots of the installed panel, see test/README.md. Pinned fonts and
+      # tools make the pictures comparable between machines.
+      visualTestEnv = system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+          # Not makeFontsConf: it includes the host's /etc/fonts and the user's
+          # settings, so pictures would depend on the machine.
+          fontsConf = pkgs.writeText "nolifebar-visual-fonts.conf" ''
+            <?xml version="1.0"?>
+            <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+            <fontconfig>
+              <dir>${pkgs.terminus_font}</dir>
+              <dir>${pkgs.noto-fonts}</dir>
+              <dir>${pkgs.noto-fonts-emoji}</dir>
+              <!-- Scales colour emoji down to the text size. -->
+              <include>${pkgs.fontconfig.out}/etc/fonts/conf.d/10-scale-bitmap-fonts.conf</include>
+              <cachedir prefix="xdg">fontconfig</cachedir>
+            </fontconfig>
+          '';
+        in {
+          inherit pkgs;
+          setup = ''
+            export PATH=${
+              pkgs.lib.makeBinPath (with pkgs; [
+                bash
+                coreutils
+                gawk
+                gnugrep
+                gnused
+                imagemagick
+                iputils
+                xorg.xorgserver
+                (myDzen2Fork pkgs)
+              ])
+            }:$PATH
+            export LC_ALL=C.UTF-8
+            export FONTCONFIG_FILE=${fontsConf}
+            export NOLIFEBAR_START=${
+              packages.${system}.default
+            }/bin/nolifebar-start
+          '';
+        };
+
+      # The expected pictures are verified on x86_64 only.
+      checks.x86_64-linux.visual = let env = visualTestEnv "x86_64-linux";
+      in env.pkgs.runCommand "nolifebar-visual-test" { } ''
+        ${env.setup}
+        export HOME=$TMPDIR XDG_CACHE_HOME=$TMPDIR/cache VISUAL_RESULTS=$TMPDIR/results
+        bash ${self}/test/visual/run.bash check
+        touch $out
+      '';
+
       # Set the default package for the current system
       defaultPackage =
         builtins.mapAttrs (system: pkgSet: pkgSet.default) packages;
@@ -108,6 +160,16 @@
           nolifebar-start = {
             type = "app";
             program = "${packages.${system}.default}/bin/nolifebar-start";
+          };
+          # Run from the checkout: nix run .#test-visual -- [check|update] [scenario...]
+          test-visual = {
+            type = "app";
+            program = let env = visualTestEnv system;
+            in toString (env.pkgs.writeShellScript "nolifebar-test-visual" ''
+              ${env.setup}
+              [ -f test/visual/run.bash ] || { echo 'Run from the nolifebar checkout' >&2; exit 2; }
+              exec bash test/visual/run.bash "$@"
+            '');
           };
         };
       }) systems);

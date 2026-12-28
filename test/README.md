@@ -71,6 +71,64 @@ Bash variables cannot contain NUL. Use `send_nul` to produce binary delimiters;
 the C helper also parses event lengths in bytes. The tested protocol rejects NUL
 inside line records. Text replies and frames preserve trailing newlines and UTF-8.
 
+## Panel screenshots
+
+```bash
+make test-visual                            # compare; all scenarios
+make test-visual SCENARIOS=alert            # one scenario
+make test-visual-update                     # replace the expected pictures
+nix flake check                             # the same comparison in a sandbox
+```
+
+`test/visual/panel.rc` sources the shipped `cfg-top-bar.rc` and uses the
+`MOD_<NAME>_init_draw` hooks to replace `mod_collect` with recorded data. Module
+renderers, the broker, multiplexer, replacer and dzen2 are the real ones, running
+on a private Xvfb. The clock shows 12:34. Collectors are not covered here; they
+belong to `03-modules` and `06-module-broker`.
+
+A scenario fails on any different pixel, an error in the panel log or a module
+without data. It leaves `actual`, `expected`, `diff` pictures and the log in
+`test/visual/out/`. Nix pins fonts and tools, which is why these tests are not
+part of `make test`. Expected pictures are verified on x86_64 only.
+
+| Scenario | Data |
+| --- | --- |
+| `normal` | `data/normal/` |
+| `alert` | `data/alert/`, falling back to `data/normal/` for other modules |
+| `no-data` | none: collectors stay silent, as before the first sample |
+
+A new directory in `data/` is a new scenario; put only the changed modules there
+and name it in `SCENARIOS` (add it to the default list in `run.bash`).
+
+### Recording data
+
+```bash
+make snapshot-record                                  # only modules without data
+make snapshot-record MODULES="network disk_io"        # replace these
+make snapshot-record MODULES=network DURATION=300     # wait longer, e.g. for traffic
+```
+
+This runs the real collectors on your machine for `DURATION` seconds (90 by
+default) and keeps the last sample of each module. Network and disk samples carry
+the history of the last 80 seconds, so a longer run gives time for activity but
+not a longer graph. Your running panel is not affected.
+
+Modules without a collector (`time`, `ua_alerts`) need no data. Files marked
+`# synthetic` on the first line, such as `nvidia`, are handwritten and replaced
+only with `FORCE=1`. The data is plain Bash, so rare states can be edited in:
+
+```bash
+sample_vars=(g_battery_info)      # snapshot modules: arrays and their contents
+declare -A g_battery_info=(
+    ['capacity']='5'
+    ...
+)
+sample_line='Volume: 55 Muted: no Sink: test-sink'    # line modules
+```
+
+The window title, Wi-Fi name and audio sink are replaced while recording
+(`visual_sanitize` in `panel.rc`). Review the files before committing.
+
 ## Coverage retained from the Python suites
 
 The five migrated suites keep all 72 original scenario names: 26 module tests,

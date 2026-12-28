@@ -24,7 +24,34 @@ make test-01-functions      # Run only functions test
 make test-02-replacer       # Run only replacer test
 make test-nolifebar-fn-xft  # Test font functionality
 make test-07-nvidia         # NVIDIA CSV, event transport and real dzen2 renderer
+make test-visual            # Panel screenshots against expected pictures (needs Nix)
+make test-visual-update     # Replace the expected pictures
+make snapshot-record        # Record data for modules that have none
+nix flake check             # Build the package and run the visual test in a sandbox
 ```
+
+### Visual panel tests
+
+`test/visual/` runs the shipped `cfg-top-bar.rc` with recorded module data: a
+config hook replaces `mod_collect`, the rest is the real chain (module renderer,
+broker, multiplexer, replacer, dzen2 on a private Xvfb). See `test/README.md`.
+
+- Run `make test-visual` after changing a renderer, drawing function, theme,
+  `cfg-top-bar.rc`, the broker/launcher or the dzen2 revision in `flake.lock`.
+- New module in `CFG_MODULES`: run `make snapshot-record`; it records only modules
+  without data. When a module's snapshot fields change, re-record just that one
+  with `make snapshot-record MODULES=name`. `DURATION` defaults to 90 seconds,
+  enough to fill the network and disk history. Then update the pictures.
+- Update pictures only through `make test-visual-update` (Nix pins the fonts),
+  after looking at `test/visual/out/*.actual.png` and `*.diff.png`. Never update
+  them just to make a failing test pass; explain the visible change.
+- Files starting with `# synthetic` are handwritten (NVIDIA, CAVA, the `alert`
+  scenario); recording keeps them unless `FORCE=1`. Update their fields by hand.
+- Review recorded files before committing: titles, SSID and the audio sink are
+  replaced automatically, anything a new module exposes is not.
+- `git add` new files first: Nix flakes ignore untracked files.
+- Never start a test panel from a config named `cfg-top-bar.rc`. The launcher
+  uses `/tmp/nolifebar--<config name>`, so it would break the user's live panel.
 
 ### Testing Install Target
 To test the install target without system-wide installation, use a temporary directory:
@@ -73,7 +100,10 @@ copyable examples and renderer precedence.
    and `mod_on_data`; a timer-only module needs no collector.
 4. Render newline-terminated text to stdout through `com_module_draw`/`mod_render`.
    The broker alone writes `$FIFO_FILE`; event callbacks must not open it.
-5. Handle USR1/USR2 as `mod_on_action 1/2`, outside signal traps. Use `$$` in
+5. The first frame can be rendered before any data arrives: renderers, including
+   `MOD_<NAME>_draw*` in a config, must accept empty values. Keep collectors free
+   of drawing, so snapshots hold data and can be recorded for the visual test.
+6. Handle USR1/USR2 as `mod_on_action 1/2`, outside signal traps. Use `$$` in
    backend click bindings: the original module PID becomes the C broker, while
    a persistent Bash worker executes callbacks.
 
@@ -210,7 +240,8 @@ external-module helpers retain their old costs and are not the event API.
 
 - **autoconf/automake**: Main build system with conditional compilation
 - **configure.ac**: Defines optional components that can be disabled (e.g., `--disable-nolifebar-multiplexer`)
-- **Nix flake**: Development environment with all dependencies including custom dzen2 fork
+- **Nix flake**: Development environment with all dependencies including custom dzen2 fork;
+  `apps.<system>.test-visual` and `checks.x86_64-linux.visual` run the visual test
 - **Dependencies**: X11, XFT, XCB libraries, optionally PulseAudio
 
 ### Key Directories
@@ -220,6 +251,7 @@ external-module helpers retain their old costs and are not the event API.
 - `bin/` - Shell scripts and entry points
 - `share/nolifebar/` - Static resources (icons, etc.)
 - `test/` - Test specifications for bash functions
+- `test/visual/` - Panel screenshot test: recorded module data and expected pictures
 
 ### Configuration
 
