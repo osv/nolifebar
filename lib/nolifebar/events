@@ -100,8 +100,9 @@ _com_event_dispatch() {
             "$BROKER_EVENT_ACTION_1"|"$BROKER_EVENT_ACTION_2") mod_on_action "${_com_event_dispatch_event:0:1}" || return $? ;;
             "$BROKER_EVENT_TICK") mod_on_tick || return $? ;;
             "$BROKER_EVENT_EOF")
-                printf '%s\0' "$WORKER_REPLY_FRAME"
+                # The broker exits as soon as it gets the reply, so log first.
                 com_log_error 'Module collector ended; module stopped (no restart)'
+                printf '%s\0' "$WORKER_REPLY_FRAME"
                 return 1 ;;
             *) com_log_error 'Invalid module event'; return 1 ;;
         esac
