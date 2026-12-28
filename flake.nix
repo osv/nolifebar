@@ -36,7 +36,7 @@
             lib = pkgs.lib;
             actualOptions = lib.recursiveUpdate defaultOptions options;
             runtimeDeps = with pkgs;
-              [ bash bc xkb-switch util-linux xorg.xprop ]
+              [ bash bc xkb-switch util-linux xorg.xprop xdotool ]
               ++ lib.optional actualOptions.useOSVDzen2Fork (myDzen2Fork pkgs)
               ++ lib.optional actualOptions.useCava cava
               ++ lib.optional actualOptions.usePulseaudio pulseaudio
@@ -88,8 +88,12 @@
         name = system;
         value = {
           default = (packageWithOptions { }).${system};
-          # Expose packageWithOptions for custom options
-          packageWithOptions = packageWithOptions;
+          # Expose packageWithOptions for custom options. `nix flake check`
+          # accepts only derivations here, so it is the default package that can
+          # also be called: packageWithOptions { options = { ... }; }
+          packageWithOptions = (packageWithOptions { }).${system} // {
+            __functor = _: packageWithOptions;
+          };
         };
       }) systems);
 
