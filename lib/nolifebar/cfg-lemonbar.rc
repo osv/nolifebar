@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+
+CFG_MODULES=(disk_io pulse xkbd xworkspaces xmonad xtitle mem time network
+             cpu_bars cava_out cava_in nvidia battery)
+CFG_BACKEND=lemonbar
+CFG_HEIGHT=30
+CFG_POPUP_LINE_HEIGHT=22
+CFG_DZEN2_POPUP_CMD=(dzen2 -b "1,#777" -pad "5,5")
+CFG_STATUS_BAR_CMD=(lemonbar_start)
+
+# The multiplexer consumes {...} in the template. Insert alignment and
+# colours afterwards. Replacements also reach window titles, so never add
+# click markup, empty values or values starting with an opening brace.
+CFG_REPLACE_TXT="
+<LB_RIGHT> : %{r}
+<LB_FG>    : %{F<FG>}
+<LB_OUT>   : %{F<BAR3>}
+<LB_IN>    : %{F<BAR4>}
+$THEME_CATPPUCCIN_MACCHIATO
+"
+
+MAIN_format_template() {
+    printf '%s%s%s%s\n' \
+        '{out_xworkspaces}   {out_xmonad}   {out_xtitle}' \
+        '<LB_RIGHT>{out_network}   {out_cpu_bars}   {out_mem}{out_nvidia}   {out_disk_io}' \
+        '   {out_pulse}  <LB_OUT>{out_cava_out}  <LB_IN>{out_cava_in}<LB_FG>' \
+        '{out_battery}   {out_xkbd}   {out_time} '
+}
+
+lemonbar_start() {
+    local colors cmd
+    colors=$(printf '%s\n' '<BG> <FG>' | nolifebar-replacer "$CFG_REPLACER_FILE") || return
+    # Lemonbar needs hex colours even when the theme uses X11 names.
+    colors=${colors//white/#ffffff}
+    colors=${colors//black/#000000}
+    # Stay in the launcher's bar process group. Clicks must neither consume
+    # further commands nor feed their output back to MAIN_format_template.
+    stdbuf -i0 lemonbar -a 64 -u 2 -g "x$CFG_HEIGHT" \
+        -B "${colors% *}" -F "${colors#* }" \
+        -f 'Terminus:size=12' -f 'Noto Sans:size=10' -f 'Noto Color Emoji:size=9' |
+        while IFS= read -r cmd; do
+            bash -c "$cmd" </dev/null >&2 &
+        done
+}
+
+MOD_XTITLE_init_vars() { c_max_length=36; }
+
+MOD_XWORKSPACES_init_vars() {
+    c_show_empty=0
+    c_print_action_cmd='%%{A1:xdotool set_desktop %i:}%s%%{A}'
+    c_print_action_cmd_prev='%%{A4:xdotool set_desktop %i:}%s%%{A}'
+    c_print_action_cmd_next='%%{A5:xdotool set_desktop %i:}%s%%{A}'
+    c_print_with_windows=' %s'
+    c_print_current_with_windows='%s'
+    c_print_current_no_windows='%s'
+    c_print_current_wrapped=' %%{U<BAR3>}%%{+u}%s%%{-u}'
+    c_print_urgent=' %s'
+}
+
+MOD_XWORKSPACES_init_draw() {
+    # Bound the input to mod_draw_default without renumbering desktops.
+    # Keep the active one and up to 15 others within lemonbar's line limit.
+    mod_render() {
+        local i visible=0 name color previous='' c_print_wrapped='%s'
+        local -a g_xworkspaces_indexes=("${g_xworkspaces_indexes[@]}")
+        local -a g_xworkspaces_names=("${g_xworkspaces_names[@]}")
+        local -a g_xworkspaces_counts=("${g_xworkspaces_counts[@]}")
+        local -a g_xworkspaces_urgents=("${g_xworkspaces_urgents[@]}")
+        if (( ! ${#g_xworkspaces_indexes[@]} )); then printf '\n'; return; fi
+        for i in "${!g_xworkspaces_indexes[@]}"; do
+            color='<WIDGET_INACTIVE>'
+            if [[ ${g_xworkspaces_actives[i]} == A ]]; then
+                color='<FG>'
+            else
+                if (( !g_xworkspaces_counts[i] )) && [[ ${g_xworkspaces_urgents[i]} != U ]]; then continue; fi
+                if ((++visible > 15)); then
+                    g_xworkspaces_counts[i]=0
+                    g_xworkspaces_urgents[i]=-
+                    continue
+                fi
+            fi
+            [[ ${g_xworkspaces_urgents[i]} != U ]] || color='<BAR1>'
+            # Only the displayed index gets markup. Actions use the array position.
+            if [[ $color != "$previous" ]]; then
+                g_xworkspaces_indexes[i]="%{F$color}${g_xworkspaces_indexes[i]}"
+                previous=$color
+            fi
+            name=${g_xworkspaces_names[i]:0:8}
+            g_xworkspaces_names[i]=${name//'%{'/'% {'}
+        done
+        [[ $previous == '<FG>' || -z $previous ]] || c_print_wrapped='%s%%{F<FG>}'
+        com_module_draw
+    }
+}
+
+MOD_XMONAD_init_draw() {
+    local binding cmd
+    g_xmonad_click_open='' g_xmonad_click_close=''
+    for binding in "1:$c_layout_click_cmd" "4:$c_layout_wheel_up_cmd" "5:$c_layout_wheel_down_cmd"; do
+        cmd=${binding#*:}
+        [[ -n $cmd ]] || continue
+        if [[ ${cmd%% *} == xmonadctl ]] && ! type xmonadctl &>/dev/null; then continue; fi
+        g_xmonad_click_open+="%{A${binding%%:*}:${cmd//:/\\:}:}"
+        g_xmonad_click_close+='%{A}'
+    done
+}
+
+MOD_XMONAD_draw_lemonbar() {
+    local layout=${g_xmonad_state[layout]:0:24} extra=''
+    extra+="${g_xmonad_state[position]:+ ${g_xmonad_state[position]}}"
+    extra+="${g_xmonad_state[hidden]:+ +${g_xmonad_state[hidden]}}"
+    extra+="${g_xmonad_state[float]:+ $c_float_label}"
+    extra+="${g_xmonad_state[key_prefix]:+ ${g_xmonad_state[key_prefix]}}"
+    extra=${extra:0:32}
+    layout=${layout//'%{'/'% {'}
+    extra=${extra//'%{'/'% {'}
+    printf '%s\n' "${layout:+$g_xmonad_click_open$layout$g_xmonad_click_close}$extra"
+}
+
+# Pass the previous alert flag only for adjacent values with no intervening
+# colour change. In particular, the network arrows reset the foreground.
+lemonbar_metric() {
+    local value=$1 alert=${2:-OFF} width=$3 unit=$4 color='%{F<FG>}'
+    [[ $value =~ ^[0-9]+$ ]] || value=--
+    [[ $alert != ON ]] || color='%{F<BAR1>}'
+    if (($# == 5)) && [[ $alert == "${5:-OFF}" ]]; then color=''; fi
+    printf '%s%*s%s' "$color" "$width" "$value" "$unit"
+}
+
+MOD_NETWORK_draw_lemonbar() {
+    local rx=${g_network_metric_values[rx]} tx=${g_network_metric_values[tx]} ping=${g_network_metric_values[ping]}
+    if [[ -z $rx$tx$ping ]]; then printf '\n'; return; fi
+    printf '%s' "%{A3:kill -USR2 $$:}"
+    lemonbar_metric "$rx" "${g_network_metric_alerts[rx]}" 3 '%{F<WIDGET_INACTIVE>}↓'
+    # Short values already have a leading space from the field padding.
+    ((${#tx} < 3)) || printf ' '
+    lemonbar_metric "$tx" "${g_network_metric_alerts[tx]}" 3 '%{F<WIDGET_INACTIVE>}↑'
+    printf ' '
+    lemonbar_metric "$ping" "${g_network_metric_alerts[ping]}" 3 ms
+    printf '%s\n' '%{A}'
+}
+
+MOD_CPU_BARS_init_vars() { c_cpu_threshold=90; }
+
+MOD_CPU_BARS_draw_lemonbar() {
+    local value=${3:-} alert=OFF
+    if [[ -z $value ]]; then printf '\n'; return; fi
+    ((value < c_cpu_threshold)) || alert=ON
+    printf '%s' "%{A3:kill -USR2 $$:}%{F<WIDGET_INACTIVE>}cpu "
+    lemonbar_metric "$value" "$alert" 2 %
+    printf '%s\n' '%{A}'
+}
+
+MOD_MEM_init_vars() {
+    c_mem_threshold=90
+    c_swap_threshold=90
+}
+
+MOD_MEM_draw_lemonbar() {
+    local used=${g_mem_stats[used_percentage]} alert=OFF
+    local swap=${g_mem_stats[mem_used_swap]} total=${g_mem_stats[mem_swap_total]}
+    local -i percent
+    if [[ -z $used ]]; then printf '\n'; return; fi
+    ((used < c_mem_threshold)) || alert=ON
+    printf '%s' "%{A3:kill -USR2 $$:}%{F<WIDGET_INACTIVE>}mem "
+    lemonbar_metric "$used" "$alert" 2 %
+    if ((swap > 0 && total > 0)); then
+        percent='100 * swap / total'
+        alert=OFF
+        ((percent < c_swap_threshold)) || alert=ON
+        printf '%s' '   %{F<WIDGET_INACTIVE>}swap '
+        lemonbar_metric "$percent" "$alert" 2 %
+    fi
+    printf '%s\n' '%{A}'
+}
+
+MOD_NVIDIA_draw_lemonbar() {
+    local gpu=${g_nvidia_metric_values[utilization.gpu]} temp=${g_nvidia_metric_values[temperature.gpu]}
+    local gpu_alert=${g_nvidia_metric_alerts[utilization.gpu]}
+    if [[ -z $gpu$temp ]]; then printf '\n'; return; fi
+    printf '   %s' "%{A3:kill -USR2 $$:}%{F<WIDGET_INACTIVE>}gpu "
+    lemonbar_metric "$gpu" "$gpu_alert" 2 %
+    printf ' '
+    lemonbar_metric "$temp" "${g_nvidia_metric_alerts[temperature.gpu]}" 2 ° "$gpu_alert"
+    printf '%s\n' '%{A}'
+}
+
+MOD_DISK_IO_draw_lemonbar() {
+    local reads=${g_disk_io_metric_values[iops_read]} writes=${g_disk_io_metric_values[iops_write]}
+    local read_alert=${g_disk_io_metric_alerts[iops_read]}
+    if [[ -z $reads$writes ]]; then printf '\n'; return; fi
+    printf '%s' '%{F<WIDGET_INACTIVE>}ssd '
+    lemonbar_metric "$reads" "$read_alert" 3 ''
+    printf ' '
+    lemonbar_metric "$writes" "${g_disk_io_metric_alerts[iops_write]}" 3 '' "$read_alert"
+    printf '\n'
+}
+
+MOD_PULSE_draw_lemonbar() {
+    local volume=${1:-} muted=${2:-} sink=${3:-} value
+    if [[ ! $volume =~ ^[0-9]+$ || ! $sink =~ ^[a-zA-Z0-9_.:-]+$ ]]; then printf '\n'; return; fi
+    # The module follows the default sink. Avoid repeating a long escaped
+    # device name three times in lemonbar's fixed-size input buffer.
+    sink=${sink//:/\\:}
+    if ((${#sink} > 255)); then sink=@DEFAULT_SINK@; fi
+    printf -v value '%%{F<FG>}%2s%%' "$volume"
+    [[ $muted != yes ]] || value=mute
+    printf '%s%s%s%s\n' \
+        "%{A1:pactl set-sink-mute '$sink' toggle:}" \
+        "%{A4:pactl set-sink-volume '$sink' +5%:}" \
+        "%{A5:pactl set-sink-volume '$sink' -5%:}" \
+        "%{A3:kill -USR1 $$:}%{F<WIDGET_INACTIVE>}vol $value%{A}%{A}%{A}%{A}"
+}
+
+MOD_CAVA_OUT_init_vars() {
+    c_bars=12
+    c_height=7
+    c_framerate=30
+}
+
+MOD_CAVA_IN_init_vars() {
+    c_bars=6
+    c_height=7
+    c_framerate=20
+}
+
+lemonbar_cava() {
+    local glyphs
+    if [[ -z ${1:-} ]]; then printf '\n'; return; fi
+    shared_cava_frame_text glyphs "$1"
+    printf '%s\n' "%{A1:kill -USR2 $$:}$glyphs%{A}"
+}
+
+MOD_CAVA_OUT_draw_frame_lemonbar() { lemonbar_cava "$@"; }
+MOD_CAVA_IN_draw_frame_lemonbar()  { lemonbar_cava "$@"; }
+
+MOD_BATTERY_draw_lemonbar() {
+    local level=${g_battery_info[capacity]} alert=OFF charge='' reset=''
+    if [[ -z $level || ${g_battery_info[missing]} == 1 ]]; then printf '\n'; return; fi
+    if [[ ${g_battery_info[status]} == Charging ]]; then
+        charge=+
+    elif ((level < c_low_battery_threshold || level < c_critical_battery_threshold)); then
+        alert=ON
+        reset='%{F<FG>}'
+    fi
+    printf '   %s' "%{A1:kill -USR1 $$:}%{F<WIDGET_INACTIVE>}bat "
+    lemonbar_metric "$level" "$alert" 2 "%$charge"
+    printf '%s\n' "%{A}$reset"
+}
+
+MOD_XKBD_draw_lemonbar() {
+    local layout=${g_xkbd_metrics[layout]:0:3} caps=''
+    if [[ -z $layout ]]; then printf '\n'; return; fi
+    [[ ${g_xkbd_metrics[capslock]} != ON ]] || caps=' %{F<BAR1>}CAPS%{F<FG>}'
+    printf '%s\n' "%{A1:xkb-switch -n:}${layout//'%{'/'% {'}$caps%{A}"
+}
+
+MOD_TIME_draw_lemonbar() {
+    local clock
+    if [[ -z ${1:-} ]]; then printf '\n'; return; fi
+    printf -v clock "$1" -1
+    printf '%s\n' "%{A1:kill -USR1 $$:}%{A3:kill -USR2 $$:}$clock%{A}%{A}"
+}

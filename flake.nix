@@ -19,9 +19,14 @@
 
       myDzen2Fork = pkgs: dzen2.packages.${pkgs.system}.default;
 
+      lemonbarXft = pkgs: pkgs.lemonbar-xft.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./nix/lemonbar-xft-emoji.patch ];
+      });
+
     in rec {
       defaultOptions = {
         useOSVDzen2Fork = true; # The original dzen2 is too slow and does not support enough large pipe data.
+        useLemonbar = true;
         useCava = true;
         usePulseaudio = true;
         useWirelessTools = true;
@@ -38,6 +43,7 @@
             runtimeDeps = with pkgs;
               [ bash bc xkb-switch util-linux xorg.xprop xdotool ]
               ++ lib.optional actualOptions.useOSVDzen2Fork (myDzen2Fork pkgs)
+              ++ lib.optionals actualOptions.useLemonbar [ (lemonbarXft pkgs) coreutils ]
               ++ lib.optional actualOptions.useCava cava
               ++ lib.optional actualOptions.usePulseaudio pulseaudio
               ++ lib.optional actualOptions.useWirelessTools wirelesstools;
@@ -128,6 +134,8 @@
                 gnused
                 imagemagick
                 iputils
+                xdotool
+                (lemonbarXft pkgs)
                 xorg.xorgserver
                 (myDzen2Fork pkgs)
               ])
@@ -197,6 +205,8 @@
             xkb-switch
             bc
             cava
+            xdotool
+            (lemonbarXft pkgs)
             pulseaudio # pactl
             wirelesstools # iwgetid, iwevent
             xorg.xdpyinfo.out   # for dzen2 popup
