@@ -42,6 +42,22 @@ $res\
     printf '%s\n' "$ref_var"
 }
 
+mod_draw_lemonbar() {
+    local volume=${1:-} muted=${2:-} sink=${3:-} value
+    if [[ ! $volume =~ ^[0-9]+$ || ! $sink =~ ^[a-zA-Z0-9_.:-]+$ ]]; then printf '\n'; return; fi
+    # The module follows the default sink. Avoid repeating a long escaped
+    # device name three times in lemonbar's fixed-size input buffer.
+    sink=${sink//:/\\:}
+    if ((${#sink} > 255)); then sink=@DEFAULT_SINK@; fi
+    printf -v value '%%{F<FG>}%2s%%' "$volume"
+    [[ $muted != yes ]] || value=mute
+    printf '%s%s%s%s\n' \
+        "%{A1:pactl set-sink-mute '$sink' toggle:}" \
+        "%{A4:pactl set-sink-volume '$sink' +5%:}" \
+        "%{A5:pactl set-sink-volume '$sink' -5%:}" \
+        "%{A3:kill -USR1 $$:}%{F<WIDGET_INACTIVE>}vol $value%{A}%{A}%{A}%{A}"
+}
+
 g_pulse_toggle_volume=0  # variable for saving last volume level
 
 pulse_toggle_volume_level() {

@@ -5,7 +5,8 @@ source "${BASH_SOURCE[0]%/*}/testlib.bash"
 receive() {
     read_line output
     frame=$line
-    [[ $frame == "$click_prefix"* && $frame == *$'^ca()^ca()\n' ]]
+    # The memory bar comes before the clickable flags.
+    [[ $frame == '^p('*"$click_prefix"* && $frame == *$'^ca()^ca()\n' ]]
     local newlines=${frame//[^$'\n']/}
     assert_eq "${#newlines}" 1
     expect_quiet output 5

@@ -11,7 +11,7 @@ test: test-01-functions test-02-replacer test-03-modules test-04-multiplexer tes
 EXTRA_DIST = test/01-functions.spec.bash test/02-replacer.spec.bash \
              test/03-modules.spec.bash test/04-multiplexer.spec.bash test/05-launcher.spec.bash \
              test/06-module-broker.spec.bash test/07-nvidia.spec.bash test/08-lemonbar.spec.bash \
-             test/testlib.bash test/perf-module-broker.bash test/README.md \
+             test/testlib.bash test/perf-module-broker.bash test/perf-memory.bash test/README.md \
              test/visual/run.bash test/visual/panel.rc test/visual/cava-samples.py \
              test/visual/clicks.bash test/visual/readme-images.bash docs/images \
              test/visual/data test/visual/expected nix/lemonbar-xft-emoji.patch

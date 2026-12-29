@@ -24,11 +24,10 @@ mod_init_vars() {
     c_fn_create_file="cava_in_default_create_config"
 }
 
-mod_init_dzen2_vars() {
-    c_bars=30
-    c_padding=1
-    c_height=$((CFG_HEIGHT - 2 * c_padding))
-    c_additional_bar_params=(-fg_colors "<BAR4>")
+mod_init_lemonbar_vars() {
+    c_bars=6
+    c_height=7
+    c_framerate=20
 }
 
 cava_in_default_create_config() {

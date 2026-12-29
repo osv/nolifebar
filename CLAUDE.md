@@ -89,9 +89,15 @@ make install
   - Modules follow a lifecycle: `mod_init_vars` → `mod_init_draw` → `mod_loop` → `com_module_draw`
   - Configuration overrides via `MOD_*_init_vars()` functions
 
-- **Core Library** (`lib/nolifebar/functions`): Shared bash functions and dzen2 drawing utilities
-  - Drawing functions: `com_dzen2_draw_stacked_bar`, `com_dzen2_draw_h_stacked_bars`, `com_dzen2_draw_centered_bars`, `com_dzen2_draw_flags`
+- **Core Library** (`lib/nolifebar/functions`): Shared bash functions without drawing
   - Utility functions: color generation, dependencies checking, positioning
+  - `com_backend_load` sources `$CFG_BACKEND.functions`; `com_module_run` and the
+    launcher call it after the config. Modules never source these files.
+
+- **Backend files**: `dzen2.functions` (drawing, `CFG_DEFAULT_*`, CPU topology) and
+  `lemonbar.functions` (bar command, `<LB_*>` replacements, metrics). Both define
+  `com_util_escape_markup`. `com_dzen2_popup` sources the dzen2 file in its own process.
+  - dzen2 drawing functions: `com_dzen2_draw_stacked_bar`, `com_dzen2_draw_h_stacked_bars`, `com_dzen2_draw_centered_bars`, `com_dzen2_draw_flags`, `com_dzen2_draw_log_history`
 
 ### Module System
 
@@ -160,7 +166,8 @@ launcher exports, Bash special variables, metric keys and units unchanged.
 | `com_module_run`, `com_module_draw` | Module lifecycle and renderer dispatch |
 | `com_event_run`, `com_event_set_timer`, `com_event_send_source_control`, `com_event_collect_wait`, `com_event_register_collector` | Event transport, timers and collectors |
 | `com_snapshot_emit`, `com_snapshot_read` | Structured snapshots |
-| `com_util_*`, `com_dzen2_draw_*`, `com_x11_*` | Utilities, drawing and X11 helpers |
+| `com_util_*`, `com_x11_*` | Utilities and X11 helpers |
+| `com_backend_load`, `com_dzen2_*`, `com_lemonbar_*` | Backend file and its functions |
 | `com_log_info`, `com_log_error` | Module diagnostics to stderr; `[ERROR]`-prefixed lines are highlighted by the launcher |
 | `shared_cava_*` | Shared CAVA helpers, including frame and stream renderer selection |
 | `com_legacy_*` | Legacy external-module transport helpers |
@@ -235,7 +242,8 @@ default against the last delivered value; `c_deduplicate_data=0` disables this,
 but not coalescing.
 Output deduplication must account for displayed, partial and pending frames.
 
-Run `test/perf-module-broker.bash` with and without `--snapshot` against both built
+Run `test/perf-memory.bash CONFIG [CHECKOUT]` on both checkouts for changes to what
+modules load. Run `test/perf-module-broker.bash` with and without `--snapshot` against both built
 checkouts for changes to the transport. It reports ptrace restrictions explicitly.
 See README for the 2026-09-24 comparison with `22f148c`: the new steady transport
 has no process creation, temporary pipes/files, opens, dup or close operations.
@@ -265,6 +273,9 @@ external-module helpers retain their old costs and are not the event API.
 - `cfg-top-bar.rc` - Main configuration file defining modules, themes, and module-specific settings
 - `cfg-lemonbar.rc` - Text panel using lemonbar-xft and dzen2 popups
 - Theme system with color replacement via `CFG_REPLACE_TXT`
+- Configs hold settings and the template only. Put a renderer in the module as
+  `mod_draw_<backend>` and its settings in `mod_init_<backend>_vars`. Do not test
+  `CFG_BACKEND` in a module when a backend hook can do the job.
 
 Keep plain-text renderers as fallbacks for every backend. Preserve config
 overrides and CAVA's frame and legacy stream selection.
@@ -282,7 +293,7 @@ overrides and CAVA's frame and legacy stream selection.
 
 ## Drawing Functions Reference
 
-The core library provides four main drawing functions for creating dzen2-compatible visual elements:
+`dzen2.functions` provides four main drawing functions for creating dzen2-compatible visual elements:
 
 ### `com_dzen2_draw_stacked_bar`
 

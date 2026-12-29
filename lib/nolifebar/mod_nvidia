@@ -103,11 +103,40 @@ mod_draw_default() {
         "${g_nvidia_metric_values[temperature.gpu]:---}"
 }
 
-# First arg - fifo file for output
+# Memory bar followed by the flags.
 mod_draw_dzen2() {
-    local output=""
-    nvidia_draw_flags output
-    printf "^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$output"
+    local memory_total="${g_nvidia_metric_values[memory.total]}"
+    local memory_used="${g_nvidia_metric_values[memory.used]}"
+    # Empty before the first sample, "[N/A]" on some GPUs: draw an empty bar.
+    [[ $memory_total =~ ^[1-9][0-9]*$ && $memory_used =~ ^[0-9]+$ ]] || memory_total=1 memory_used=0
+
+    local mem_bar
+    com_dzen2_draw_stacked_bar mem_bar \
+        -width 104 \
+        -height 7 \
+        -draw_outline \
+        -values "$memory_used" \
+        -fg_colors "<BAR1>,<BAR2>,<BAR3>,<BAR4>" \
+        -bg "<WIDGET_BORDER>" \
+        -padding 1 \
+        -max_value "${memory_total}"
+
+    local widget
+    nvidia_draw_flags widget
+
+    local out="^p(-104)${mem_bar}^p(2)^r(10x1)^r(1x20)^p(4)^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)${widget}^ca()^ca()"
+    printf "%s\n" "$out"
+}
+
+mod_draw_lemonbar() {
+    local gpu=${g_nvidia_metric_values[utilization.gpu]} temp=${g_nvidia_metric_values[temperature.gpu]}
+    local gpu_alert=${g_nvidia_metric_alerts[utilization.gpu]}
+    if [[ -z $gpu$temp ]]; then printf '\n'; return; fi
+    printf '   %s' "%{A3:kill -USR2 $$:}%{F<WIDGET_INACTIVE>}gpu "
+    com_lemonbar_metric "$gpu" "$gpu_alert" 2 %
+    printf ' '
+    com_lemonbar_metric "$temp" "${g_nvidia_metric_alerts[temperature.gpu]}" 2 ° "$gpu_alert"
+    printf '%s\n' '%{A}'
 }
 
 nvidia_toggle_short_metric() {

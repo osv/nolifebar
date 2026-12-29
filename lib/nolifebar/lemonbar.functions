@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Text panel for CFG_BACKEND=lemonbar, sourced by com_backend_load after the config.
+
+# The multiplexer consumes {...} in the template. Insert alignment and
+# colours afterwards. Replacements also reach window titles, so never add
+# click markup, empty values or values starting with an opening brace.
+CFG_BACKEND_REPLACE_TXT='
+<LB_RIGHT> : %{r}
+<LB_FG>    : %{F<FG>}
+<LB_OUT>   : %{F<BAR3>}
+<LB_IN>    : %{F<BAR4>}'
+
+# Fonts of the bar, in the order lemonbar searches them for a glyph.
+declare -p CFG_LEMONBAR_FONTS &>/dev/null ||
+    CFG_LEMONBAR_FONTS=('Terminus:size=12' 'Noto Sans:size=10' 'Noto Color Emoji:size=9')
+
+# Status bar command: start lemonbar with the theme and run its click commands.
+com_lemonbar_start() {
+    local colors cmd font
+    local -a fonts=()
+    for font in "${CFG_LEMONBAR_FONTS[@]}"; do fonts+=(-f "$font"); done
+    colors=$(printf '%s\n' '<BG> <FG>' | nolifebar-replacer "$CFG_REPLACER_FILE") || return
+    # Stay in the launcher's bar process group. Clicks must neither consume
+    # further commands nor feed their output back to MAIN_format_template.
+    stdbuf -i0 lemonbar -a 64 -g "x$CFG_HEIGHT" -B "${colors% *}" -F "${colors#* }" "${fonts[@]}" |
+        while IFS= read -r cmd; do
+            bash -c "$cmd" </dev/null >&2 &
+        done
+}
+
+# Show outside text literally: a title must not become a click command.
+com_util_escape_markup() {
+    local -n _com_util_escape_markup_ref=$1
+    _com_util_escape_markup_ref=${_com_util_escape_markup_ref//'%{'/'% {'}
+}
+
+# com_lemonbar_metric value alert width unit [previous_alert]
+# Print a right-aligned value, red when alert is ON. Pass the previous alert
+# flag only for adjacent values with no intervening colour change.
+com_lemonbar_metric() {
+    local value=$1 alert=${2:-OFF} width=$3 unit=$4 color='%{F<FG>}'
+    [[ $value =~ ^[0-9]+$ ]] || value=--
+    [[ $alert != ON ]] || color='%{F<BAR1>}'
+    if (($# == 5)) && [[ $alert == "${5:-OFF}" ]]; then color=''; fi
+    printf '%s%*s%s' "$color" "$width" "$value" "$unit"
+}

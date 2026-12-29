@@ -1,6 +1,8 @@
 pluginsdir = $(prefix)/lib/nolifebar
 dist_plugins_SCRIPTS = \
 	functions \
+	dzen2.functions \
+	lemonbar.functions \
 	events \
 	popup \
 	themes \

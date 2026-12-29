@@ -75,18 +75,24 @@ The snapshot should hold values, not markup. If a data file contains `^fg(` or
 ## Prove that a new test can fail
 
 A test that has never failed proves little. Break the thing on purpose and expect
-a failure. For the config, use a copy instead of editing the shipped file:
+a failure. Override a renderer in a config instead of editing the module:
 
 ```bash
-sed 's/\^p(_TOP)^p(;2)/^p(_TOP)/' lib/nolifebar/cfg-top-bar.rc > "$SCRATCH/broken.rc"
+cat > "$SCRATCH/broken.rc" <<EOF
+source "$PWD/lib/nolifebar/cfg-top-bar.rc"
+MOD_XKBD_draw_dzen2() { echo broken; }
+EOF
 VISUAL_CONFIG="$SCRATCH/broken.rc" VISUAL_RESULTS="$SCRATCH/out" nix run .#test-visual -- check dzen2-normal
 ```
 
 With `VISUAL_CONFIG` name the program, or the other one reads your config too.
-For the clicks, remove a click command from a copy of the lemonbar config:
+For the clicks, draw the keyboard block without its click command:
 
 ```bash
-sed 's/%{A1:xkb-switch -n:}\(.*\)%{A}"/\1"/' lib/nolifebar/cfg-lemonbar.rc > "$SCRATCH/noclick.rc"
+cat > "$SCRATCH/noclick.rc" <<EOF
+source "$PWD/lib/nolifebar/cfg-lemonbar.rc"
+MOD_XKBD_draw_lemonbar() { echo Eng; }
+EOF
 VISUAL_CONFIG="$SCRATCH/noclick.rc" VISUAL_RESULTS="$SCRATCH/out" nix run .#test-visual -- check lemonbar-clicks
 ```
 

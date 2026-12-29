@@ -11,6 +11,7 @@ lemonbar_setup() {
     source "$CORE/functions"
     source "$RESOURCE_FILE"
     assert_eq "$CFG_BACKEND" lemonbar
+    com_backend_load
     com_util_build_replace_file
 }
 TEST_SETUP=lemonbar_setup
@@ -41,11 +42,12 @@ render_module() (
             else com_module_draw '' '' ''; fi
             exit 0
         fi
+        [[ $_com_module_draw_fn == @(mod_draw_lemonbar|mod_draw_frame_lemonbar|mod_draw_default) ]] || fail "$module: $_com_module_draw_fn"
+        [[ $_com_module_draw_fn != mod_draw_default || $module == xtitle ]] || fail "$module has no lemonbar renderer"
         for file in "$data/$scenario/$module.lemonbar.bash" "$data/$scenario/$module.bash" "$data/normal/$module.lemonbar.bash" "$data/normal/$module.bash"; do
             if [[ -f $file ]]; then source "$file"; break; fi
         done
         case $module in
-            xworkspaces) assert_eq "$_com_module_draw_fn" mod_draw_default ;;
             xtitle)
                 if [[ $scenario == alert ]]; then sample_line='%{A:reboot:}👾%{A}'; fi
                 if [[ $scenario == worst ]]; then repeat 👾 100 sample_line; fi
@@ -280,24 +282,26 @@ test_cava_has_one_click_and_uninterrupted_glyphs() {
 }
 
 test_gpu_mixed_alerts() {
+    source <(module_definitions nvidia)
     local -A g_nvidia_metric_values=([utilization.gpu]=95 [temperature.gpu]=55)
     local -A g_nvidia_metric_alerts=([utilization.gpu]=ON [temperature.gpu]=OFF)
-    assert_has "$(MOD_NVIDIA_draw_lemonbar)" 'gpu %{F<BAR1>}95% %{F<FG>}55°'
+    assert_has "$(mod_draw_lemonbar)" 'gpu %{F<BAR1>}95% %{F<FG>}55°'
 }
 
 test_inclusive_thresholds() {
-    local -A g_mem_stats=([mem_swap_total]=100)
-    local value color mem
-    MOD_CPU_BARS_init_vars
-    MOD_MEM_init_vars
+    local value color output
     for value in 89 90; do
         if ((value == 90)); then color='<BAR1>'; else color='<FG>'; fi
-        g_mem_stats[used_percentage]=$value
-        g_mem_stats[mem_used_swap]=$value
-        assert_has "$(MOD_CPU_BARS_draw_lemonbar '' '' "$value")" "cpu %{F$color}$value%"
-        mem=$(MOD_MEM_draw_lemonbar)
-        assert_has "$mem" "mem %{F$color}$value%"
-        assert_has "$mem" "swap %{F$color}$value%"
+        output=$(source <(module_definitions cpu_bars); mod_init_lemonbar_vars; mod_draw_lemonbar '' '' "$value")
+        assert_has "$output" "cpu %{F$color}$value%"
+        output=$(
+            source <(module_definitions mem)
+            mod_init_lemonbar_vars
+            g_mem_stats=([mem_swap_total]=100 [used_percentage]=$value [mem_used_swap]=$value)
+            mod_draw_lemonbar
+        )
+        assert_has "$output" "mem %{F$color}$value%"
+        assert_has "$output" "swap %{F$color}$value%"
     done
 }
 
@@ -328,11 +332,19 @@ test_frame_limits() {
 }
 
 test_layout_commands_and_colons() {
-    local PATH=$TMP_DIR c_layout_click_cmd='echo a:b' c_layout_wheel_up_cmd='xmonadctl next-layout' c_layout_wheel_down_cmd=''
-    local -A g_xmonad_state=([layout]='tall')
-    MOD_XMONAD_init_draw
-    assert_eq "$(MOD_XMONAD_draw_lemonbar)" '%{A1:echo a\:b:}tall%{A}'
-    assert_has "$(MOD_PULSE_draw_lemonbar 50 no sink:0)" "'sink\:0' toggle"
+    local output
+    # The stub from the setup must not make xmonadctl available.
+    output=$(
+        source <(module_definitions xmonad)
+        type() { [[ $1 != xmonadctl ]] && builtin type "$@"; }
+        c_layout_click_cmd='echo a:b' c_layout_wheel_up_cmd='xmonadctl next-layout' c_layout_wheel_down_cmd=''
+        g_xmonad_state=([layout]='tall')
+        mod_init_lemonbar_draw
+        mod_draw_lemonbar
+    )
+    assert_eq "$output" '%{A1:echo a\:b:}tall%{A}'
+    output=$(source <(module_definitions pulse); mod_draw_lemonbar 50 no sink:0)
+    assert_has "$output" "'sink\:0' toggle"
 }
 
 # Lemonbar rejects X11 colour names, both in its options and in markup.
@@ -345,7 +357,7 @@ SCRIPT
     for theme in "${THEMES[@]}"; do
         CFG_REPLACE_TXT=${!theme}
         com_util_build_replace_file
-        lemonbar_start </dev/null
+        com_lemonbar_start </dev/null
         file_text "$TMP_DIR/args"
         [[ $text =~ $colors ]] || fail "$theme: bar colours are not hex: $text"
     done
@@ -389,7 +401,7 @@ SCRIPT
     file_text "$runtime_dir/input"
     assert_lacks "$text" '%{A:cmd:}'
     assert_file "$runtime_dir/buffering" $'-i0\n'
-    assert_file "$runtime_dir/args" $'-a\n64\n-u\n2\n-g\nx30\n-B\n#24273a\n-F\n#cad3f5\n-f\nTerminus:size=12\n-f\nNoto Sans:size=10\n-f\nNoto Color Emoji:size=9\n'
+    assert_file "$runtime_dir/args" $'-a\n64\n-g\nx30\n-B\n#24273a\n-F\n#cad3f5\n-f\nTerminus:size=12\n-f\nNoto Sans:size=10\n-f\nNoto Color Emoji:size=9\n'
 }
 
 run_tests

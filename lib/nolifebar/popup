@@ -116,6 +116,8 @@
 # Render callbacks print the body; action callbacks receive one complete command.
 com_dzen2_popup() (
     set -o pipefail
+    # Popups use dzen2 with every backend. This shell exits with the window.
+    [[ $CFG_BACKEND == dzen2 ]] || source "$MODULE_CORE_DIR/dzen2.functions"
     local _com_popup_run_title='' _com_popup_run_width=300 _com_popup_run_rows=1
     local _com_popup_run_line_height=${c_popup_line_height:-$CFG_POPUP_LINE_HEIGHT}
     local _com_popup_run_delay=${c_popup_delay:-4} _com_popup_run_height=0

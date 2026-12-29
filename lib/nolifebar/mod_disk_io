@@ -63,13 +63,6 @@ mod_init_draw() {
         g_disk_io_tx_history_values+=(0)
     done
 
-    g_disk_io_log_scale_max_value=$(((c_chart_height / 2) - c_chart_stack_padding))
-    com_log_info "Log scale: $g_disk_io_log_scale_max_value points"
-    g_disk_io_rx_scales=()
-    com_util_create_log_scale g_disk_io_rx_scales "$c_rx_min_log_scale" "$c_rx_max_log_scale" "$g_disk_io_log_scale_max_value"
-    g_disk_io_tx_scales=()
-    com_util_create_log_scale g_disk_io_tx_scales "$c_tx_min_log_scale" "$c_tx_max_log_scale" "$g_disk_io_log_scale_max_value"
-
     # Get hardware sector size (in bytes) from sysfs for the device
     read -r g_disk_io_hw_sector_size < /sys/block/"$c_device"/queue/hw_sector_size
     com_log_info "Using disk for TX RX: $c_device"
@@ -82,45 +75,28 @@ mod_draw_default() {
         "${g_disk_io_metric_values[iops_write]}"
 }
 
-disk_io_draw_dzen2_log_scaled_bar() {
-    local value
-    local -n result_ref="$1"
+# Only the dzen2 chart needs the logarithmic scale.
+mod_init_dzen2_draw() {
+    com_util_check_dependencies bc
+    g_disk_io_log_scale_max_value=$(((c_chart_height / 2) - c_chart_stack_padding))
+    com_log_info "Log scale: $g_disk_io_log_scale_max_value points"
+    g_disk_io_rx_scales=()
+    com_util_create_log_scale g_disk_io_rx_scales "$c_rx_min_log_scale" "$c_rx_max_log_scale" "$g_disk_io_log_scale_max_value"
+    g_disk_io_tx_scales=()
+    com_util_create_log_scale g_disk_io_tx_scales "$c_tx_min_log_scale" "$c_tx_max_log_scale" "$g_disk_io_log_scale_max_value"
+}
 
-    local output
-
-    # Dynamically calculate scaled values on the fly
-    local scaled_rx=()
-    local scaled_tx=()
-    for value in "${g_disk_io_rx_history_values[@]}"; do
-        local scaled
-        com_util_find_scale_point scaled g_disk_io_rx_scales "$value"
-        scaled_rx+=("$scaled")
-    done
-
-    for value in "${g_disk_io_tx_history_values[@]}"; do
-        local scaled
-        com_util_find_scale_point scaled g_disk_io_tx_scales "$value"
-        scaled_tx+=("$scaled")
-    done
-
-    com_dzen2_draw_centered_bars output \
-        scaled_rx \
-        scaled_tx \
+mod_draw_dzen2() {
+    local selected_metrics history_bar
+    com_dzen2_draw_log_history history_bar \
+        g_disk_io_rx_history_values g_disk_io_rx_scales \
+        g_disk_io_tx_history_values g_disk_io_tx_scales \
         "${CFG_DEFAULT_CENTERED_BARS_PARAMS[@]}" \
         -text "Disk" \
         "${c_additional_chart_params[@]}" \
         -height "$c_chart_height" \
         -max_value "$g_disk_io_log_scale_max_value" \
         -stack_padding "$c_chart_stack_padding"
-
-    result_ref="$output"
-}
-
-mod_draw_dzen2() {
-    local selected_metrics
-    local log_scaled_history_bar
-    disk_io_draw_dzen2_log_scaled_bar \
-        log_scaled_history_bar
 
     local metrics=""
     if (( g_disk_io_show_short_metric == 1 )); then
@@ -140,9 +116,19 @@ mod_draw_dzen2() {
             -flag_x_padding 3 \
             "${additional_render_params[@]}"
     fi
-    printf "^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)%s%s^ca()^ca()\n" "$metrics" "$log_scaled_history_bar"
+    printf "^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)%s%s^ca()^ca()\n" "$metrics" "$history_bar"
 }
 
+mod_draw_lemonbar() {
+    local reads=${g_disk_io_metric_values[iops_read]} writes=${g_disk_io_metric_values[iops_write]}
+    local read_alert=${g_disk_io_metric_alerts[iops_read]}
+    if [[ -z $reads$writes ]]; then printf '\n'; return; fi
+    printf '%s' '%{F<WIDGET_INACTIVE>}ssd '
+    com_lemonbar_metric "$reads" "$read_alert" 3 ''
+    printf ' '
+    com_lemonbar_metric "$writes" "${g_disk_io_metric_alerts[iops_write]}" 3 '' "$read_alert"
+    printf '\n'
+}
 
 disk_io_toggle_short_metric() {
     g_disk_io_show_short_metric=$((g_disk_io_show_short_metric ? 0 : 1))

@@ -5,18 +5,11 @@
 
 g_shared_cava_base_dzen2_bar_params=()
 
-mod_init_vars() {
-    c_sensitivity=4400
-    c_framerate=15
-    c_bars=15
-    c_fn_create_file="shared_cava_default_create_config"
-}
-
 mod_init_dzen2_vars() {
     c_bars=30
     c_padding=1
     c_height=$((CFG_HEIGHT - 2 * c_padding))
-    c_additional_bar_params=()
+    c_additional_bar_params=(-fg_colors "<BAR4>")
 }
 
 # Frame renderers receive a normalized comma-separated sample.
@@ -28,6 +21,20 @@ mod_draw_frame_dzen2() {
         "${g_shared_cava_base_dzen2_bar_params[@]}" "${c_additional_bar_params[@]}" \
         -stacks 1 -height "$c_height" -max_value "$c_height" -values "$_shared_cava_draw_frame_dzen2_line"
     printf "^ca(3, kill -SIGUSR2 $$)^ca(1, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$_shared_cava_draw_frame_dzen2_out"
+}
+
+mod_init_lemonbar_vars() {
+    c_bars=12
+    c_height=7   # Eight glyphs from ▁ to █
+    c_framerate=30
+}
+
+# One click area per spectrum, no commands between the glyphs.
+mod_draw_frame_lemonbar() {
+    local _shared_cava_draw_frame_lemonbar_glyphs
+    if [[ -z ${1:-} ]]; then printf '\n'; return; fi
+    shared_cava_frame_text _shared_cava_draw_frame_lemonbar_glyphs "$1"
+    printf '%s\n' "%{A1:kill -USR2 $$:}$_shared_cava_draw_frame_lemonbar_glyphs%{A}"
 }
 
 shared_cava_frame_text() {

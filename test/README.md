@@ -175,7 +175,12 @@ bash test/perf-module-broker.bash --root /path/to/built/checkout
 bash test/perf-module-broker.bash --root /path/to/built/checkout --snapshot
 ```
 
-This benchmark requires `strace` and ptrace permission, reports unavailable
+`bash test/perf-memory.bash CONFIG [CHECKOUT]` reports the memory of the Bash
+processes of every module, as the median of `RUNS=3` panels measured `SETTLE=20`
+seconds after the start. It needs Xvfb. Name modules without their programs in
+`SKIP`, for example `SKIP=nvidia`.
+
+The transport benchmark requires `strace` and ptrace permission, reports unavailable
 tracing explicitly and does not run in the ordinary CI suite. It retains the
 repeat/change/burst/slow-consumer workloads, process/FD counts, syscall totals
 and ten click-latency measurements. The driver now uses Bash/C, so compare both

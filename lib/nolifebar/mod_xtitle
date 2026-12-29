@@ -17,7 +17,6 @@ mod_init_vars() {
 
 # Render one cached title. Font selection runs once in the collector pipeline.
 mod_draw_default() { printf '%s\n' "$1"; }
-mod_draw_dzen2() { printf '%s\n' "$1"; }
 
 xtitle_truncate_text() {
     local text
@@ -28,10 +27,7 @@ xtitle_truncate_text() {
         if [ "${#text}" -gt "$max_length" ]; then
             text=${text:0:$((max_length-1))}${ellipsis}
         fi
-        case "$CFG_BACKEND" in
-            dzen2) text=${text//^/^^} ;;
-            lemonbar) text=${text//'%{'/'% {'} ;;
-        esac
+        com_util_escape_markup text
         printf "%s\n" "$text"
     done
 }
