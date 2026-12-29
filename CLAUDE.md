@@ -122,6 +122,18 @@ copyable examples and renderer precedence.
 6. Handle USR1/USR2 as `mod_on_action 1/2`, outside signal traps. Use `$$` in
    backend click bindings: the original module PID becomes the C broker, while
    a persistent Bash worker executes callbacks.
+7. Escape outside text (window titles, SSIDs, desktop and process names, device
+   models) before adding markup, or `^ca(1,cmd)` in a title becomes a click command:
+
+   ```bash
+   local title=$1
+   com_util_escape_markup title    # takes the variable name, changes it in place
+   printf '^fg(<FG>)%s^fg()\n' "$title"
+   ```
+
+   It follows `CFG_BACKEND`. Popups are always dzen2: call it inside the `-render`
+   function, where the dzen2 version is loaded, or use `${text//^/^^}` for text
+   prepared earlier. Escape once, and each value rather than the finished frame.
 
 The collector and worker have separate state. Transfer complete snapshots;
 perform delta calculations/history accumulation before publishing, because
