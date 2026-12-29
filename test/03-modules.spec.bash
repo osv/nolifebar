@@ -620,6 +620,7 @@ test_default_template_has_no_accidental_clear() {
     export RESOURCE_FILE=$CORE/cfg-top-bar.rc
     run_module time <<'SCRIPT'
 sleep() { :; }
+[[ " ${CFG_MODULES[*]} " != *' ua_alerts '* ]] || exit 11
 MAIN_format_template
 SCRIPT
     assert_has "${output%$'\n'}" '{out_time}'
