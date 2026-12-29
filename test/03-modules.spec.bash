@@ -655,6 +655,53 @@ SCRIPT
     assert_absent "$TMP_DIR/forked"
 }
 
+test_battery_popup_values() {
+    run_module battery <<'SCRIPT'
+mod_init_vars
+c_battery_path=$TMP_DIR/batteries
+bat=$c_battery_path/BAT0
+mkdir -p "$bat"
+for item in capacity=80 'status=Not charging' charge_full=45 charge_full_design=50 \
+    cycle_count=12 voltage_now=12345678 current_now=-1234567 temp=305 'manufacturer=ACME  ' \
+    model_name=X1; do
+    printf '%s\n' "${item#*=}" > "$bat/${item%%=*}"
+done
+com_dzen2_popup() {
+    while (($#)); do
+        if [[ $1 == -rows ]]; then printf 'ROWS %s\n' "$2"; fi
+        if [[ $1 == -- ]]; then printf '%s' "$2"; fi
+        shift
+    done
+}
+battery_show_popup
+SCRIPT
+    assert_eq "$output" 'ROWS 5
+^fg(<POPUP_HEADER>)^fn(<POPUP_FN_BIG>)BAT0: 80% Not charging^fn(<POPUP_FN>)^fg()
+  Health    : 90% (12 cycles)
+  Temp      : 30.5 C
+  Voltage   : 12.35V @ -1235mA
+^fg(<WIDGET_INACTIVE>)  ACME X1^fg()
+'
+}
+
+test_battery_popup_device_text_is_not_markup() {
+    local CFG_BACKEND
+    for CFG_BACKEND in dzen2 lemonbar; do
+        export CFG_BACKEND
+        run_module battery <<'SCRIPT'
+mod_init_vars
+bat=$TMP_DIR/batteries/BAT0
+mkdir -p "$bat"
+for item in status technology manufacturer model_name; do
+    printf '^ca(1,%s)X^ca()\n' "$item" > "$bat/$item"
+done
+battery_format_battery_info "$bat"
+SCRIPT
+        assert_has "$output" ' ^^ca(1,status)X^^ca()^fn('
+        assert_has "$output" '  ^^ca(1,manufacturer)X^^ca() ^^ca(1,model_name)X^^ca() (^^ca(1,technology)X^^ca())^fg()'
+    done
+}
+
 test_cpu_default_renderer() {
     export CFG_BACKEND=plain MOD_NAME=MOD_CPU_BARS
     run_module cpu_bars <<'SCRIPT'
