@@ -221,7 +221,8 @@ test_draw_option_without_value() {
         'com_dzen2_draw_stacked_bar res -width' \
         'com_dzen2_draw_h_stacked_bars res -values 1 -stacks' \
         'com_dzen2_draw_centered_bars res a a -height' \
-        'com_dzen2_draw_flags res names states keys -label'; do
+        'com_dzen2_draw_flags res names states keys -label' \
+        'com_util_cpu_get_adaptive_bar_params res -pcore_width'; do
         assert_fails timeout 5 "$TEST_BASH" -c 'source "$MODULE_CORE_DIR/functions"
             CFG_BACKEND=dzen2 CFG_HEIGHT=20; com_backend_load; '"$call" 2> "$TMP_DIR/error"
         file_text "$TMP_DIR/error"; message=$text
@@ -231,6 +232,55 @@ test_draw_option_without_value() {
     com_dzen2_draw_stacked_bar res -values 50 -draw_outline
     assert_has "$res" '^ro(100x4)'
     assert_lacks "$res" '}'
+}
+
+# The branch for one stack of equal bars must give the bytes of the general
+# code. The reference is the same function without that branch.
+test_h_stacked_bars_single_stack() {
+    CFG_BACKEND=dzen2 CFG_HEIGHT=20; com_backend_load
+    local general branch='((_com_dzen2_draw_h_stacked_bars_stacks == 1))'
+    general=$(declare -f com_dzen2_draw_h_stacked_bars)
+    assert_has "$general" "$branch"
+    general=${general/"$branch"/false}
+    eval "general_bars ${general#com_dzen2_draw_h_stacked_bars }"
+
+    local set count i values max expected actual
+    local -a options
+    RANDOM=7
+    for ((set = 0; set < 150; set++)); do
+        count=$((RANDOM % 20)) values=''
+        max=$((RANDOM % 3 ? 28 : 1 + RANDOM % 1000))
+        for ((i = 0; i < count; i++)); do
+            values+="$((RANDOM % 4 ? RANDOM % (max + max / 5 + 1) : 0)),"
+        done
+        options=(-stacks 1 -values "${values%,}" -max_value "$max"
+            -height $((RANDOM % 5 ? 5 + RANDOM % 40 : RANDOM % 4))
+            -bar_width $((1 + RANDOM % 4)) -bar_padding $((RANDOM % 4))
+            -bottom_margin $((RANDOM % 4)) -fg_colors 'red,<BAR3>'
+            -bg "bg$((RANDOM % 2))" -border_fg "border$((RANDOM % 2))")
+        ((RANDOM % 2)) || options+=(-text 'T %s' -text_fg fg -text_fn fn)
+        general_bars expected "${options[@]}"
+        com_dzen2_draw_h_stacked_bars actual "${options[@]}"
+        assert_eq "$actual" "$expected"
+    done
+    # A sign in a number is normalized the same way.
+    general_bars expected -values 100,100 -bar_padding +1 -bottom_margin +1
+    com_dzen2_draw_h_stacked_bars actual -values 100,100 -bar_padding +1 -bottom_margin +1
+    assert_eq "$actual" "$expected"
+    # A negative padding can move backwards over empty bars.
+    general_bars expected -values 20,0,20 -bar_width 1 -bar_padding -2
+    com_dzen2_draw_h_stacked_bars actual -values 20,0,20 -bar_width 1 -bar_padding -2
+    assert_eq "$actual" "$expected"
+    local _hsb_out=''
+    com_dzen2_draw_h_stacked_bars _hsb_out -values 100
+    general_bars expected -values 100
+    assert_eq "$_hsb_out" "$expected"
+    # Empty samples, negative ones and the defaults.
+    for values in '' ',,' '0,0,0' '-5,,100,0'; do
+        general_bars expected -values "$values"
+        com_dzen2_draw_h_stacked_bars actual -values "$values"
+        assert_eq "$actual" "$expected"
+    done
 }
 
 test_draw_flags_text_color() {
