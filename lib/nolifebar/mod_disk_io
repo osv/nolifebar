@@ -33,6 +33,9 @@ mod_init_vars() {
     c_device=$(awk '$3 ~ /^(sd[a-z]|nvme[0-9]+n[0-9]+)$/ { print $3; exit }' /proc/diskstats)
     c_interval=2                # Seconds between samples
 
+    # The chart, the views and the formats are for dzen2; the frame of lemonbar
+    # has fixed values. Renderers of a config can use all the data.
+
     c_history_size=40           # Samples in the chart
     c_rx_min_log_scale=200      # Read speed of the lowest step of the chart, KiB/s
     c_rx_max_log_scale=100000   # Read speed of the highest step, KiB/s
@@ -46,17 +49,17 @@ mod_init_vars() {
         -bar_padding 0
     )
 
-    c_dzen2_show_short_metric=1 # View at start: 1 short, 0 long
+    c_dzen2_show_short_metric=1 # View of dzen2 at start: 1 short, 0 long
     c_additional_render_params=() # Options of com_dzen2_draw_flags
 
-    # Keys of g_disk_io_metric_values shown in the short view
+    # Keys of g_disk_io_metric_values shown in the short view of dzen2
     c_visible_metrics_short=( iops_read iops_write )
     # The same for the long view
     c_visible_metrics_long=(read write
                             iops_read iops_write
                            )
 
-    # Highlight a metric above this value
+    # Highlight a metric above this value; lemonbar shows only the iops_* ones
     c_metric_alert_treshold=(
         ['read']=10000          # KiB/s
         ['write']=10000         # KiB/s
@@ -64,7 +67,7 @@ mod_init_vars() {
         ['iops_write']=400      # 1/s
     )
 
-    # printf format of each metric; keep the width fixed, or the bar will jump
+    # printf format of each metric in dzen2; keep the width fixed, or the bar will jump
     c_metric_fmt=(
         ['read']="R %6sK"       # KiB/s
         ['write']="W %6sK"      # KiB/s
