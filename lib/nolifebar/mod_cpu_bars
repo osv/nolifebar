@@ -116,11 +116,11 @@ cpu_bars_popup_action() {
             process_pid=${1#KILL }
             [[ $process_pid =~ ^[1-9][0-9]*$ ]] || return 1
             if kill -9 -- "$process_pid"; then
-                notify-send "Process $process_pid killed"
+                com_log_info "Process $process_pid killed"
             else
-                notify-send "Failed to kill $process_pid"
+                com_log_error "Failed to kill $process_pid"
             fi
-            # Refresh even when notification delivery fails.
+            # Refresh even when the kill fails: the process may be gone.
             return 0
             ;;
         *) com_log_error "Unknown popup command: $1"; return 1 ;;

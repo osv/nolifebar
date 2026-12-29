@@ -2,7 +2,7 @@
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
-com_util_check_dependencies cava pactl
+com_util_check_dependencies cava
 
 # shared cava
 . "$MODULE_CORE_DIR/sc.functions"
