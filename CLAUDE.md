@@ -25,6 +25,7 @@ make test-02-replacer       # Run only replacer test
 make test-nolifebar-fn-xft  # Test font functionality
 make test-07-nvidia         # NVIDIA CSV, event transport and real dzen2 renderer
 make test-08-lemonbar       # Frames, escaping, limits and bindings without X
+make test-09-help           # nolifebar-help and the documentation comments
 make test-visual            # Panel screenshots and lemonbar clicks (needs Nix)
 make test-visual-update     # Replace the expected pictures
 make snapshot-record        # Record data for modules that have none
@@ -97,7 +98,6 @@ make install
 - **Backend files**: `dzen2.functions` (drawing, `CFG_DEFAULT_*`, CPU topology) and
   `lemonbar.functions` (bar command, `<LB_*>` replacements, metrics). Both define
   `com_util_escape_markup`. `com_dzen2_popup` sources the dzen2 file in its own process.
-  - dzen2 drawing functions: `com_dzen2_draw_stacked_bar`, `com_dzen2_draw_h_stacked_bars`, `com_dzen2_draw_centered_bars`, `com_dzen2_draw_flags`, `com_dzen2_draw_log_history`
   - Shared renderers: `com_dzen2_draw_metrics` (short/long metric flags: disk_io, network, nvidia) and `com_dzen2_draw_io` (flags and rx/tx history: disk_io, network)
 
 ### Module System
@@ -205,8 +205,25 @@ caller's `out` is still empty. `test/01-functions.spec.bash` checks the prefixes
 | `g_shared_cava_*` | Shared CAVA state |
 | `_com_module_draw_fn`, `_com_event_*`, `_com_snapshot_*`, `_com_legacy_*` | Private library implementation |
 
-See the [naming conventions and function reference](README.md#naming-conventions)
-for details. Preserve CAVA stream renderer support.
+See the [naming conventions](README.md#naming-conventions) for details. Preserve
+CAVA stream renderer support.
+
+### Reference and documentation comments
+
+The comments in the source are the reference. Look things up instead of guessing:
+
+```bash
+bin/nolifebar-help com_          # all library functions, one line each
+bin/nolifebar-help com_NAME      # arguments, options and defaults of one function
+bin/nolifebar-help MODULE        # data for renderers, clicks and settings
+bin/nolifebar-help hooks         # module and config hooks in their order
+```
+
+Keep the comments current; `make test-09-help` checks that they exist, not that
+they are right. A module header starts on line 2 with Data (state and keys that
+renderers read), Arguments (if any) and Clicks. Every `c_*` in `mod_init*_vars`
+has a comment on its line or above, with the unit. Every public `com_*` function
+has a comment above it; its first sentence says what the function does.
 
 ### Locale when parsing command output
 
@@ -320,187 +337,22 @@ overrides and CAVA's frame and legacy stream selection.
   `<LB_RIGHT>`. Replacements run after escaping. Never include `%{A`, start
   a value with `{` or use an empty value.
 
-## Drawing Functions Reference
+## Drawing Functions (dzen2)
 
-`dzen2.functions` provides four main drawing functions for creating dzen2-compatible visual elements:
+Before calling or changing one, run `bin/nolifebar-help com_NAME`.
 
-### `com_dzen2_draw_stacked_bar`
+| Function | Draws | Example |
+| --- | --- | --- |
+| `com_dzen2_draw_stacked_bar` | one horizontal bar of several parts | popup of `mod_mem` |
+| `com_dzen2_draw_h_stacked_bars` | a row of vertical bars, one or more parts each | `mod_cpu_bars`, CAVA |
+| `com_dzen2_draw_centered_bars` | bars up and down from the middle | used by the next one |
+| `com_dzen2_draw_log_history` | history of two values on a logarithmic scale | used by `com_dzen2_draw_io` |
+| `com_dzen2_draw_flags` | ON/OFF flags with text | `mod_openvpn` |
+| `com_dzen2_draw_metrics` | flags of metrics, short and long view | `mod_nvidia` |
+| `com_dzen2_draw_io` | whole frame: metric flags and rx/tx history | `mod_disk_io`, `mod_network` |
 
-Creates horizontal stacked progress bars. Used for memory usage, disk usage, etc.
-
-**Function signature:**
-```bash
-com_dzen2_draw_stacked_bar result_var [options]
-```
-
-**Parameters:**
-- `-width N` - Bar width in pixels (default: 100)
-- `-height N` - Bar height in pixels (default: 4)
-- `-max_value N` - Maximum value for percentage calculation (default: 100)
-- `-values "v1,v2,v3"` - Comma-separated values to display
-- `-fg_colors "c1,c2,c3"` - Comma-separated foreground colors (default: `CFG_DEFAULT_STACK_COLORS`)
-- `-padding N` - Padding between segments (default: 1)
-- `-bg color` - Background color (default: `<WIDGET_BG>`)
-- `-draw_outline` - Draw outline around the bar
-
-**Example usage:**
-```bash
-# From mod_mem - memory usage bar
-com_dzen2_draw_stacked_bar mem_bar \
-    -width $((width - c_popup_line_height)) \
-    -height $((c_popup_line_height / 2)) \
-    -draw_outline \
-    -fg_colors '<POPUP_BAR1>,<POPUP_BAR2>,<POPUP_BAR3>,<POPUP_BAR4>,<POPUP_BAR5>' \
-    -values "${zfs_arc_size},${mem_used_other},${mem_shared},${mem_buffers},${mem_cached}" \
-    -padding 1 \
-    -max_value "${mem_total}"
-```
-
-### `com_dzen2_draw_h_stacked_bars`
-
-Creates vertical stacked bars arranged horizontally. Used for CPU usage per core.
-
-**Function signature:**
-```bash
-com_dzen2_draw_h_stacked_bars result_var [options]
-```
-
-**Parameters:**
-- `-bar_width N` - Width of each bar (default: 4)
-- `-height N` - Height of bars (default: `CFG_HEIGHT - 2`)
-- `-bottom_margin N` - Bottom margin (default: 1)
-- `-max_value N` - Maximum value for scaling (default: 100)
-- `-stacks N` - Number of stacks per bar (default: 1)
-- `-values "v1,v2,v3"` - Comma-separated values
-- `-fg_colors "c1,c2,c3"` - Colors for each stack level
-- `-bar_padding N` - Padding between bars (default: 1)
-- `-stack_padding N` - Padding between stacks (default: 1)
-- `-bg color` - Background color (default: `<WIDGET_BG>`)
-- `-border_fg color` - Border color (default: `<WIDGET_BORDER>`)
-- `-text string` - Text overlay
-- `-text_fg color` - Text color (default: `<WIDGET_TEXT_FG>`)
-- `-text_fn font` - Text font (default: `<WIDGET_TEXT_FN>`)
-
-**Example usage:**
-```bash
-# From mod_cpu_bars - CPU core usage
-com_dzen2_draw_h_stacked_bars cores_stats_dzen \
-    "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
-    -bar_width 3 \
-    -text "CPU ${total_cpu_perc}%" \
-    "${c_additional_core_params[@]}" \
-    -max_value 1000 \
-    -stacks 4 \
-    -values "$result_cores"
-```
-
-### `com_dzen2_draw_centered_bars`
-
-Creates Y-centered bars with upper and lower sections. Used for network I/O visualization.
-
-**Function signature:**
-```bash
-com_dzen2_draw_centered_bars result_var upper_values_array lower_values_array [options]
-```
-
-**Parameters:**
-- `-bar_width N` - Width of each bar (default: 2)
-- `-height N` - Total height (default: `CFG_HEIGHT - 2`)
-- `-max_value N` - Maximum value for scaling (default: 100)
-- `-fg_colors "c1,c2"` - Colors for lower and upper bars
-- `-bar_padding N` - Padding between bars (default: 1)
-- `-stack_padding N` - Padding between upper/lower stacks (default: 1)
-- `-bg color` - Background color (default: `<WIDGET_BG>`)
-- `-border_fg color` - Border color (default: `<WIDGET_BORDER>`)
-- `-text string` - Text overlay
-- `-text_fg color` - Text color (default: `<WIDGET_TEXT_FG>`)
-- `-text_fn font` - Text font (default: `<WIDGET_TEXT_FN>`)
-
-**Example usage:**
-```bash
-# Network I/O history
-com_dzen2_draw_centered_bars output \
-    scaled_rx \
-    scaled_tx \
-    "${CFG_DEFAULT_CENTERED_BARS_PARAMS[@]}" \
-    -text "NetIO" \
-    "${c_additional_chart_params[@]}" \
-    -height "$c_chart_height" \
-    -max_value "$g_network_log_scale_max_value" \
-    -stack_padding "$c_chart_stack_padding"
-```
-
-### `com_dzen2_draw_flags`
-
-Creates flag-style indicators with ON/OFF states. Used for status indicators.
-
-**Function signature:**
-```bash
-com_dzen2_draw_flags result_var short_names_dict status_dict keys_array [options]
-```
-
-**Parameters:**
-- `-label string` - Label text (default: "")
-- `-label_size N` - Label width (default: 45)
-- `-label_highlight 0|1` - Highlight label when active (default: 0)
-- `-color_on color` - Color when any flag is ON (default: `<WIDGET_ACTIVE>`)
-- `-color_all_off color` - Color when all flags are OFF (default: `<WIDGET_INACTIVE>`)
-- `-color_bg color` - Background color for flags (default: `<WIDGET_FLAG_BG>`)
-- `-color_fg color` - Text color of the flags (default: empty; filled flags then use `-color_bg`, empty ones their border color)
-- `-name_size N` - Width of each flag (default: 50)
-- `-y_padding N` - Vertical padding (default: 2)
-- `-fn_main font` - Main font (default: `<FN_MAIN>`)
-- `-fn_2rows font` - Two-row font (default: `<FN_2_ROWS>`)
-- `-fn_2rows_y_offset N` - Y offset for two-row font (default: 0)
-- `-flag_align alignment` - Flag text alignment (default: `_CENTER`)
-- `-flag_x_padding N` - Horizontal padding in flags (default: 1)
-
-**Example usage:**
-```bash
-# Network status flags
-com_dzen2_draw_flags metrics \
-    g_network_metric_formatted \
-    g_network_metric_alerts \
-    "${selected_metrics}" \
-    -label "NET" \
-    "${CFG_DEFAULT_DRAW_FLAG_PARAMS[@]}" \
-    -name_size 60 \
-    -flag_align _LEFT \
-    -flag_x_padding 3
-```
-
-### `com_dzen2_draw_metrics` and `com_dzen2_draw_io`
-
-```bash
-com_dzen2_draw_metrics result_var prefix short_var hide|show [com_dzen2_draw_flags options]
-com_dzen2_draw_io prefix chart_text label
-```
-
-`com_dzen2_draw_metrics` draws flags from `prefix_formatted` and `prefix_alerts`
-with the keys of `c_visible_metrics_short` when the variable `short_var` is 1,
-else of `c_visible_metrics_long`. `hide` returns nothing for an empty list,
-`show` keeps the label. `CFG_DEFAULT_DRAW_FLAG_PARAMS` override the given
-options; `c_additional_render_params` of the module (and the old
-`additional_render_params`) override both. `-name_size`, `-flag_align` and
-`-flag_x_padding` are fixed by the function: given options and
-`CFG_DEFAULT_DRAW_FLAG_PARAMS` do not change them, only the last two arrays do.
-
-`com_dzen2_draw_io` prints a clickable frame from `prefix_{rx,tx}_history_values`,
-`prefix_{rx,tx}_scales`, `prefix_log_scale_max_value`, `prefix_show_short_metric`
-and the `prefix_metric_*` dictionaries. The chart also reads `c_chart_height`,
-`c_chart_stack_padding` and `c_additional_chart_params`, so set them.
-Example: `mod_draw_dzen2() { com_dzen2_draw_io g_disk_io "Disk" "SSD"; }`
-
-### Color Theming
-
-All drawing functions support theme integration through color placeholders:
-- `<WIDGET_BG>` - Widget background
-- `<WIDGET_BORDER>` - Widget border
-- `<WIDGET_TEXT_FG>` - Widget text foreground
-- `<POPUP_BAR1>`, `<POPUP_BAR2>`, etc. - Sequential bar colors
-- `<WIDGET_ACTIVE>`, `<WIDGET_INACTIVE>` - State colors
-
-Colors are resolved through the `nolifebar-replacer` tool using `$CFG_REPLACER_FILE`.
+Colours are theme placeholders such as `<WIDGET_BG>`, `<WIDGET_ACTIVE>` or
+`<POPUP_BAR1>`, which `nolifebar-replacer` resolves using `$CFG_REPLACER_FILE`.
 
 ## Development Tips
 
