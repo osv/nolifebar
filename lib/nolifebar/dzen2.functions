@@ -12,17 +12,17 @@ declare -p CFG_DEFAULT_CENTERED_BARS_PARAMS &>/dev/null ||
 # Bar-wide font and colours, for MAIN_format_template. dzen2 needs a pause
 # after each of these commands.
 com_dzen2_init_bar() {
-    local _com_dzen2_init_bar_command
-    for _com_dzen2_init_bar_command in '^normfg(<FG>)' '^normbg(<BG>)' '^normfn(<FN_MAIN>)'; do
-        printf '%s\n' "$_com_dzen2_init_bar_command"
+    local _ib_command
+    for _ib_command in '^normfg(<FG>)' '^normbg(<BG>)' '^normfn(<FN_MAIN>)'; do
+        printf '%s\n' "$_ib_command"
         sleep 0.1
     done
 }
 
 # Show outside text literally.
 com_util_escape_markup() {
-    local -n _com_util_escape_markup_ref=$1
-    _com_util_escape_markup_ref=${_com_util_escape_markup_ref//^/^^}
+    local -n _em_ref=$1
+    _em_ref=${_em_ref//^/^^}
 }
 
 # An option without its value would make `shift 2` fail and the parser loop forever.
@@ -32,31 +32,31 @@ _com_dzen2_missing_value() {
 }
 
 com_dzen2_draw_stacked_bar() {
-    local _com_dzen2_draw_stacked_bar_i _com_dzen2_draw_stacked_bar_offset
-    local _com_dzen2_draw_stacked_bar_ref_var="$1"
+    local _sb_i _sb_offset
+    local _sb_ref_var="$1"
     shift
     # Default values
-    local _com_dzen2_draw_stacked_bar_width=100
-    local _com_dzen2_draw_stacked_bar_height=4
-    local _com_dzen2_draw_stacked_bar_max_value=100
-    local _com_dzen2_draw_stacked_bar_values=()
-    local _com_dzen2_draw_stacked_bar_fg_colors=("${CFG_DEFAULT_STACK_COLORS[@]}")
-    local _com_dzen2_draw_stacked_bar_padding=1
-    local _com_dzen2_draw_stacked_bar_bg="<WIDGET_BG>"
-    local _com_dzen2_draw_stacked_bar_draw_outline=""
+    local _sb_width=100
+    local _sb_height=4
+    local _sb_max_value=100
+    local _sb_values=()
+    local _sb_fg_colors=("${CFG_DEFAULT_STACK_COLORS[@]}")
+    local _sb_padding=1
+    local _sb_bg="<WIDGET_BG>"
+    local _sb_draw_outline=""
 
     # Parse named arguments
     while [ $# -gt 0 ]; do
         (($# > 1)) || [[ $1 == -draw_outline ]] || _com_dzen2_missing_value "$1"
         case "$1" in
-            -width) _com_dzen2_draw_stacked_bar_width="$2"; shift 2;;
-            -height) _com_dzen2_draw_stacked_bar_height="$2"; shift 2;;
-            -max_value) _com_dzen2_draw_stacked_bar_max_value="$2"; shift 2;;
-            -values) com_util_str_split _com_dzen2_draw_stacked_bar_values "$2" ,; shift 2;;
-            -fg_colors) com_util_str_split _com_dzen2_draw_stacked_bar_fg_colors "$2" ,; shift 2;;
-            -padding) _com_dzen2_draw_stacked_bar_padding="$2"; shift 2;;
-            -bg) _com_dzen2_draw_stacked_bar_bg="$2"; shift 2;;
-            -draw_outline) _com_dzen2_draw_stacked_bar_draw_outline="yes"; shift 1;;
+            -width) _sb_width="$2"; shift 2;;
+            -height) _sb_height="$2"; shift 2;;
+            -max_value) _sb_max_value="$2"; shift 2;;
+            -values) com_util_str_split _sb_values "$2" ,; shift 2;;
+            -fg_colors) com_util_str_split _sb_fg_colors "$2" ,; shift 2;;
+            -padding) _sb_padding="$2"; shift 2;;
+            -bg) _sb_bg="$2"; shift 2;;
+            -draw_outline) _sb_draw_outline="yes"; shift 1;;
             *)
                 com_log_error "com_dzen2_draw_stacked_bar(): Unknown option: $1"
                 exit 1
@@ -64,44 +64,44 @@ com_dzen2_draw_stacked_bar() {
         esac
     done
 
-    local _com_dzen2_draw_stacked_bar_num_values=${#_com_dzen2_draw_stacked_bar_values[@]}
-    local _com_dzen2_draw_stacked_bar_total_padding=$((_com_dzen2_draw_stacked_bar_padding * (_com_dzen2_draw_stacked_bar_num_values - 1)))
-    local _com_dzen2_draw_stacked_bar_available_width=$((_com_dzen2_draw_stacked_bar_width - _com_dzen2_draw_stacked_bar_total_padding))
+    local _sb_num_values=${#_sb_values[@]}
+    local _sb_total_padding=$((_sb_padding * (_sb_num_values - 1)))
+    local _sb_available_width=$((_sb_width - _sb_total_padding))
 
-    local _com_dzen2_draw_stacked_bar_res="^ib(1)"
+    local _sb_res="^ib(1)"
 
-    local _com_dzen2_draw_stacked_bar_rendered_width=0
-    if [[ -n "$_com_dzen2_draw_stacked_bar_draw_outline" ]]; then
-        _com_dzen2_draw_stacked_bar_available_width=$((_com_dzen2_draw_stacked_bar_available_width - 1))
-        _com_dzen2_draw_stacked_bar_rendered_width=$((_com_dzen2_draw_stacked_bar_rendered_width + 1))
-        _com_dzen2_draw_stacked_bar_res="${_com_dzen2_draw_stacked_bar_res}^p(1,0)" # 1px left padding
+    local _sb_rendered_width=0
+    if [[ -n "$_sb_draw_outline" ]]; then
+        _sb_available_width=$((_sb_available_width - 1))
+        _sb_rendered_width=$((_sb_rendered_width + 1))
+        _sb_res="${_sb_res}^p(1,0)" # 1px left padding
     else
-        _com_dzen2_draw_stacked_bar_res="${_com_dzen2_draw_stacked_bar_res}^fg($_com_dzen2_draw_stacked_bar_bg)^r(${_com_dzen2_draw_stacked_bar_width}x${_com_dzen2_draw_stacked_bar_height})^p(-${_com_dzen2_draw_stacked_bar_width},0)"
+        _sb_res="${_sb_res}^fg($_sb_bg)^r(${_sb_width}x${_sb_height})^p(-${_sb_width},0)"
     fi
 
-    for ((_com_dzen2_draw_stacked_bar_i = 0; _com_dzen2_draw_stacked_bar_i < _com_dzen2_draw_stacked_bar_num_values; _com_dzen2_draw_stacked_bar_i++)); do
-        local _com_dzen2_draw_stacked_bar_value=${_com_dzen2_draw_stacked_bar_values[_com_dzen2_draw_stacked_bar_i]}
-        local _com_dzen2_draw_stacked_bar_fg_color=${_com_dzen2_draw_stacked_bar_fg_colors[_com_dzen2_draw_stacked_bar_i]}
-        local _com_dzen2_draw_stacked_bar_bar_width=$((_com_dzen2_draw_stacked_bar_value * _com_dzen2_draw_stacked_bar_available_width / _com_dzen2_draw_stacked_bar_max_value))
+    for ((_sb_i = 0; _sb_i < _sb_num_values; _sb_i++)); do
+        local _sb_value=${_sb_values[_sb_i]}
+        local _sb_fg_color=${_sb_fg_colors[_sb_i]}
+        local _sb_bar_width=$((_sb_value * _sb_available_width / _sb_max_value))
 
-        if ((_com_dzen2_draw_stacked_bar_bar_width > 0)); then
-            _com_dzen2_draw_stacked_bar_res="${_com_dzen2_draw_stacked_bar_res}^fg(${_com_dzen2_draw_stacked_bar_fg_color})^r(${_com_dzen2_draw_stacked_bar_bar_width}x${_com_dzen2_draw_stacked_bar_height})^p(${_com_dzen2_draw_stacked_bar_padding},0)"
-            _com_dzen2_draw_stacked_bar_rendered_width=$((_com_dzen2_draw_stacked_bar_rendered_width + _com_dzen2_draw_stacked_bar_bar_width + _com_dzen2_draw_stacked_bar_padding))
+        if ((_sb_bar_width > 0)); then
+            _sb_res="${_sb_res}^fg(${_sb_fg_color})^r(${_sb_bar_width}x${_sb_height})^p(${_sb_padding},0)"
+            _sb_rendered_width=$((_sb_rendered_width + _sb_bar_width + _sb_padding))
         fi
     done
 
-    if [[ -n "$_com_dzen2_draw_stacked_bar_draw_outline" ]]; then
-        _com_dzen2_draw_stacked_bar_rendered_width=$((_com_dzen2_draw_stacked_bar_rendered_width))
+    if [[ -n "$_sb_draw_outline" ]]; then
+        _sb_rendered_width=$((_sb_rendered_width))
         # set X pos back of rendered width and render outline rect on top
-        _com_dzen2_draw_stacked_bar_res="${_com_dzen2_draw_stacked_bar_res}^p(-${_com_dzen2_draw_stacked_bar_rendered_width},0)^fg($_com_dzen2_draw_stacked_bar_bg)^ro(${_com_dzen2_draw_stacked_bar_width}x${_com_dzen2_draw_stacked_bar_height})"
+        _sb_res="${_sb_res}^p(-${_sb_rendered_width},0)^fg($_sb_bg)^ro(${_sb_width}x${_sb_height})"
     else
-        _com_dzen2_draw_stacked_bar_offset=$((_com_dzen2_draw_stacked_bar_available_width - _com_dzen2_draw_stacked_bar_rendered_width + 1))
-        if ((_com_dzen2_draw_stacked_bar_offset > 0)); then
-            _com_dzen2_draw_stacked_bar_res="${_com_dzen2_draw_stacked_bar_res}^fg($_com_dzen2_draw_stacked_bar_bg)^p($((_com_dzen2_draw_stacked_bar_offset > 0 ? _com_dzen2_draw_stacked_bar_offset : 0))x8)"
+        _sb_offset=$((_sb_available_width - _sb_rendered_width + 1))
+        if ((_sb_offset > 0)); then
+            _sb_res="${_sb_res}^fg($_sb_bg)^p($((_sb_offset > 0 ? _sb_offset : 0))x8)"
         fi
     fi
 
-    printf -v "$_com_dzen2_draw_stacked_bar_ref_var" '%s' "${_com_dzen2_draw_stacked_bar_res}^ib()"
+    printf -v "$_sb_ref_var" '%s' "${_sb_res}^ib()"
 }
 
 # One stack of equal bars, the usual spectrum: one pass with a formula per bar.
@@ -109,18 +109,18 @@ com_dzen2_draw_stacked_bar() {
 # and leaves the result in its fragments: the caller assigns it, so no local here
 # can hide the result variable.
 _com_dzen2_draw_h_single_bars() {
-    local _hsb_width=$_com_dzen2_draw_h_stacked_bars_bar_width _hsb_pad=$((_com_dzen2_draw_h_stacked_bars_bar_padding))
-    local _hsb_height=$_com_dzen2_draw_h_stacked_bars_height _hsb_low=$((_com_dzen2_draw_h_stacked_bars_bottom_margin + 1))
-    local _hsb_text=$_com_dzen2_draw_h_stacked_bars_text _hsb_value _hsb_bar _hsb_x=1 _hsb_skip=0 _hsb_out
-    local _hsb_count=${#_com_dzen2_draw_h_stacked_bars_values[@]}
+    local _hsb_width=$_hs_bar_width _hsb_pad=$((_hs_bar_padding))
+    local _hsb_height=$_hs_height _hsb_low=$((_hs_bottom_margin + 1))
+    local _hsb_text=$_hs_text _hsb_value _hsb_bar _hsb_x=1 _hsb_skip=0 _hsb_out
+    local _hsb_count=${#_hs_values[@]}
     local _hsb_box=$((_hsb_count * _hsb_width + (_hsb_count > 0 ? _hsb_count - 1 : 0) * _hsb_pad + 2))
-    local _hsb_rect="^p(_BOTTOM)^p(-3)^fg(${_com_dzen2_draw_h_stacked_bars_fg_colors[0]})^r(${_hsb_width}x"
-    _hsb_out="^p(_BOTTOM)^p(-3)^ib(1)^fg($_com_dzen2_draw_h_stacked_bars_bg)^r(${_hsb_box}x$_hsb_height+0-$((_hsb_height + _hsb_low - 1)))"
+    local _hsb_rect="^p(_BOTTOM)^p(-3)^fg(${_hs_fg_colors[0]})^r(${_hsb_width}x"
+    _hsb_out="^p(_BOTTOM)^p(-3)^ib(1)^fg($_hs_bg)^r(${_hsb_box}x$_hsb_height+0-$((_hsb_height + _hsb_low - 1)))"
     [[ -z $_hsb_text ]] ||
-        _hsb_out+="^fg($_com_dzen2_draw_h_stacked_bars_text_fg)^fn($_com_dzen2_draw_h_stacked_bars_text_fn)^p(-$_hsb_box;2)^ba($_hsb_box,_CENTER)$_hsb_text^p(0;-2)"
-    _hsb_out+="^fg($_com_dzen2_draw_h_stacked_bars_border_fg)^ro(${_hsb_box}x$_hsb_height-$_hsb_box+0)^p(-$_hsb_box)"
-    for _hsb_value in "${_com_dzen2_draw_h_stacked_bars_values[@]}"; do
-        _hsb_bar=$((_hsb_value * (_hsb_height - 2) / _com_dzen2_draw_h_stacked_bars_max_value))
+        _hsb_out+="^fg($_hs_text_fg)^fn($_hs_text_fn)^p(-$_hsb_box;2)^ba($_hsb_box,_CENTER)$_hsb_text^p(0;-2)"
+    _hsb_out+="^fg($_hs_border_fg)^ro(${_hsb_box}x$_hsb_height-$_hsb_box+0)^p(-$_hsb_box)"
+    for _hsb_value in "${_hs_values[@]}"; do
+        _hsb_bar=$((_hsb_value * (_hsb_height - 2) / _hs_max_value))
         if ((_hsb_bar <= 0)); then
             # Empty bars only move the position of the next drawn one.
             ((_hsb_skip += _hsb_x + _hsb_width))
@@ -131,49 +131,49 @@ _com_dzen2_draw_h_single_bars() {
         fi
         _hsb_x=$_hsb_pad
     done
-    _com_dzen2_draw_h_stacked_bars_fragments=("$_hsb_out^p($((_hsb_skip + 4)))^ib()^p()")
+    _hs_fragments=("$_hsb_out^p($((_hsb_skip + 4)))^ib()^p()")
 }
 
 com_dzen2_draw_h_stacked_bars() {
-    local _com_dzen2_draw_h_stacked_bars_i _com_dzen2_draw_h_stacked_bars_s
-    local _com_dzen2_draw_h_stacked_bars_ref_var="$1"
+    local _hs_i _hs_s
+    local _hs_ref_var="$1"
     shift
     # Default values
-    local _com_dzen2_draw_h_stacked_bars_bar_width=4
-    local _com_dzen2_draw_h_stacked_bars_height=$((CFG_HEIGHT - 2))
-    local _com_dzen2_draw_h_stacked_bars_bottom_margin=1
-    local _com_dzen2_draw_h_stacked_bars_max_value=100
-    local _com_dzen2_draw_h_stacked_bars_stacks=1
-    local _com_dzen2_draw_h_stacked_bars_values=()
-    local _com_dzen2_draw_h_stacked_bars_fg_colors=("${CFG_DEFAULT_STACK_COLORS[@]}")
-    local _com_dzen2_draw_h_stacked_bars_bar_padding=1
-    local _com_dzen2_draw_h_stacked_bars_stack_padding=1
-    local _com_dzen2_draw_h_stacked_bars_bg="<WIDGET_BG>"
-    local _com_dzen2_draw_h_stacked_bars_border_fg="<WIDGET_BORDER>"
-    local _com_dzen2_draw_h_stacked_bars_text=""
-    local _com_dzen2_draw_h_stacked_bars_text_fg="<WIDGET_TEXT_FG>"
-    local _com_dzen2_draw_h_stacked_bars_text_fn="<WIDGET_TEXT_FN>"
-    local _com_dzen2_draw_h_stacked_bars_bar_params=""  # Variable bar widths/paddings: "w1,p1 w2,p2 ..."
+    local _hs_bar_width=4
+    local _hs_height=$((CFG_HEIGHT - 2))
+    local _hs_bottom_margin=1
+    local _hs_max_value=100
+    local _hs_stacks=1
+    local _hs_values=()
+    local _hs_fg_colors=("${CFG_DEFAULT_STACK_COLORS[@]}")
+    local _hs_bar_padding=1
+    local _hs_stack_padding=1
+    local _hs_bg="<WIDGET_BG>"
+    local _hs_border_fg="<WIDGET_BORDER>"
+    local _hs_text=""
+    local _hs_text_fg="<WIDGET_TEXT_FG>"
+    local _hs_text_fn="<WIDGET_TEXT_FN>"
+    local _hs_bar_params=""  # Variable bar widths/paddings: "w1,p1 w2,p2 ..."
 
     # Parse named arguments
     while [ $# -gt 0 ]; do
         (($# > 1)) || _com_dzen2_missing_value "$1"
         case "$1" in
-            -bar_width) _com_dzen2_draw_h_stacked_bars_bar_width="$2"; shift 2;;
-            -height) _com_dzen2_draw_h_stacked_bars_height="$2"; shift 2;;
-            -bottom_margin) _com_dzen2_draw_h_stacked_bars_bottom_margin="$2"; shift 2;;
-            -max_value) _com_dzen2_draw_h_stacked_bars_max_value="$2"; shift 2;;
-            -stacks) _com_dzen2_draw_h_stacked_bars_stacks="$2"; shift 2;;
-            -values) com_util_str_split _com_dzen2_draw_h_stacked_bars_values "$2" ,; shift 2;;
-            -fg_colors) com_util_str_split _com_dzen2_draw_h_stacked_bars_fg_colors "$2" ,; shift 2;;
-            -bar_padding) _com_dzen2_draw_h_stacked_bars_bar_padding="$2"; shift 2;;
-            -stack_padding) _com_dzen2_draw_h_stacked_bars_stack_padding="$2"; shift 2;;
-            -bar_params) _com_dzen2_draw_h_stacked_bars_bar_params="$2"; shift 2;;
-            -bg) _com_dzen2_draw_h_stacked_bars_bg="$2"; shift 2;;
-            -border_fg) _com_dzen2_draw_h_stacked_bars_border_fg="$2"; shift 2;;
-            -text) _com_dzen2_draw_h_stacked_bars_text="$2"; shift 2;;
-            -text_fg) _com_dzen2_draw_h_stacked_bars_text_fg="$2"; shift 2;;
-            -text_fn) _com_dzen2_draw_h_stacked_bars_text_fn="$2"; shift 2;;
+            -bar_width) _hs_bar_width="$2"; shift 2;;
+            -height) _hs_height="$2"; shift 2;;
+            -bottom_margin) _hs_bottom_margin="$2"; shift 2;;
+            -max_value) _hs_max_value="$2"; shift 2;;
+            -stacks) _hs_stacks="$2"; shift 2;;
+            -values) com_util_str_split _hs_values "$2" ,; shift 2;;
+            -fg_colors) com_util_str_split _hs_fg_colors "$2" ,; shift 2;;
+            -bar_padding) _hs_bar_padding="$2"; shift 2;;
+            -stack_padding) _hs_stack_padding="$2"; shift 2;;
+            -bar_params) _hs_bar_params="$2"; shift 2;;
+            -bg) _hs_bg="$2"; shift 2;;
+            -border_fg) _hs_border_fg="$2"; shift 2;;
+            -text) _hs_text="$2"; shift 2;;
+            -text_fg) _hs_text_fg="$2"; shift 2;;
+            -text_fn) _hs_text_fn="$2"; shift 2;;
             *)
                 com_log_error "com_dzen2_draw_h_stacked_bars(): Unknown option: $1"
                 exit 1
@@ -181,118 +181,118 @@ com_dzen2_draw_h_stacked_bars() {
         esac
     done
 
-    if ((_com_dzen2_draw_h_stacked_bars_stacks == 1)) && [[ -z $_com_dzen2_draw_h_stacked_bars_bar_params ]]; then
-        local _com_dzen2_draw_h_stacked_bars_fragments
+    if ((_hs_stacks == 1)) && [[ -z $_hs_bar_params ]]; then
+        local _hs_fragments
         _com_dzen2_draw_h_single_bars
-        printf -v "$_com_dzen2_draw_h_stacked_bars_ref_var" '%s' "${_com_dzen2_draw_h_stacked_bars_fragments[0]}"
+        printf -v "$_hs_ref_var" '%s' "${_hs_fragments[0]}"
         return
     fi
 
-    local _com_dzen2_draw_h_stacked_bars_num_values=${#_com_dzen2_draw_h_stacked_bars_values[@]}
-    local _com_dzen2_draw_h_stacked_bars_num_bars=$((_com_dzen2_draw_h_stacked_bars_num_values / _com_dzen2_draw_h_stacked_bars_stacks))
+    local _hs_num_values=${#_hs_values[@]}
+    local _hs_num_bars=$((_hs_num_values / _hs_stacks))
 
     # Parse bar_params if provided, otherwise use uniform bar_width/bar_padding
-    local -a _com_dzen2_draw_h_stacked_bars_bar_widths _com_dzen2_draw_h_stacked_bars_bar_paddings
-    if [ -n "$_com_dzen2_draw_h_stacked_bars_bar_params" ]; then
-        local -a _com_dzen2_draw_h_stacked_bars_params_array
-        com_util_str_split_fields _com_dzen2_draw_h_stacked_bars_params_array "$_com_dzen2_draw_h_stacked_bars_bar_params"
-        local _com_dzen2_draw_h_stacked_bars_param _com_dzen2_draw_h_stacked_bars_width _com_dzen2_draw_h_stacked_bars_padding
-        for _com_dzen2_draw_h_stacked_bars_param in "${_com_dzen2_draw_h_stacked_bars_params_array[@]}"; do
-            _com_dzen2_draw_h_stacked_bars_width=${_com_dzen2_draw_h_stacked_bars_param%%,*}; _com_dzen2_draw_h_stacked_bars_padding=${_com_dzen2_draw_h_stacked_bars_param#*,}
-            _com_dzen2_draw_h_stacked_bars_bar_widths+=("$_com_dzen2_draw_h_stacked_bars_width")
-            _com_dzen2_draw_h_stacked_bars_bar_paddings+=("$_com_dzen2_draw_h_stacked_bars_padding")
+    local -a _hs_bar_widths _hs_bar_paddings
+    if [ -n "$_hs_bar_params" ]; then
+        local -a _hs_params_array
+        com_util_str_split_fields _hs_params_array "$_hs_bar_params"
+        local _hs_param _hs_width _hs_padding
+        for _hs_param in "${_hs_params_array[@]}"; do
+            _hs_width=${_hs_param%%,*}; _hs_padding=${_hs_param#*,}
+            _hs_bar_widths+=("$_hs_width")
+            _hs_bar_paddings+=("$_hs_padding")
         done
     else
         # Use uniform width and padding
-        for ((_com_dzen2_draw_h_stacked_bars_i = 0; _com_dzen2_draw_h_stacked_bars_i < _com_dzen2_draw_h_stacked_bars_num_bars; _com_dzen2_draw_h_stacked_bars_i++)); do
-            _com_dzen2_draw_h_stacked_bars_bar_widths+=("$_com_dzen2_draw_h_stacked_bars_bar_width")
-            _com_dzen2_draw_h_stacked_bars_bar_paddings+=("$_com_dzen2_draw_h_stacked_bars_bar_padding")
+        for ((_hs_i = 0; _hs_i < _hs_num_bars; _hs_i++)); do
+            _hs_bar_widths+=("$_hs_bar_width")
+            _hs_bar_paddings+=("$_hs_bar_padding")
         done
     fi
 
     # Calculate total widget width
-    local _com_dzen2_draw_h_stacked_bars_total_h_padding=0
-    local _com_dzen2_draw_h_stacked_bars_total_bar_width=0
-    for ((_com_dzen2_draw_h_stacked_bars_i = 0; _com_dzen2_draw_h_stacked_bars_i < _com_dzen2_draw_h_stacked_bars_num_bars; _com_dzen2_draw_h_stacked_bars_i++)); do
-        _com_dzen2_draw_h_stacked_bars_total_bar_width=$((_com_dzen2_draw_h_stacked_bars_total_bar_width + _com_dzen2_draw_h_stacked_bars_bar_widths[_com_dzen2_draw_h_stacked_bars_i]))
-        if ((_com_dzen2_draw_h_stacked_bars_i > 0)); then
-            _com_dzen2_draw_h_stacked_bars_total_h_padding=$((_com_dzen2_draw_h_stacked_bars_total_h_padding + _com_dzen2_draw_h_stacked_bars_bar_paddings[_com_dzen2_draw_h_stacked_bars_i]))
+    local _hs_total_h_padding=0
+    local _hs_total_bar_width=0
+    for ((_hs_i = 0; _hs_i < _hs_num_bars; _hs_i++)); do
+        _hs_total_bar_width=$((_hs_total_bar_width + _hs_bar_widths[_hs_i]))
+        if ((_hs_i > 0)); then
+            _hs_total_h_padding=$((_hs_total_h_padding + _hs_bar_paddings[_hs_i]))
         fi
     done
-    local _com_dzen2_draw_h_stacked_bars_widget_width=$((_com_dzen2_draw_h_stacked_bars_total_bar_width + _com_dzen2_draw_h_stacked_bars_total_h_padding + 2)) # 2 for borders
+    local _hs_widget_width=$((_hs_total_bar_width + _hs_total_h_padding + 2)) # 2 for borders
 
-    local _com_dzen2_draw_h_stacked_bars_fragments=()
-    _com_dzen2_draw_h_stacked_bars_fragments+=("^p(_BOTTOM)^p(-3)^ib(1)^fg(${_com_dzen2_draw_h_stacked_bars_bg})^r(${_com_dzen2_draw_h_stacked_bars_widget_width}x${_com_dzen2_draw_h_stacked_bars_height}+0-$((_com_dzen2_draw_h_stacked_bars_height + _com_dzen2_draw_h_stacked_bars_bottom_margin)))") # bg rect
-    if [[ -n "$_com_dzen2_draw_h_stacked_bars_text" ]]; then
-        _com_dzen2_draw_h_stacked_bars_fragments+=("^fg($_com_dzen2_draw_h_stacked_bars_text_fg)^fn($_com_dzen2_draw_h_stacked_bars_text_fn)^p(-${_com_dzen2_draw_h_stacked_bars_widget_width};2)^ba(${_com_dzen2_draw_h_stacked_bars_widget_width},_CENTER)${_com_dzen2_draw_h_stacked_bars_text}^p(0;-2)")
+    local _hs_fragments=()
+    _hs_fragments+=("^p(_BOTTOM)^p(-3)^ib(1)^fg(${_hs_bg})^r(${_hs_widget_width}x${_hs_height}+0-$((_hs_height + _hs_bottom_margin)))") # bg rect
+    if [[ -n "$_hs_text" ]]; then
+        _hs_fragments+=("^fg($_hs_text_fg)^fn($_hs_text_fn)^p(-${_hs_widget_width};2)^ba(${_hs_widget_width},_CENTER)${_hs_text}^p(0;-2)")
     fi
-    _com_dzen2_draw_h_stacked_bars_fragments+=("^fg(${_com_dzen2_draw_h_stacked_bars_border_fg})^ro(${_com_dzen2_draw_h_stacked_bars_widget_width}x${_com_dzen2_draw_h_stacked_bars_height}-${_com_dzen2_draw_h_stacked_bars_widget_width}+0)^p(-${_com_dzen2_draw_h_stacked_bars_widget_width})")
+    _hs_fragments+=("^fg(${_hs_border_fg})^ro(${_hs_widget_width}x${_hs_height}-${_hs_widget_width}+0)^p(-${_hs_widget_width})")
 
     # For each bar, render its stacks
-    local _com_dzen2_draw_h_stacked_bars_skip_x=0 # optimization
-    local _com_dzen2_draw_h_stacked_bars_bar_idx=0
-    for ((_com_dzen2_draw_h_stacked_bars_i = 0; _com_dzen2_draw_h_stacked_bars_i < _com_dzen2_draw_h_stacked_bars_num_values; _com_dzen2_draw_h_stacked_bars_i += _com_dzen2_draw_h_stacked_bars_stacks)); do
-        local _com_dzen2_draw_h_stacked_bars_curr_bar_width="${_com_dzen2_draw_h_stacked_bars_bar_widths[_com_dzen2_draw_h_stacked_bars_bar_idx]}"
-        local _com_dzen2_draw_h_stacked_bars_curr_bar_padding="${_com_dzen2_draw_h_stacked_bars_bar_paddings[_com_dzen2_draw_h_stacked_bars_bar_idx]}"
+    local _hs_skip_x=0 # optimization
+    local _hs_bar_idx=0
+    for ((_hs_i = 0; _hs_i < _hs_num_values; _hs_i += _hs_stacks)); do
+        local _hs_curr_bar_width="${_hs_bar_widths[_hs_bar_idx]}"
+        local _hs_curr_bar_padding="${_hs_bar_paddings[_hs_bar_idx]}"
 
         # For first bar, account for border offset
-        local _com_dzen2_draw_h_stacked_bars_next_bar_x_offset=$(( _com_dzen2_draw_h_stacked_bars_bar_idx == 0 ? 1 : _com_dzen2_draw_h_stacked_bars_curr_bar_padding ))
-        local _com_dzen2_draw_h_stacked_bars_non_zero_stacks=0
+        local _hs_next_bar_x_offset=$(( _hs_bar_idx == 0 ? 1 : _hs_curr_bar_padding ))
+        local _hs_non_zero_stacks=0
 
         # Precompute a constant: the maximum vertical padding using all stacks
-        local _com_dzen2_draw_h_stacked_bars_max_v_padding=$(( _com_dzen2_draw_h_stacked_bars_stack_padding * (_com_dzen2_draw_h_stacked_bars_stacks - 1) ))
+        local _hs_max_v_padding=$(( _hs_stack_padding * (_hs_stacks - 1) ))
         # Determine how many stacks produce a visible bar
-        for ((_com_dzen2_draw_h_stacked_bars_s = 0; _com_dzen2_draw_h_stacked_bars_s < _com_dzen2_draw_h_stacked_bars_stacks; _com_dzen2_draw_h_stacked_bars_s++)); do
-            local _com_dzen2_draw_h_stacked_bars_value=${_com_dzen2_draw_h_stacked_bars_values[$((_com_dzen2_draw_h_stacked_bars_i + _com_dzen2_draw_h_stacked_bars_s))]}
-            local _com_dzen2_draw_h_stacked_bars_available_height_for_test=$(( _com_dzen2_draw_h_stacked_bars_height - 2 - _com_dzen2_draw_h_stacked_bars_max_v_padding ))
-            local _com_dzen2_draw_h_stacked_bars_stack_height=$(( _com_dzen2_draw_h_stacked_bars_value * _com_dzen2_draw_h_stacked_bars_available_height_for_test / _com_dzen2_draw_h_stacked_bars_max_value ))
-            if (( _com_dzen2_draw_h_stacked_bars_stack_height > 0 )); then
-                _com_dzen2_draw_h_stacked_bars_non_zero_stacks=$(( _com_dzen2_draw_h_stacked_bars_non_zero_stacks + 1 ))
+        for ((_hs_s = 0; _hs_s < _hs_stacks; _hs_s++)); do
+            local _hs_value=${_hs_values[$((_hs_i + _hs_s))]}
+            local _hs_available_height_for_test=$(( _hs_height - 2 - _hs_max_v_padding ))
+            local _hs_stack_height=$(( _hs_value * _hs_available_height_for_test / _hs_max_value ))
+            if (( _hs_stack_height > 0 )); then
+                _hs_non_zero_stacks=$(( _hs_non_zero_stacks + 1 ))
             fi
         done
 
         # Compute effective vertical padding based on non-zero stacks
-        local _com_dzen2_draw_h_stacked_bars_effective_v_padding=$(( _com_dzen2_draw_h_stacked_bars_stack_padding * ((_com_dzen2_draw_h_stacked_bars_non_zero_stacks > 0 ? _com_dzen2_draw_h_stacked_bars_non_zero_stacks : 1) - 1) ))
-        local _com_dzen2_draw_h_stacked_bars_available_height=$(( _com_dzen2_draw_h_stacked_bars_height - 2 - _com_dzen2_draw_h_stacked_bars_effective_v_padding ))
+        local _hs_effective_v_padding=$(( _hs_stack_padding * ((_hs_non_zero_stacks > 0 ? _hs_non_zero_stacks : 1) - 1) ))
+        local _hs_available_height=$(( _hs_height - 2 - _hs_effective_v_padding ))
 
         # If no stacks are visible, accumulate the x offset for later
-        if (( _com_dzen2_draw_h_stacked_bars_non_zero_stacks == 0 )); then
-            _com_dzen2_draw_h_stacked_bars_skip_x=$(( _com_dzen2_draw_h_stacked_bars_skip_x + _com_dzen2_draw_h_stacked_bars_next_bar_x_offset + _com_dzen2_draw_h_stacked_bars_curr_bar_width ))
-            _com_dzen2_draw_h_stacked_bars_bar_idx=$((_com_dzen2_draw_h_stacked_bars_bar_idx + 1))
+        if (( _hs_non_zero_stacks == 0 )); then
+            _hs_skip_x=$(( _hs_skip_x + _hs_next_bar_x_offset + _hs_curr_bar_width ))
+            _hs_bar_idx=$((_hs_bar_idx + 1))
             continue
         fi
 
         # If there was a gap, add it now
-        if (( _com_dzen2_draw_h_stacked_bars_skip_x > 0 )); then
-            _com_dzen2_draw_h_stacked_bars_fragments+=("^p($_com_dzen2_draw_h_stacked_bars_skip_x)")
+        if (( _hs_skip_x > 0 )); then
+            _hs_fragments+=("^p($_hs_skip_x)")
         fi
-        _com_dzen2_draw_h_stacked_bars_skip_x=0
+        _hs_skip_x=0
 
         # Draw each stack of the bar
-        for ((_com_dzen2_draw_h_stacked_bars_s = 0; _com_dzen2_draw_h_stacked_bars_s < _com_dzen2_draw_h_stacked_bars_stacks; _com_dzen2_draw_h_stacked_bars_s++)); do
-            local _com_dzen2_draw_h_stacked_bars_value=${_com_dzen2_draw_h_stacked_bars_values[$((_com_dzen2_draw_h_stacked_bars_i + _com_dzen2_draw_h_stacked_bars_s))]}
-            local _com_dzen2_draw_h_stacked_bars_fg_color=${_com_dzen2_draw_h_stacked_bars_fg_colors[_com_dzen2_draw_h_stacked_bars_s]}
-            local _com_dzen2_draw_h_stacked_bars_stack_height=$(( _com_dzen2_draw_h_stacked_bars_value * _com_dzen2_draw_h_stacked_bars_available_height / _com_dzen2_draw_h_stacked_bars_max_value ))
-            if (( _com_dzen2_draw_h_stacked_bars_s == 0 )); then
+        for ((_hs_s = 0; _hs_s < _hs_stacks; _hs_s++)); do
+            local _hs_value=${_hs_values[$((_hs_i + _hs_s))]}
+            local _hs_fg_color=${_hs_fg_colors[_hs_s]}
+            local _hs_stack_height=$(( _hs_value * _hs_available_height / _hs_max_value ))
+            if (( _hs_s == 0 )); then
                 # First stack gets special treatment for border offset
-                local _com_dzen2_draw_h_stacked_bars_y_offset=$(( _com_dzen2_draw_h_stacked_bars_stack_height + _com_dzen2_draw_h_stacked_bars_bottom_margin + 1 ))
-                _com_dzen2_draw_h_stacked_bars_fragments+=("^p(_BOTTOM)^p(-3)^fg(${_com_dzen2_draw_h_stacked_bars_fg_color})^r(${_com_dzen2_draw_h_stacked_bars_curr_bar_width}x${_com_dzen2_draw_h_stacked_bars_stack_height}+${_com_dzen2_draw_h_stacked_bars_next_bar_x_offset}-${_com_dzen2_draw_h_stacked_bars_y_offset})")
+                local _hs_y_offset=$(( _hs_stack_height + _hs_bottom_margin + 1 ))
+                _hs_fragments+=("^p(_BOTTOM)^p(-3)^fg(${_hs_fg_color})^r(${_hs_curr_bar_width}x${_hs_stack_height}+${_hs_next_bar_x_offset}-${_hs_y_offset})")
             else
-                _com_dzen2_draw_h_stacked_bars_fragments+=("^fg(${_com_dzen2_draw_h_stacked_bars_fg_color})^r(${_com_dzen2_draw_h_stacked_bars_curr_bar_width}x${_com_dzen2_draw_h_stacked_bars_stack_height}-${_com_dzen2_draw_h_stacked_bars_curr_bar_width}-$(( _com_dzen2_draw_h_stacked_bars_stack_height + _com_dzen2_draw_h_stacked_bars_stack_padding )) )")
+                _hs_fragments+=("^fg(${_hs_fg_color})^r(${_hs_curr_bar_width}x${_hs_stack_height}-${_hs_curr_bar_width}-$(( _hs_stack_height + _hs_stack_padding )) )")
             fi
 
             # If no height, add vertical padding explicitly
-            if (( _com_dzen2_draw_h_stacked_bars_stack_height == 0 )); then
-                _com_dzen2_draw_h_stacked_bars_fragments+=("^p(0;+${_com_dzen2_draw_h_stacked_bars_stack_padding})")
+            if (( _hs_stack_height == 0 )); then
+                _hs_fragments+=("^p(0;+${_hs_stack_padding})")
             fi
         done
-        _com_dzen2_draw_h_stacked_bars_bar_idx=$((_com_dzen2_draw_h_stacked_bars_bar_idx + 1))
+        _hs_bar_idx=$((_hs_bar_idx + 1))
     done
 
-    _com_dzen2_draw_h_stacked_bars_fragments+=("^p($(( _com_dzen2_draw_h_stacked_bars_skip_x + 4 )))")  # Adjust final offset: 1px border, 3px margin
-    _com_dzen2_draw_h_stacked_bars_fragments+=("^ib()^p()")
+    _hs_fragments+=("^p($(( _hs_skip_x + 4 )))")  # Adjust final offset: 1px border, 3px margin
+    _hs_fragments+=("^ib()^p()")
     # Use printf -v for safe variable assignment
-    printf -v "$_com_dzen2_draw_h_stacked_bars_ref_var" "%s" "${_com_dzen2_draw_h_stacked_bars_fragments[@]}"
+    printf -v "$_hs_ref_var" "%s" "${_hs_fragments[@]}"
 }
 
 # 2 values, render stacked 2 bars low and high, Y-centered
@@ -307,41 +307,41 @@ com_dzen2_draw_h_stacked_bars() {
 #   -stack_padding 2\
 #   -max_value 10
 com_dzen2_draw_centered_bars() {
-    local _com_dzen2_draw_centered_bars_i
-    local -n _com_dzen2_draw_centered_bars_ref_var_ref="$1"
+    local _cb_i
+    local -n _cb_ref_var_ref="$1"
     shift
-    local -n _com_dzen2_draw_centered_bars_ref_values_hi_ref="$1"
+    local -n _cb_ref_values_hi_ref="$1"
     shift
-    local -n _com_dzen2_draw_centered_bars_ref_values_low_ref="$1"
+    local -n _cb_ref_values_low_ref="$1"
     shift
     # Default values
-    local _com_dzen2_draw_centered_bars_bar_width=2
-    local _com_dzen2_draw_centered_bars_height=$((CFG_HEIGHT - 2))
-    local _com_dzen2_draw_centered_bars_max_value=100
-    local _com_dzen2_draw_centered_bars_fg_colors=("${CFG_DEFAULT_STACK_COLORS[@]}")
-    local _com_dzen2_draw_centered_bars_bar_padding=1
-    local _com_dzen2_draw_centered_bars_stack_padding=1
-    local _com_dzen2_draw_centered_bars_bg="<WIDGET_BG>"
-    local _com_dzen2_draw_centered_bars_border_fg="<WIDGET_BORDER>"
-    local _com_dzen2_draw_centered_bars_text=""
-    local _com_dzen2_draw_centered_bars_text_fg="<WIDGET_TEXT_FG>"
-    local _com_dzen2_draw_centered_bars_text_fn="<WIDGET_TEXT_FN>"
+    local _cb_bar_width=2
+    local _cb_height=$((CFG_HEIGHT - 2))
+    local _cb_max_value=100
+    local _cb_fg_colors=("${CFG_DEFAULT_STACK_COLORS[@]}")
+    local _cb_bar_padding=1
+    local _cb_stack_padding=1
+    local _cb_bg="<WIDGET_BG>"
+    local _cb_border_fg="<WIDGET_BORDER>"
+    local _cb_text=""
+    local _cb_text_fg="<WIDGET_TEXT_FG>"
+    local _cb_text_fn="<WIDGET_TEXT_FN>"
 
     # Parse named arguments
     while [ $# -gt 0 ]; do
         (($# > 1)) || _com_dzen2_missing_value "$1"
         case "$1" in
-            -bar_width) _com_dzen2_draw_centered_bars_bar_width="$2"; shift 2;;
-            -height) _com_dzen2_draw_centered_bars_height="$2"; shift 2;;
-            -max_value) _com_dzen2_draw_centered_bars_max_value="$2"; shift 2;;
-            -fg_colors) com_util_str_split _com_dzen2_draw_centered_bars_fg_colors "$2" ,; shift 2;;
-            -bar_padding) _com_dzen2_draw_centered_bars_bar_padding="$2"; shift 2;;
-            -stack_padding) _com_dzen2_draw_centered_bars_stack_padding="$2"; shift 2;;
-            -bg) _com_dzen2_draw_centered_bars_bg="$2"; shift 2;;
-            -border_fg) _com_dzen2_draw_centered_bars_border_fg="$2"; shift 2;;
-            -text) _com_dzen2_draw_centered_bars_text="$2"; shift 2;;
-            -text_fg) _com_dzen2_draw_centered_bars_text_fg="$2"; shift 2;;
-            -text_fn) _com_dzen2_draw_centered_bars_text_fn="$2"; shift 2;;
+            -bar_width) _cb_bar_width="$2"; shift 2;;
+            -height) _cb_height="$2"; shift 2;;
+            -max_value) _cb_max_value="$2"; shift 2;;
+            -fg_colors) com_util_str_split _cb_fg_colors "$2" ,; shift 2;;
+            -bar_padding) _cb_bar_padding="$2"; shift 2;;
+            -stack_padding) _cb_stack_padding="$2"; shift 2;;
+            -bg) _cb_bg="$2"; shift 2;;
+            -border_fg) _cb_border_fg="$2"; shift 2;;
+            -text) _cb_text="$2"; shift 2;;
+            -text_fg) _cb_text_fg="$2"; shift 2;;
+            -text_fn) _cb_text_fn="$2"; shift 2;;
             *)
                 com_log_error "com_dzen2_draw_centered_bars(): Unknown option: $1"
                 exit 1
@@ -349,195 +349,195 @@ com_dzen2_draw_centered_bars() {
         esac
     done
 
-    local _com_dzen2_draw_centered_bars_num_values=${#_com_dzen2_draw_centered_bars_ref_values_hi_ref[@]}
-    local _com_dzen2_draw_centered_bars_widget_width=$((_com_dzen2_draw_centered_bars_num_values * (_com_dzen2_draw_centered_bars_bar_width + _com_dzen2_draw_centered_bars_bar_padding) + 2 - _com_dzen2_draw_centered_bars_bar_padding)) # 2 - borders
+    local _cb_num_values=${#_cb_ref_values_hi_ref[@]}
+    local _cb_widget_width=$((_cb_num_values * (_cb_bar_width + _cb_bar_padding) + 2 - _cb_bar_padding)) # 2 - borders
 
-    local _com_dzen2_draw_centered_bars_res="^ib(1)^fg(${_com_dzen2_draw_centered_bars_bg})^r(${_com_dzen2_draw_centered_bars_widget_width}x${_com_dzen2_draw_centered_bars_height})" # bg rect
-    if [[ "$_com_dzen2_draw_centered_bars_text" != "" ]]; then
-        _com_dzen2_draw_centered_bars_res+="^fg($_com_dzen2_draw_centered_bars_text_fg)^fn($_com_dzen2_draw_centered_bars_text_fn)^p(_BOTTOM)^p(-$((_com_dzen2_draw_centered_bars_widget_width + 3));-$((_com_dzen2_draw_centered_bars_height)))^ba(${_com_dzen2_draw_centered_bars_widget_width},_CENTER)${_com_dzen2_draw_centered_bars_text}^p()"
+    local _cb_res="^ib(1)^fg(${_cb_bg})^r(${_cb_widget_width}x${_cb_height})" # bg rect
+    if [[ "$_cb_text" != "" ]]; then
+        _cb_res+="^fg($_cb_text_fg)^fn($_cb_text_fn)^p(_BOTTOM)^p(-$((_cb_widget_width + 3));-$((_cb_height)))^ba(${_cb_widget_width},_CENTER)${_cb_text}^p()"
     fi
-    _com_dzen2_draw_centered_bars_res+="^fg(${_com_dzen2_draw_centered_bars_border_fg})^ro(${_com_dzen2_draw_centered_bars_widget_width}x${_com_dzen2_draw_centered_bars_height}-$_com_dzen2_draw_centered_bars_widget_width)^p(-$((_com_dzen2_draw_centered_bars_widget_width)))" # border
+    _cb_res+="^fg(${_cb_border_fg})^ro(${_cb_widget_width}x${_cb_height}-$_cb_widget_width)^p(-$((_cb_widget_width)))" # border
 
-    local _com_dzen2_draw_centered_bars_low_color="${_com_dzen2_draw_centered_bars_fg_colors[0]}"
-    local _com_dzen2_draw_centered_bars_hi_color="${_com_dzen2_draw_centered_bars_fg_colors[1]}"
-    local _com_dzen2_draw_centered_bars_available_height=$(((_com_dzen2_draw_centered_bars_height - 2) / 2))
+    local _cb_low_color="${_cb_fg_colors[0]}"
+    local _cb_hi_color="${_cb_fg_colors[1]}"
+    local _cb_available_height=$(((_cb_height - 2) / 2))
 
-    local _com_dzen2_draw_centered_bars_stack_padding_offset
-    com_util_ceil_division _com_dzen2_draw_centered_bars_stack_padding_offset "$_com_dzen2_draw_centered_bars_stack_padding" 2
+    local _cb_stack_padding_offset
+    com_util_ceil_division _cb_stack_padding_offset "$_cb_stack_padding" 2
 
-    local _com_dzen2_draw_centered_bars_skip_x=0 # for reducing not needed commands, optimization
-    local _com_dzen2_draw_centered_bars_shoud_reset_y=0 # for reducing not needed commands, optimization
-    for ((_com_dzen2_draw_centered_bars_i = 0; _com_dzen2_draw_centered_bars_i < _com_dzen2_draw_centered_bars_num_values; _com_dzen2_draw_centered_bars_i++)); do
-        local _com_dzen2_draw_centered_bars_next_bar_x_offset=$((_com_dzen2_draw_centered_bars_i == 0 ? 1 : _com_dzen2_draw_centered_bars_bar_padding)) # for first var - border width
-        local _com_dzen2_draw_centered_bars_low="$((_com_dzen2_draw_centered_bars_ref_values_low_ref[_com_dzen2_draw_centered_bars_i] * (_com_dzen2_draw_centered_bars_available_height - _com_dzen2_draw_centered_bars_stack_padding_offset) / _com_dzen2_draw_centered_bars_max_value ))"
-        local _com_dzen2_draw_centered_bars_hi="$((_com_dzen2_draw_centered_bars_ref_values_hi_ref[_com_dzen2_draw_centered_bars_i] * (_com_dzen2_draw_centered_bars_available_height - _com_dzen2_draw_centered_bars_stack_padding_offset) / _com_dzen2_draw_centered_bars_max_value ))"
-        if ((_com_dzen2_draw_centered_bars_low > 0)); then
-            if ((_com_dzen2_draw_centered_bars_shoud_reset_y>0)); then _com_dzen2_draw_centered_bars_res+="^p()"; fi
-            if ((_com_dzen2_draw_centered_bars_skip_x>0));        then _com_dzen2_draw_centered_bars_res+="^p($_com_dzen2_draw_centered_bars_skip_x)"; fi
+    local _cb_skip_x=0 # for reducing not needed commands, optimization
+    local _cb_shoud_reset_y=0 # for reducing not needed commands, optimization
+    for ((_cb_i = 0; _cb_i < _cb_num_values; _cb_i++)); do
+        local _cb_next_bar_x_offset=$((_cb_i == 0 ? 1 : _cb_bar_padding)) # for first var - border width
+        local _cb_low="$((_cb_ref_values_low_ref[_cb_i] * (_cb_available_height - _cb_stack_padding_offset) / _cb_max_value ))"
+        local _cb_hi="$((_cb_ref_values_hi_ref[_cb_i] * (_cb_available_height - _cb_stack_padding_offset) / _cb_max_value ))"
+        if ((_cb_low > 0)); then
+            if ((_cb_shoud_reset_y>0)); then _cb_res+="^p()"; fi
+            if ((_cb_skip_x>0));        then _cb_res+="^p($_cb_skip_x)"; fi
 
-            local _com_dzen2_draw_centered_bars_y_offset # Use ceil for low/2 value and floor for hi/2 value
-            com_util_ceil_division _com_dzen2_draw_centered_bars_y_offset $_com_dzen2_draw_centered_bars_low 2
-            _com_dzen2_draw_centered_bars_res+="^fg($_com_dzen2_draw_centered_bars_low_color)^r(${_com_dzen2_draw_centered_bars_bar_width}x${_com_dzen2_draw_centered_bars_low}+${_com_dzen2_draw_centered_bars_next_bar_x_offset}+$((_com_dzen2_draw_centered_bars_stack_padding_offset + _com_dzen2_draw_centered_bars_y_offset)))"
+            local _cb_y_offset # Use ceil for low/2 value and floor for hi/2 value
+            com_util_ceil_division _cb_y_offset $_cb_low 2
+            _cb_res+="^fg($_cb_low_color)^r(${_cb_bar_width}x${_cb_low}+${_cb_next_bar_x_offset}+$((_cb_stack_padding_offset + _cb_y_offset)))"
 
-            _com_dzen2_draw_centered_bars_shoud_reset_y=0
-            _com_dzen2_draw_centered_bars_skip_x=0
+            _cb_shoud_reset_y=0
+            _cb_skip_x=0
         else
-            _com_dzen2_draw_centered_bars_skip_x=$((_com_dzen2_draw_centered_bars_skip_x + _com_dzen2_draw_centered_bars_bar_width + _com_dzen2_draw_centered_bars_next_bar_x_offset))
+            _cb_skip_x=$((_cb_skip_x + _cb_bar_width + _cb_next_bar_x_offset))
         fi
-        if ((_com_dzen2_draw_centered_bars_hi > 0)); then
-            if ((_com_dzen2_draw_centered_bars_shoud_reset_y>0)); then _com_dzen2_draw_centered_bars_res+="^p()"; fi
-            if ((_com_dzen2_draw_centered_bars_skip_x>0));        then _com_dzen2_draw_centered_bars_res+="^p($_com_dzen2_draw_centered_bars_skip_x)"; fi
+        if ((_cb_hi > 0)); then
+            if ((_cb_shoud_reset_y>0)); then _cb_res+="^p()"; fi
+            if ((_cb_skip_x>0));        then _cb_res+="^p($_cb_skip_x)"; fi
 
-            _com_dzen2_draw_centered_bars_res+="^fg($_com_dzen2_draw_centered_bars_hi_color)^r(${_com_dzen2_draw_centered_bars_bar_width}x${_com_dzen2_draw_centered_bars_hi}-${_com_dzen2_draw_centered_bars_bar_width}-$(((_com_dzen2_draw_centered_bars_stack_padding / 2) + (_com_dzen2_draw_centered_bars_hi / 2))))"
+            _cb_res+="^fg($_cb_hi_color)^r(${_cb_bar_width}x${_cb_hi}-${_cb_bar_width}-$(((_cb_stack_padding / 2) + (_cb_hi / 2))))"
 
-            _com_dzen2_draw_centered_bars_shoud_reset_y=1
-            _com_dzen2_draw_centered_bars_skip_x=0
+            _cb_shoud_reset_y=1
+            _cb_skip_x=0
         else
-            _com_dzen2_draw_centered_bars_shoud_reset_y=1
+            _cb_shoud_reset_y=1
         fi
     done
-    _com_dzen2_draw_centered_bars_res+="^p($((_com_dzen2_draw_centered_bars_skip_x + 4)))" # 1px - border, 3px - margin
-    _com_dzen2_draw_centered_bars_res+="^ib()^p()"
-    _com_dzen2_draw_centered_bars_ref_var_ref="$_com_dzen2_draw_centered_bars_res"
+    _cb_res+="^p($((_cb_skip_x + 4)))" # 1px - border, 3px - margin
+    _cb_res+="^ib()^p()"
+    _cb_ref_var_ref="$_cb_res"
 }
 
 com_dzen2_draw_flags() {
-    local _com_dzen2_draw_flags_key
-    local _com_dzen2_draw_flags_ref_var="$1"
+    local _fl_key
+    local _fl_ref_var="$1"
     shift
-    local _com_dzen2_draw_flags_label=""      # no label
-    local _com_dzen2_draw_flags_label_size=45 # size of label
-    local _com_dzen2_draw_flags_label_highlight=0
-    local _com_dzen2_draw_flags_color_on="<WIDGET_ACTIVE>"
-    local _com_dzen2_draw_flags_color_all_off="<WIDGET_INACTIVE>"
-    local _com_dzen2_draw_flags_color_bg="<WIDGET_FLAG_BG>"
-    local _com_dzen2_draw_flags_color_fg=""         # text; unset: color_bg when ON, border color when OFF
-    local _com_dzen2_draw_flags_name_size=50
-    local _com_dzen2_draw_flags_y_padding=2
-    local _com_dzen2_draw_flags_fn_main="<FN_MAIN>" # will be rendered as ^fn()
-    local _com_dzen2_draw_flags_fn_2rows="<FN_2_ROWS>"
-    local _com_dzen2_draw_flags_fn_2rows_y_offset=0
-    local _com_dzen2_draw_flags_flag_align="_CENTER"
-    local _com_dzen2_draw_flags_flag_x_padding=1
+    local _fl_label=""      # no label
+    local _fl_label_size=45 # size of label
+    local _fl_label_highlight=0
+    local _fl_color_on="<WIDGET_ACTIVE>"
+    local _fl_color_all_off="<WIDGET_INACTIVE>"
+    local _fl_color_bg="<WIDGET_FLAG_BG>"
+    local _fl_color_fg=""         # text; unset: color_bg when ON, border color when OFF
+    local _fl_name_size=50
+    local _fl_y_padding=2
+    local _fl_fn_main="<FN_MAIN>" # will be rendered as ^fn()
+    local _fl_fn_2rows="<FN_2_ROWS>"
+    local _fl_fn_2rows_y_offset=0
+    local _fl_flag_align="_CENTER"
+    local _fl_flag_x_padding=1
 
     # mandatory params
-    local -n _com_dzen2_draw_flags_dictionary_short_names_ref=$1
+    local -n _fl_dictionary_short_names_ref=$1
     shift
-    local -n _com_dzen2_draw_flags_dictionary_ref=$1
+    local -n _fl_dictionary_ref=$1
     shift
-    local -n _com_dzen2_draw_flags_keys_to_render_ref=$1
+    local -n _fl_keys_to_render_ref=$1
     shift
 
     # override params
     while [[ $# -gt 0 ]]; do
         (($# > 1)) || _com_dzen2_missing_value "$1"
         case "$1" in
-            -label) _com_dzen2_draw_flags_label="$2"; shift 2;;
-            -label_size) _com_dzen2_draw_flags_label_size="$2"; shift 2;;
-            -label_highlight) _com_dzen2_draw_flags_label_highlight="$2"; shift 2;;
-            -color_on) _com_dzen2_draw_flags_color_on="$2"; shift 2;;
-            -color_all_off) _com_dzen2_draw_flags_color_all_off="$2"; shift 2;;
-            -color_bg) _com_dzen2_draw_flags_color_bg="$2"; shift 2;;
-            -color_fg) _com_dzen2_draw_flags_color_fg="$2"; shift 2;;
-            -name_size) _com_dzen2_draw_flags_name_size="$2"; shift 2;;
-            -y_padding) _com_dzen2_draw_flags_y_padding="$2"; shift 2;;
-            -fn_main) _com_dzen2_draw_flags_fn_main="$2"; shift 2;;
-            -fn_2rows) _com_dzen2_draw_flags_fn_2rows="$2"; shift 2;;
-            -fn_2rows_y_offset) _com_dzen2_draw_flags_fn_2rows_y_offset="$2"; shift 2;;
-            -flag_align) _com_dzen2_draw_flags_flag_align="$2"; shift 2;;
-            -flag_x_padding) _com_dzen2_draw_flags_flag_x_padding="$2"; shift 2;;
+            -label) _fl_label="$2"; shift 2;;
+            -label_size) _fl_label_size="$2"; shift 2;;
+            -label_highlight) _fl_label_highlight="$2"; shift 2;;
+            -color_on) _fl_color_on="$2"; shift 2;;
+            -color_all_off) _fl_color_all_off="$2"; shift 2;;
+            -color_bg) _fl_color_bg="$2"; shift 2;;
+            -color_fg) _fl_color_fg="$2"; shift 2;;
+            -name_size) _fl_name_size="$2"; shift 2;;
+            -y_padding) _fl_y_padding="$2"; shift 2;;
+            -fn_main) _fl_fn_main="$2"; shift 2;;
+            -fn_2rows) _fl_fn_2rows="$2"; shift 2;;
+            -fn_2rows_y_offset) _fl_fn_2rows_y_offset="$2"; shift 2;;
+            -flag_align) _fl_flag_align="$2"; shift 2;;
+            -flag_x_padding) _fl_flag_x_padding="$2"; shift 2;;
             *) com_log_error "com_dzen2_draw_flags(): Unknown parameter: $1"; exit 1;;
         esac
     done
 
-    local _com_dzen2_draw_flags_res="^ib(1)"
-    local _com_dzen2_draw_flags_height=$((CFG_HEIGHT - 2 * _com_dzen2_draw_flags_y_padding))
+    local _fl_res="^ib(1)"
+    local _fl_height=$((CFG_HEIGHT - 2 * _fl_y_padding))
 
-    local _com_dzen2_draw_flags_has_on_value=0
-    for _com_dzen2_draw_flags_key in "${_com_dzen2_draw_flags_keys_to_render_ref[@]}"; do
-        if [[ "${_com_dzen2_draw_flags_dictionary_ref[$_com_dzen2_draw_flags_key]}" == "ON" ]]; then
-            _com_dzen2_draw_flags_has_on_value=1
+    local _fl_has_on_value=0
+    for _fl_key in "${_fl_keys_to_render_ref[@]}"; do
+        if [[ "${_fl_dictionary_ref[$_fl_key]}" == "ON" ]]; then
+            _fl_has_on_value=1
             break
         fi
     done
 
     # draw label if exist
-    local _com_dzen2_draw_flags_setup_label_area=""
-    local _com_dzen2_draw_flags_set_border_color="" # if at least one flag is ON, then set "ON" color as primary color
-    if ((_com_dzen2_draw_flags_has_on_value == 1)); then
-        if ((_com_dzen2_draw_flags_label_highlight == 1)); then
-            _com_dzen2_draw_flags_setup_label_area="^p()^fg(${_com_dzen2_draw_flags_color_on})^r(${_com_dzen2_draw_flags_label_size}x${_com_dzen2_draw_flags_height})^fg(${_com_dzen2_draw_flags_color_bg})"
+    local _fl_setup_label_area=""
+    local _fl_set_border_color="" # if at least one flag is ON, then set "ON" color as primary color
+    if ((_fl_has_on_value == 1)); then
+        if ((_fl_label_highlight == 1)); then
+            _fl_setup_label_area="^p()^fg(${_fl_color_on})^r(${_fl_label_size}x${_fl_height})^fg(${_fl_color_bg})"
         else
-            _com_dzen2_draw_flags_setup_label_area="^p()^fg(${_com_dzen2_draw_flags_color_on})^ro(${_com_dzen2_draw_flags_label_size}x${_com_dzen2_draw_flags_height})"
+            _fl_setup_label_area="^p()^fg(${_fl_color_on})^ro(${_fl_label_size}x${_fl_height})"
         fi
-        _com_dzen2_draw_flags_set_border_color="^fg(${_com_dzen2_draw_flags_color_on})"
+        _fl_set_border_color="^fg(${_fl_color_on})"
     else
-        if [[  -n "$_com_dzen2_draw_flags_label" ]]; then
-            _com_dzen2_draw_flags_setup_label_area="^p()^fg(${_com_dzen2_draw_flags_color_all_off})^ro(${_com_dzen2_draw_flags_label_size}x${_com_dzen2_draw_flags_height})"
+        if [[  -n "$_fl_label" ]]; then
+            _fl_setup_label_area="^p()^fg(${_fl_color_all_off})^ro(${_fl_label_size}x${_fl_height})"
         fi
-        _com_dzen2_draw_flags_set_border_color="^fg(${_com_dzen2_draw_flags_color_all_off})"
+        _fl_set_border_color="^fg(${_fl_color_all_off})"
     fi
-    if [[  -n "$_com_dzen2_draw_flags_label" ]]; then
+    if [[  -n "$_fl_label" ]]; then
         # centered label
-        _com_dzen2_draw_flags_res+="${_com_dzen2_draw_flags_setup_label_area}^fn($_com_dzen2_draw_flags_fn_main)^p(-${_com_dzen2_draw_flags_label_size})^ba(${_com_dzen2_draw_flags_label_size},_CENTER)${_com_dzen2_draw_flags_label}"
+        _fl_res+="${_fl_setup_label_area}^fn($_fl_fn_main)^p(-${_fl_label_size})^ba(${_fl_label_size},_CENTER)${_fl_label}"
     fi
 
     # set 2 rows font
-    _com_dzen2_draw_flags_res+="^fn($_com_dzen2_draw_flags_fn_2rows)"
+    _fl_res+="^fn($_fl_fn_2rows)"
 
-    local _com_dzen2_draw_flags_on_fg=${_com_dzen2_draw_flags_color_fg:-$_com_dzen2_draw_flags_color_bg}
-    local _com_dzen2_draw_flags_off_fg=${_com_dzen2_draw_flags_color_fg:+"^fg($_com_dzen2_draw_flags_color_fg)"}
+    local _fl_on_fg=${_fl_color_fg:-$_fl_color_bg}
+    local _fl_off_fg=${_fl_color_fg:+"^fg($_fl_color_fg)"}
 
-    local _com_dzen2_draw_flags_index=0
+    local _fl_index=0
     # draw flag state
-    for _com_dzen2_draw_flags_key in "${_com_dzen2_draw_flags_keys_to_render_ref[@]}"; do
-        local _com_dzen2_draw_flags_flag_name="${_com_dzen2_draw_flags_dictionary_short_names_ref[$_com_dzen2_draw_flags_key]}"
-        if [[ -z "$_com_dzen2_draw_flags_flag_name" ]]; then
-            _com_dzen2_draw_flags_flag_name="$_com_dzen2_draw_flags_key"
+    for _fl_key in "${_fl_keys_to_render_ref[@]}"; do
+        local _fl_flag_name="${_fl_dictionary_short_names_ref[$_fl_key]}"
+        if [[ -z "$_fl_flag_name" ]]; then
+            _fl_flag_name="$_fl_key"
         fi
 
-        local _com_dzen2_draw_flags_label_cmd="^p(-$((_com_dzen2_draw_flags_name_size - _com_dzen2_draw_flags_flag_x_padding));${_com_dzen2_draw_flags_fn_2rows_y_offset})^ba($((_com_dzen2_draw_flags_name_size - _com_dzen2_draw_flags_flag_x_padding)),${_com_dzen2_draw_flags_flag_align})${_com_dzen2_draw_flags_flag_name}"
-        if (((_com_dzen2_draw_flags_index % 2) == 0)); then
+        local _fl_label_cmd="^p(-$((_fl_name_size - _fl_flag_x_padding));${_fl_fn_2rows_y_offset})^ba($((_fl_name_size - _fl_flag_x_padding)),${_fl_flag_align})${_fl_flag_name}"
+        if (((_fl_index % 2) == 0)); then
             # draw in top
-            _com_dzen2_draw_flags_res+="${_com_dzen2_draw_flags_set_border_color}^p(_TOP)^p(-3;${_com_dzen2_draw_flags_y_padding})"
-            if [[ "${_com_dzen2_draw_flags_dictionary_ref[$_com_dzen2_draw_flags_key]}" == "ON" ]]; then
-                _com_dzen2_draw_flags_res+="^r(${_com_dzen2_draw_flags_name_size}x$((_com_dzen2_draw_flags_height / 2 + 1)))^fg(${_com_dzen2_draw_flags_on_fg})$_com_dzen2_draw_flags_label_cmd"
+            _fl_res+="${_fl_set_border_color}^p(_TOP)^p(-3;${_fl_y_padding})"
+            if [[ "${_fl_dictionary_ref[$_fl_key]}" == "ON" ]]; then
+                _fl_res+="^r(${_fl_name_size}x$((_fl_height / 2 + 1)))^fg(${_fl_on_fg})$_fl_label_cmd"
             else
-                _com_dzen2_draw_flags_res+="^ro(${_com_dzen2_draw_flags_name_size}x$((_com_dzen2_draw_flags_height / 2  +1)))$_com_dzen2_draw_flags_off_fg$_com_dzen2_draw_flags_label_cmd"
+                _fl_res+="^ro(${_fl_name_size}x$((_fl_height / 2  +1)))$_fl_off_fg$_fl_label_cmd"
             fi
         else
             # draw in bottom
-            _com_dzen2_draw_flags_res+="${_com_dzen2_draw_flags_set_border_color}^p(_TOP)^p(-$((_com_dzen2_draw_flags_name_size + 2));${_com_dzen2_draw_flags_y_padding})"
-            if [[ "${_com_dzen2_draw_flags_dictionary_ref[$_com_dzen2_draw_flags_key]}" == "ON" ]]; then
-                _com_dzen2_draw_flags_res+="^r(${_com_dzen2_draw_flags_name_size}x$((_com_dzen2_draw_flags_height / 2))-0+$((_com_dzen2_draw_flags_height / 2)))^fg(${_com_dzen2_draw_flags_on_fg})$_com_dzen2_draw_flags_label_cmd"
+            _fl_res+="${_fl_set_border_color}^p(_TOP)^p(-$((_fl_name_size + 2));${_fl_y_padding})"
+            if [[ "${_fl_dictionary_ref[$_fl_key]}" == "ON" ]]; then
+                _fl_res+="^r(${_fl_name_size}x$((_fl_height / 2))-0+$((_fl_height / 2)))^fg(${_fl_on_fg})$_fl_label_cmd"
             else
-                _com_dzen2_draw_flags_res+="^ro(${_com_dzen2_draw_flags_name_size}x$((_com_dzen2_draw_flags_height / 2 ))-0+$((_com_dzen2_draw_flags_height / 2)))$_com_dzen2_draw_flags_off_fg$_com_dzen2_draw_flags_label_cmd"
+                _fl_res+="^ro(${_fl_name_size}x$((_fl_height / 2 ))-0+$((_fl_height / 2)))$_fl_off_fg$_fl_label_cmd"
             fi
         fi
-        _com_dzen2_draw_flags_index=$((_com_dzen2_draw_flags_index+1)) # 1px - border
+        _fl_index=$((_fl_index+1)) # 1px - border
     done
 
     # reset state
-    _com_dzen2_draw_flags_res+="^ib()^p()^p(3)^fg()^bg()^fn($_com_dzen2_draw_flags_fn_main)" # 3px - margin
-    printf -v "$_com_dzen2_draw_flags_ref_var" '%s' "$_com_dzen2_draw_flags_res"
+    _fl_res+="^ib()^p()^p(3)^fg()^bg()^fn($_fl_fn_main)" # 3px - margin
+    printf -v "$_fl_ref_var" '%s' "$_fl_res"
 }
 
 # History of two values on a logarithmic scale, drawn as centered bars.
 # com_dzen2_draw_log_history result_var rx_values rx_scale tx_values tx_scale [options]
 # The options are those of com_dzen2_draw_centered_bars.
 com_dzen2_draw_log_history() {
-    local _com_dzen2_draw_log_history_value _com_dzen2_draw_log_history_point
-    local -a _com_dzen2_draw_log_history_rx=() _com_dzen2_draw_log_history_tx=()
-    local -n _com_dzen2_draw_log_history_rx_ref=$2 _com_dzen2_draw_log_history_tx_ref=$4
-    for _com_dzen2_draw_log_history_value in "${_com_dzen2_draw_log_history_rx_ref[@]}"; do
-        com_util_find_scale_point _com_dzen2_draw_log_history_point "$3" "$_com_dzen2_draw_log_history_value"
-        _com_dzen2_draw_log_history_rx+=("$_com_dzen2_draw_log_history_point")
+    local _lh_value _lh_point
+    local -a _lh_rx=() _lh_tx=()
+    local -n _lh_rx_ref=$2 _lh_tx_ref=$4
+    for _lh_value in "${_lh_rx_ref[@]}"; do
+        com_util_find_scale_point _lh_point "$3" "$_lh_value"
+        _lh_rx+=("$_lh_point")
     done
-    for _com_dzen2_draw_log_history_value in "${_com_dzen2_draw_log_history_tx_ref[@]}"; do
-        com_util_find_scale_point _com_dzen2_draw_log_history_point "$5" "$_com_dzen2_draw_log_history_value"
-        _com_dzen2_draw_log_history_tx+=("$_com_dzen2_draw_log_history_point")
+    for _lh_value in "${_lh_tx_ref[@]}"; do
+        com_util_find_scale_point _lh_point "$5" "$_lh_value"
+        _lh_tx+=("$_lh_point")
     done
-    com_dzen2_draw_centered_bars "$1" _com_dzen2_draw_log_history_rx _com_dzen2_draw_log_history_tx "${@:6}"
+    com_dzen2_draw_centered_bars "$1" _lh_rx _lh_tx "${@:6}"
 }
 
 # Metric flags in their short or long view.
@@ -595,32 +595,32 @@ com_dzen2_draw_io() {
 #   -pcore_ecore_padding N   # Padding between P-core and E-core boundary (default: 3)
 #   -freq_threshold N        # MHz threshold to distinguish P/E cores (default: 0=auto)
 com_util_cpu_get_adaptive_bar_params() {
-    local _com_util_cpu_get_adaptive_bar_params_cpu _com_util_cpu_get_adaptive_bar_params_core _com_util_cpu_get_adaptive_bar_params_maxmhz IFS
-    local -n _com_util_cpu_get_adaptive_bar_params_result_ref="$1"
+    local _cp_cpu _cp_core _cp_maxmhz IFS
+    local -n _cp_result_ref="$1"
     shift
 
     # Default configuration
-    local _com_util_cpu_get_adaptive_bar_params_pcore_width=4
-    local _com_util_cpu_get_adaptive_bar_params_ecore_width=2
-    local _com_util_cpu_get_adaptive_bar_params_same_pcore_padding=1
-    local _com_util_cpu_get_adaptive_bar_params_same_ecore_padding=1
-    local _com_util_cpu_get_adaptive_bar_params_diff_pcore_padding=2
-    local _com_util_cpu_get_adaptive_bar_params_diff_ecore_padding=2
-    local _com_util_cpu_get_adaptive_bar_params_pcore_ecore_padding=3
-    local _com_util_cpu_get_adaptive_bar_params_freq_threshold=0
+    local _cp_pcore_width=4
+    local _cp_ecore_width=2
+    local _cp_same_pcore_padding=1
+    local _cp_same_ecore_padding=1
+    local _cp_diff_pcore_padding=2
+    local _cp_diff_ecore_padding=2
+    local _cp_pcore_ecore_padding=3
+    local _cp_freq_threshold=0
 
     # Parse named arguments
     while [ $# -gt 0 ]; do
         (($# > 1)) || _com_dzen2_missing_value "$1"
         case "$1" in
-            -pcore_width) _com_util_cpu_get_adaptive_bar_params_pcore_width="$2"; shift 2;;
-            -ecore_width) _com_util_cpu_get_adaptive_bar_params_ecore_width="$2"; shift 2;;
-            -same_pcore_padding) _com_util_cpu_get_adaptive_bar_params_same_pcore_padding="$2"; shift 2;;
-            -same_ecore_padding) _com_util_cpu_get_adaptive_bar_params_same_ecore_padding="$2"; shift 2;;
-            -diff_pcore_padding) _com_util_cpu_get_adaptive_bar_params_diff_pcore_padding="$2"; shift 2;;
-            -diff_ecore_padding) _com_util_cpu_get_adaptive_bar_params_diff_ecore_padding="$2"; shift 2;;
-            -pcore_ecore_padding) _com_util_cpu_get_adaptive_bar_params_pcore_ecore_padding="$2"; shift 2;;
-            -freq_threshold) _com_util_cpu_get_adaptive_bar_params_freq_threshold="$2"; shift 2;;
+            -pcore_width) _cp_pcore_width="$2"; shift 2;;
+            -ecore_width) _cp_ecore_width="$2"; shift 2;;
+            -same_pcore_padding) _cp_same_pcore_padding="$2"; shift 2;;
+            -same_ecore_padding) _cp_same_ecore_padding="$2"; shift 2;;
+            -diff_pcore_padding) _cp_diff_pcore_padding="$2"; shift 2;;
+            -diff_ecore_padding) _cp_diff_ecore_padding="$2"; shift 2;;
+            -pcore_ecore_padding) _cp_pcore_ecore_padding="$2"; shift 2;;
+            -freq_threshold) _cp_freq_threshold="$2"; shift 2;;
             *)
                 com_log_error "com_util_cpu_get_adaptive_bar_params(): Unknown option: $1"
                 return 1
@@ -629,93 +629,93 @@ com_util_cpu_get_adaptive_bar_params() {
     done
 
     # Parse lscpu -e output (skip header, get CPU, CORE, MAXMHZ columns)
-    local -a _com_util_cpu_get_adaptive_bar_params_cpus _com_util_cpu_get_adaptive_bar_params_cores _com_util_cpu_get_adaptive_bar_params_maxfreqs
-    while IFS=' ' read -r _com_util_cpu_get_adaptive_bar_params_cpu _com_util_cpu_get_adaptive_bar_params_core _com_util_cpu_get_adaptive_bar_params_maxmhz; do
-        _com_util_cpu_get_adaptive_bar_params_cpus+=("$_com_util_cpu_get_adaptive_bar_params_cpu")
-        _com_util_cpu_get_adaptive_bar_params_cores+=("$_com_util_cpu_get_adaptive_bar_params_core")
+    local -a _cp_cpus _cp_cores _cp_maxfreqs
+    while IFS=' ' read -r _cp_cpu _cp_core _cp_maxmhz; do
+        _cp_cpus+=("$_cp_cpu")
+        _cp_cores+=("$_cp_core")
         # Convert frequency to integer (remove decimal point)
-        _com_util_cpu_get_adaptive_bar_params_maxmhz="${_com_util_cpu_get_adaptive_bar_params_maxmhz%.*}"
-        _com_util_cpu_get_adaptive_bar_params_maxfreqs+=("$_com_util_cpu_get_adaptive_bar_params_maxmhz")
+        _cp_maxmhz="${_cp_maxmhz%.*}"
+        _cp_maxfreqs+=("$_cp_maxmhz")
     done < <(LC_ALL=C lscpu -e=CPU,CORE,MAXMHZ 2>/dev/null | awk 'NR>1 {print $1, $2, $3}')
 
     # Auto-detect frequency threshold if not set
-    if ((_com_util_cpu_get_adaptive_bar_params_freq_threshold == 0)); then
+    if ((_cp_freq_threshold == 0)); then
         # Find unique frequencies and use the middle value as threshold
-        local -a _com_util_cpu_get_adaptive_bar_params_unique_freqs
-        local _com_util_cpu_get_adaptive_bar_params_freq
-        for _com_util_cpu_get_adaptive_bar_params_freq in "${_com_util_cpu_get_adaptive_bar_params_maxfreqs[@]}"; do
-            [[ " ${_com_util_cpu_get_adaptive_bar_params_unique_freqs[@]} " =~ " ${_com_util_cpu_get_adaptive_bar_params_freq} " ]] || _com_util_cpu_get_adaptive_bar_params_unique_freqs+=("$_com_util_cpu_get_adaptive_bar_params_freq")
+        local -a _cp_unique_freqs
+        local _cp_freq
+        for _cp_freq in "${_cp_maxfreqs[@]}"; do
+            [[ " ${_cp_unique_freqs[@]} " =~ " ${_cp_freq} " ]] || _cp_unique_freqs+=("$_cp_freq")
         done
 
         # Sort frequencies numerically
-        IFS=$'\n' _com_util_cpu_get_adaptive_bar_params_unique_freqs=($(sort -n <<< "${_com_util_cpu_get_adaptive_bar_params_unique_freqs[*]}"))
+        IFS=$'\n' _cp_unique_freqs=($(sort -n <<< "${_cp_unique_freqs[*]}"))
         unset IFS
 
         # Use average of min and max as threshold
-        if ((${#_com_util_cpu_get_adaptive_bar_params_unique_freqs[@]} > 1)); then
-            _com_util_cpu_get_adaptive_bar_params_freq_threshold=$(( (_com_util_cpu_get_adaptive_bar_params_unique_freqs[0] + _com_util_cpu_get_adaptive_bar_params_unique_freqs[-1]) / 2 ))
+        if ((${#_cp_unique_freqs[@]} > 1)); then
+            _cp_freq_threshold=$(( (_cp_unique_freqs[0] + _cp_unique_freqs[-1]) / 2 ))
         else
-            _com_util_cpu_get_adaptive_bar_params_freq_threshold="${_com_util_cpu_get_adaptive_bar_params_unique_freqs[0]}"
+            _cp_freq_threshold="${_cp_unique_freqs[0]}"
         fi
     fi
 
     # Generate width,padding pairs for each CPU
-    _com_util_cpu_get_adaptive_bar_params_result_ref=""
-    local _com_util_cpu_get_adaptive_bar_params_prev_core=-1
-    local _com_util_cpu_get_adaptive_bar_params_prev_is_pcore=-1
-    local _com_util_cpu_get_adaptive_bar_params_i
+    _cp_result_ref=""
+    local _cp_prev_core=-1
+    local _cp_prev_is_pcore=-1
+    local _cp_i
 
-    for _com_util_cpu_get_adaptive_bar_params_i in "${!_com_util_cpu_get_adaptive_bar_params_cpus[@]}"; do
-        local _com_util_cpu_get_adaptive_bar_params_curr_core="${_com_util_cpu_get_adaptive_bar_params_cores[_com_util_cpu_get_adaptive_bar_params_i]}"
-        local _com_util_cpu_get_adaptive_bar_params_curr_maxfreq="${_com_util_cpu_get_adaptive_bar_params_maxfreqs[_com_util_cpu_get_adaptive_bar_params_i]}"
-        local _com_util_cpu_get_adaptive_bar_params_curr_is_pcore=0
+    for _cp_i in "${!_cp_cpus[@]}"; do
+        local _cp_curr_core="${_cp_cores[_cp_i]}"
+        local _cp_curr_maxfreq="${_cp_maxfreqs[_cp_i]}"
+        local _cp_curr_is_pcore=0
 
         # Determine if this is a P-core or E-core
-        if ((_com_util_cpu_get_adaptive_bar_params_curr_maxfreq >= _com_util_cpu_get_adaptive_bar_params_freq_threshold)); then
-            _com_util_cpu_get_adaptive_bar_params_curr_is_pcore=1
+        if ((_cp_curr_maxfreq >= _cp_freq_threshold)); then
+            _cp_curr_is_pcore=1
         fi
 
         # Determine bar width
-        local _com_util_cpu_get_adaptive_bar_params_width
-        if ((_com_util_cpu_get_adaptive_bar_params_curr_is_pcore)); then
-            _com_util_cpu_get_adaptive_bar_params_width="$_com_util_cpu_get_adaptive_bar_params_pcore_width"
+        local _cp_width
+        if ((_cp_curr_is_pcore)); then
+            _cp_width="$_cp_pcore_width"
         else
-            _com_util_cpu_get_adaptive_bar_params_width="$_com_util_cpu_get_adaptive_bar_params_ecore_width"
+            _cp_width="$_cp_ecore_width"
         fi
 
         # Determine padding (doesn't apply to first CPU)
-        local _com_util_cpu_get_adaptive_bar_params_padding=0
-        if ((_com_util_cpu_get_adaptive_bar_params_i > 0)); then
-            if ((_com_util_cpu_get_adaptive_bar_params_curr_core == _com_util_cpu_get_adaptive_bar_params_prev_core)); then
+        local _cp_padding=0
+        if ((_cp_i > 0)); then
+            if ((_cp_curr_core == _cp_prev_core)); then
                 # Same physical core (HT sibling)
-                if ((_com_util_cpu_get_adaptive_bar_params_curr_is_pcore)); then
-                    _com_util_cpu_get_adaptive_bar_params_padding="$_com_util_cpu_get_adaptive_bar_params_same_pcore_padding"
+                if ((_cp_curr_is_pcore)); then
+                    _cp_padding="$_cp_same_pcore_padding"
                 else
-                    _com_util_cpu_get_adaptive_bar_params_padding="$_com_util_cpu_get_adaptive_bar_params_same_ecore_padding"
+                    _cp_padding="$_cp_same_ecore_padding"
                 fi
             else
                 # Different physical core
-                if ((_com_util_cpu_get_adaptive_bar_params_curr_is_pcore && _com_util_cpu_get_adaptive_bar_params_prev_is_pcore)); then
+                if ((_cp_curr_is_pcore && _cp_prev_is_pcore)); then
                     # Both P-cores
-                    _com_util_cpu_get_adaptive_bar_params_padding="$_com_util_cpu_get_adaptive_bar_params_diff_pcore_padding"
-                elif ((!_com_util_cpu_get_adaptive_bar_params_curr_is_pcore && !_com_util_cpu_get_adaptive_bar_params_prev_is_pcore)); then
+                    _cp_padding="$_cp_diff_pcore_padding"
+                elif ((!_cp_curr_is_pcore && !_cp_prev_is_pcore)); then
                     # Both E-cores
-                    _com_util_cpu_get_adaptive_bar_params_padding="$_com_util_cpu_get_adaptive_bar_params_diff_ecore_padding"
+                    _cp_padding="$_cp_diff_ecore_padding"
                 else
                     # Boundary between P-core and E-core
-                    _com_util_cpu_get_adaptive_bar_params_padding="$_com_util_cpu_get_adaptive_bar_params_pcore_ecore_padding"
+                    _cp_padding="$_cp_pcore_ecore_padding"
                 fi
             fi
         fi
 
         # Append to result
-        if [ -z "$_com_util_cpu_get_adaptive_bar_params_result_ref" ]; then
-            _com_util_cpu_get_adaptive_bar_params_result_ref="${_com_util_cpu_get_adaptive_bar_params_width},${_com_util_cpu_get_adaptive_bar_params_padding}"
+        if [ -z "$_cp_result_ref" ]; then
+            _cp_result_ref="${_cp_width},${_cp_padding}"
         else
-            _com_util_cpu_get_adaptive_bar_params_result_ref="${_com_util_cpu_get_adaptive_bar_params_result_ref} ${_com_util_cpu_get_adaptive_bar_params_width},${_com_util_cpu_get_adaptive_bar_params_padding}"
+            _cp_result_ref="${_cp_result_ref} ${_cp_width},${_cp_padding}"
         fi
 
-        _com_util_cpu_get_adaptive_bar_params_prev_core="$_com_util_cpu_get_adaptive_bar_params_curr_core"
-        _com_util_cpu_get_adaptive_bar_params_prev_is_pcore="$_com_util_cpu_get_adaptive_bar_params_curr_is_pcore"
+        _cp_prev_core="$_cp_curr_core"
+        _cp_prev_is_pcore="$_cp_curr_is_pcore"
     done
 }

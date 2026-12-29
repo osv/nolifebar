@@ -146,6 +146,55 @@ SCRIPT
     assert_fails com_x11_get_good_tooltip_position x y 300 200 2> "$TMP_DIR/error"
 }
 
+# Names declared by the local statements of a function, from `declare -f`.
+local_names() {
+    declare -f "$1" | LC_ALL=C awk '/^[ \t]*(local|declare) / {
+        sub(/^[ \t]*(local|declare) /, "")
+        gsub(/"[^"]*"|\047[^\047]*\047/, "")
+        while (gsub(/\$?\([^()]*\)|\$\{[^{}]*\}/, "")) {}
+        sub(/;.*/, "")
+        for (i = 1; i <= NF; i++) {
+            sub(/=.*/, "", $i)
+            if ($i ~ /^[A-Za-z_]/) print $i
+        }
+    }'
+}
+
+# A local of a library function is visible to everything it calls, so a result
+# written to the same name is lost. Prefixes must differ between functions.
+# _com_event_input_fd is shared state that one function redeclares.
+test_local_prefixes() (
+    shopt -s extdebug
+    local backend fn info name prefix body takes_name checked=0
+    local -A owner=()
+    for backend in dzen2 lemonbar; do
+        CFG_BACKEND=$backend com_backend_load
+        source "$MODULE_CORE_DIR/sc.functions"
+        while read -r _ _ fn; do
+            info=$(declare -F "$fn")
+            [[ $info == *" $MODULE_CORE_DIR/"* ]] || continue
+            body=$(declare -f "$fn") takes_name=0
+            [[ $body != *@(local -n |declare -n |declare -p \$|printf -v \"\$|mapfile -t \"\$)* ]] || takes_name=1
+            while read -r name; do
+                [[ $name != @(IFS|LC_ALL|_com_event_input_fd) ]] || continue
+                if [[ $name =~ ^(_[a-z]{2,4}_). && $name != _com_* ]]; then
+                    prefix=${BASH_REMATCH[1]}
+                    [[ ${owner[$prefix]:-$fn} == "$fn" ]] ||
+                        fail "prefix $prefix: ${owner[$prefix]} and $fn" || exit 1
+                    owner[$prefix]=$fn
+                    ((++checked))
+                elif ((takes_name)) || [[ $name == _* ]]; then
+                    fail "$fn: local $name needs a short prefix" || exit 1
+                fi
+            done < <(local_names "$fn")
+        done < <(declare -F)
+    done
+    # The parser found the locals, among them the last of a long statement.
+    ((checked > 200)) || fail "only $checked locals found" || exit 1
+    # The last name is on a later line than the other locals of the codec.
+    assert_has " $(local_names com_snapshot_read | tr '\n' ' ') " ' _read_wanted '
+)
+
 # Use caller names that used to collide with helper locals and loop indices.
 test_helper_scope() (
     CFG_BACKEND=dzen2 com_backend_load
@@ -263,7 +312,7 @@ test_draw_option_without_value() {
 # code. The reference is the same function without that branch.
 test_h_stacked_bars_single_stack() {
     CFG_BACKEND=dzen2 CFG_HEIGHT=20; com_backend_load
-    local general branch='((_com_dzen2_draw_h_stacked_bars_stacks == 1))'
+    local general branch='((_hs_stacks == 1))'
     general=$(declare -f com_dzen2_draw_h_stacked_bars)
     assert_has "$general" "$branch"
     general=${general/"$branch"/false}

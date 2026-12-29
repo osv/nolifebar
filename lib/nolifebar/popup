@@ -118,117 +118,117 @@ com_dzen2_popup() (
     set -o pipefail
     # Popups use dzen2 with every backend. This shell exits with the window.
     [[ $CFG_BACKEND == dzen2 ]] || source "$MODULE_CORE_DIR/dzen2.functions"
-    local _com_popup_run_title='' _com_popup_run_width=300 _com_popup_run_rows=1
-    local _com_popup_run_line_height=${c_popup_line_height:-$CFG_POPUP_LINE_HEIGHT}
-    local _com_popup_run_delay=${c_popup_delay:-4} _com_popup_run_height=0
-    local _com_popup_run_left_click=close _com_popup_run_events
-    local _com_popup_run_list_options=0
-    local _com_popup_run_layout=rows _com_popup_run_font='<POPUP_FN>' _com_popup_run_align=l
-    local _com_popup_run_render='' _com_popup_run_on_action='' _com_popup_run_x _com_popup_run_y
-    local _com_popup_run_command _com_popup_run_pid='' _com_popup_run_in_fd='' _com_popup_run_out_fd=''
-    local -a _com_popup_run_render_args=()
-    local -a _com_popup_run_args _com_popup_run_child
-    local _com_popup_run_child_PID
+    local _pop_title='' _pop_width=300 _pop_rows=1
+    local _pop_line_height=${c_popup_line_height:-$CFG_POPUP_LINE_HEIGHT}
+    local _pop_delay=${c_popup_delay:-4} _pop_height=0
+    local _pop_left_click=close _pop_events
+    local _pop_list_options=0
+    local _pop_layout=rows _pop_font='<POPUP_FN>' _pop_align=l
+    local _pop_render='' _pop_on_action='' _pop_x _pop_y
+    local _pop_command _pop_pid='' _pop_in_fd='' _pop_out_fd=''
+    local -a _pop_render_args=()
+    local -a _pop_args _pop_child
+    local _pop_child_PID
     while (($#)); do
-        if [[ $1 == -- ]]; then shift; _com_popup_run_render_args=("$@"); break; fi
+        if [[ $1 == -- ]]; then shift; _pop_render_args=("$@"); break; fi
         if (($# < 2)); then printf 'Popup option requires a value: %s\n' "$1" >&2; return 2; fi
         case $1 in
-            -title) _com_popup_run_title=$2; _com_popup_run_list_options=1 ;;
-            -width) _com_popup_run_width=$2 ;;
-            -rows) _com_popup_run_rows=$2; _com_popup_run_list_options=1 ;;
-            -line_height) _com_popup_run_line_height=$2; _com_popup_run_list_options=1 ;;
-            -delay) _com_popup_run_delay=$2 ;;
-            -height) _com_popup_run_height=$2; _com_popup_run_layout=single ;;
-            -on_left_click) _com_popup_run_left_click=$2 ;;
-            -font) _com_popup_run_font=$2 ;;
-            -align) _com_popup_run_align=$2; _com_popup_run_list_options=1 ;;
-            -render) _com_popup_run_render=$2 ;;
-            -on_action) _com_popup_run_on_action=$2 ;;
+            -title) _pop_title=$2; _pop_list_options=1 ;;
+            -width) _pop_width=$2 ;;
+            -rows) _pop_rows=$2; _pop_list_options=1 ;;
+            -line_height) _pop_line_height=$2; _pop_list_options=1 ;;
+            -delay) _pop_delay=$2 ;;
+            -height) _pop_height=$2; _pop_layout=single ;;
+            -on_left_click) _pop_left_click=$2 ;;
+            -font) _pop_font=$2 ;;
+            -align) _pop_align=$2; _pop_list_options=1 ;;
+            -render) _pop_render=$2 ;;
+            -on_action) _pop_on_action=$2 ;;
             *) printf 'Unknown popup option: %s\n' "$1" >&2; return 2 ;;
         esac
         shift 2
     done
-    if [[ ! $_com_popup_run_width =~ ^[1-9][0-9]*$ ||
-          ! $_com_popup_run_line_height =~ ^[1-9][0-9]*$ ||
-          ! $_com_popup_run_rows =~ ^[1-9][0-9]*$ ||
-          ! $_com_popup_run_delay =~ ^[0-9]+$ ||
-          ! $_com_popup_run_align =~ ^[lcr]$ ||
-          ! $_com_popup_run_left_click =~ ^(close|refresh)$ ]]; then
+    if [[ ! $_pop_width =~ ^[1-9][0-9]*$ ||
+          ! $_pop_line_height =~ ^[1-9][0-9]*$ ||
+          ! $_pop_rows =~ ^[1-9][0-9]*$ ||
+          ! $_pop_delay =~ ^[0-9]+$ ||
+          ! $_pop_align =~ ^[lcr]$ ||
+          ! $_pop_left_click =~ ^(close|refresh)$ ]]; then
         printf 'Invalid popup geometry, delay, alignment or left-click action\n' >&2; return 2
     fi
-    declare -F "$_com_popup_run_render" >/dev/null || { printf 'Missing popup renderer\n' >&2; return 2; }
-    if [[ -n $_com_popup_run_on_action ]]; then
-        declare -F "$_com_popup_run_on_action" >/dev/null || { printf 'Missing popup action handler\n' >&2; return 2; }
+    declare -F "$_pop_render" >/dev/null || { printf 'Missing popup renderer\n' >&2; return 2; }
+    if [[ -n $_pop_on_action ]]; then
+        declare -F "$_pop_on_action" >/dev/null || { printf 'Missing popup action handler\n' >&2; return 2; }
     fi
-    case $_com_popup_run_layout in
+    case $_pop_layout in
         rows)
-            _com_popup_run_height=$((_com_popup_run_line_height * (1 + _com_popup_run_rows)))
-            _com_popup_run_args=(-h "$_com_popup_run_line_height" -l "$_com_popup_run_rows" -sa "$_com_popup_run_align") ;;
+            _pop_height=$((_pop_line_height * (1 + _pop_rows)))
+            _pop_args=(-h "$_pop_line_height" -l "$_pop_rows" -sa "$_pop_align") ;;
         single)
-            if (( _com_popup_run_list_options )); then
+            if (( _pop_list_options )); then
                 printf 'Popup -height cannot be combined with -rows, -title, -line_height or -align\n' >&2
                 return 2
             fi
-            [[ $_com_popup_run_height =~ ^[1-9][0-9]*$ ]] || { printf 'Invalid popup height\n' >&2; return 2; }
-            _com_popup_run_args=(-h "$_com_popup_run_height") ;;
+            [[ $_pop_height =~ ^[1-9][0-9]*$ ]] || { printf 'Invalid popup height\n' >&2; return 2; }
+            _pop_args=(-h "$_pop_height") ;;
         *) printf 'Invalid popup layout\n' >&2; return 2 ;;
     esac
-    com_x11_get_good_tooltip_position _com_popup_run_x _com_popup_run_y "$_com_popup_run_width" "$_com_popup_run_height" || return
-    _com_popup_run_args+=(-x "$_com_popup_run_x" -y "$_com_popup_run_y" -w "$_com_popup_run_width" -p "$_com_popup_run_delay" -ta c)
+    com_x11_get_good_tooltip_position _pop_x _pop_y "$_pop_width" "$_pop_height" || return
+    _pop_args+=(-x "$_pop_x" -y "$_pop_y" -w "$_pop_width" -p "$_pop_delay" -ta c)
     # Window bindings are independent of commands emitted by ^ca areas.
     # dzen2 dispatches a matching ^ca first; otherwise it uses these bindings.
-    _com_popup_run_events='onstart=uncollapse;button1=exit;button3=exit'
-    if [[ $_com_popup_run_left_click == refresh ]]; then
-        _com_popup_run_events='onstart=uncollapse;button1=print:REFRESH;button3=exit'
+    _pop_events='onstart=uncollapse;button1=exit;button3=exit'
+    if [[ $_pop_left_click == refresh ]]; then
+        _pop_events='onstart=uncollapse;button1=print:REFRESH;button3=exit'
     fi
-    _com_popup_run_args+=(-e "$_com_popup_run_events")
-    if [[ $_com_popup_run_left_click == close && -z $_com_popup_run_on_action ]]; then
+    _pop_args+=(-e "$_pop_events")
+    if [[ $_pop_left_click == close && -z $_pop_on_action ]]; then
         _com_dzen2_popup_frame | nolifebar-replacer "$CFG_REPLACER_FILE" |
-            "${CFG_DZEN2_POPUP_CMD[@]}" "${_com_popup_run_args[@]}"
+            "${CFG_DZEN2_POPUP_CMD[@]}" "${_pop_args[@]}"
         return
     fi
     trap '_com_dzen2_popup_cleanup' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM HUP
-    coproc _com_popup_run_child {
-        exec "${CFG_DZEN2_POPUP_CMD[@]}" "${_com_popup_run_args[@]}"
+    coproc _pop_child {
+        exec "${CFG_DZEN2_POPUP_CMD[@]}" "${_pop_args[@]}"
     }
     # Save the PID before Bash unsets the coprocess variables on child exit.
     # Own duplicated FDs; release the originals and close our copies on EXIT.
-    _com_popup_run_pid=$_com_popup_run_child_PID
-    exec {_com_popup_run_in_fd}>&"${_com_popup_run_child[1]}" || return
-    exec {_com_popup_run_out_fd}<&"${_com_popup_run_child[0]}" || return
-    exec {_com_popup_run_child[1]}>&-
-    exec {_com_popup_run_child[0]}<&-
-    _com_dzen2_popup_frame | nolifebar-replacer "$CFG_REPLACER_FILE" >&"$_com_popup_run_in_fd" || return
-    while IFS= read -r _com_popup_run_command <&"$_com_popup_run_out_fd"; do
+    _pop_pid=$_pop_child_PID
+    exec {_pop_in_fd}>&"${_pop_child[1]}" || return
+    exec {_pop_out_fd}<&"${_pop_child[0]}" || return
+    exec {_pop_child[1]}>&-
+    exec {_pop_child[0]}<&-
+    _com_dzen2_popup_frame | nolifebar-replacer "$CFG_REPLACER_FILE" >&"$_pop_in_fd" || return
+    while IFS= read -r _pop_command <&"$_pop_out_fd"; do
         # REFRESH is reserved. Other lines are data passed as one argument,
         # never shell code; successful module actions request another frame.
-        if [[ $_com_popup_run_command == REFRESH ]] ||
-           { [[ -n $_com_popup_run_on_action ]] && "$_com_popup_run_on_action" "$_com_popup_run_command" >&2; }; then
-            _com_dzen2_popup_frame | nolifebar-replacer "$CFG_REPLACER_FILE" >&"$_com_popup_run_in_fd" || return
+        if [[ $_pop_command == REFRESH ]] ||
+           { [[ -n $_pop_on_action ]] && "$_pop_on_action" "$_pop_command" >&2; }; then
+            _com_dzen2_popup_frame | nolifebar-replacer "$CFG_REPLACER_FILE" >&"$_pop_in_fd" || return
         fi
     done
-    wait "$_com_popup_run_pid"
-    local _com_popup_run_status=$?
-    _com_popup_run_pid=''
-    return "$_com_popup_run_status"
+    wait "$_pop_pid"
+    local _pop_status=$?
+    _pop_pid=''
+    return "$_pop_status"
 )
 
 # Private helpers use the popup invocation's dynamically scoped locals.
 _com_dzen2_popup_frame() {
-    printf '^normfg(<POPUP_FG>)\n^normbg(<POPUP_BG>)\n^normfn(%s)\n' "$_com_popup_run_font"
-    if [[ $_com_popup_run_layout == rows ]]; then
-        printf '^tw()^fn(<POPUP_FN_BIG>)%s\n^cs()\n' "$_com_popup_run_title"
+    printf '^normfg(<POPUP_FG>)\n^normbg(<POPUP_BG>)\n^normfn(%s)\n' "$_pop_font"
+    if [[ $_pop_layout == rows ]]; then
+        printf '^tw()^fn(<POPUP_FN_BIG>)%s\n^cs()\n' "$_pop_title"
     fi
-    "$_com_popup_run_render" "${_com_popup_run_render_args[@]}"
+    "$_pop_render" "${_pop_render_args[@]}"
 }
 
 _com_dzen2_popup_cleanup() {
-    [[ -z $_com_popup_run_in_fd ]] || exec {_com_popup_run_in_fd}>&-
-    [[ -z $_com_popup_run_out_fd ]] || exec {_com_popup_run_out_fd}<&-
-    if [[ -n $_com_popup_run_pid ]]; then
-        kill "$_com_popup_run_pid" 2>/dev/null || :
-        wait "$_com_popup_run_pid" 2>/dev/null || :
+    [[ -z $_pop_in_fd ]] || exec {_pop_in_fd}>&-
+    [[ -z $_pop_out_fd ]] || exec {_pop_out_fd}<&-
+    if [[ -n $_pop_pid ]]; then
+        kill "$_pop_pid" 2>/dev/null || :
+        wait "$_pop_pid" 2>/dev/null || :
     fi
 }

@@ -39,23 +39,23 @@ fi
 # Only used at shutdown, never on the update path. Stop descendants before
 # their parents, including external programs started by shell callbacks.
 _com_event_stop_tree() {
-    local _com_event_stop_tree_pid=$1 _com_event_stop_tree_child _com_event_stop_tree_children=''
-    [[ $_com_event_stop_tree_pid =~ ^[0-9]+$ ]] || return 0
-    if [[ -r /proc/$_com_event_stop_tree_pid/task/$_com_event_stop_tree_pid/children ]]; then
-        { read -r _com_event_stop_tree_children < "/proc/$_com_event_stop_tree_pid/task/$_com_event_stop_tree_pid/children"; } 2>/dev/null || :
-        for _com_event_stop_tree_child in $_com_event_stop_tree_children; do _com_event_stop_tree "$_com_event_stop_tree_child"; done
+    local _st_pid=$1 _st_child _st_children=''
+    [[ $_st_pid =~ ^[0-9]+$ ]] || return 0
+    if [[ -r /proc/$_st_pid/task/$_st_pid/children ]]; then
+        { read -r _st_children < "/proc/$_st_pid/task/$_st_pid/children"; } 2>/dev/null || :
+        for _st_child in $_st_children; do _com_event_stop_tree "$_st_child"; done
     fi
-    kill -TERM "$_com_event_stop_tree_pid" 2>/dev/null || :
-    kill -KILL "$_com_event_stop_tree_pid" 2>/dev/null || :
+    kill -TERM "$_st_pid" 2>/dev/null || :
+    kill -KILL "$_st_pid" 2>/dev/null || :
 }
 
 _com_event_collector_cleanup() {
-    local _com_event_collector_cleanup_children='' _com_event_collector_cleanup_child
+    local _cc_children='' _cc_child
     if [[ -r /proc/$BASHPID/task/$BASHPID/children ]]; then
-        { read -r _com_event_collector_cleanup_children < "/proc/$BASHPID/task/$BASHPID/children"; } 2>/dev/null || :
-        for _com_event_collector_cleanup_child in $_com_event_collector_cleanup_children; do
-            _com_event_stop_tree "$_com_event_collector_cleanup_child"
-            wait "$_com_event_collector_cleanup_child" 2>/dev/null || :
+        { read -r _cc_children < "/proc/$BASHPID/task/$BASHPID/children"; } 2>/dev/null || :
+        for _cc_child in $_cc_children; do
+            _com_event_stop_tree "$_cc_child"
+            wait "$_cc_child" 2>/dev/null || :
         done
     fi
 }
@@ -64,40 +64,40 @@ _com_event_collector_cleanup() {
 # rather than trusting its exit status to indicate message completion. Use the
 # C locale only inside this helper, preserving callback/date locale settings.
 _com_event_read_bytes() {
-    local LC_ALL=C _com_event_read_bytes_target=$1 _com_event_read_bytes_length=$2
-    local _com_event_read_bytes_buffer='' _com_event_read_bytes_chunk _com_event_read_bytes_status
-    while (( ${#_com_event_read_bytes_buffer} < _com_event_read_bytes_length )); do
-        _com_event_read_bytes_chunk=''
-        _com_event_read_bytes_status=0
-        IFS= read -r -N "$((_com_event_read_bytes_length - ${#_com_event_read_bytes_buffer}))" \
-            -u "$_com_event_input_fd" _com_event_read_bytes_chunk || _com_event_read_bytes_status=$?
-        _com_event_read_bytes_buffer+=$_com_event_read_bytes_chunk
-        if (( ${#_com_event_read_bytes_buffer} < _com_event_read_bytes_length && _com_event_read_bytes_status > 0 && _com_event_read_bytes_status <= 128 )); then
+    local LC_ALL=C _rb_target=$1 _rb_length=$2
+    local _rb_buffer='' _rb_chunk _rb_status
+    while (( ${#_rb_buffer} < _rb_length )); do
+        _rb_chunk=''
+        _rb_status=0
+        IFS= read -r -N "$((_rb_length - ${#_rb_buffer}))" \
+            -u "$_com_event_input_fd" _rb_chunk || _rb_status=$?
+        _rb_buffer+=$_rb_chunk
+        if (( ${#_rb_buffer} < _rb_length && _rb_status > 0 && _rb_status <= 128 )); then
             return 1
         fi
     done
-    printf -v "$_com_event_read_bytes_target" '%s' "$_com_event_read_bytes_buffer"
+    printf -v "$_rb_target" '%s' "$_rb_buffer"
 }
 
 _com_event_dispatch() {
-    local _com_event_dispatch_length _com_event_dispatch_event=''
+    local _ed_length _ed_event=''
     while true; do
-        if ! _com_event_read_bytes _com_event_dispatch_length "$EVENT_LENGTH_DIGITS"; then
+        if ! _com_event_read_bytes _ed_length "$EVENT_LENGTH_DIGITS"; then
             com_log_error 'Module event broker closed unexpectedly'
             return 1
         fi
-        if [[ ! $_com_event_dispatch_length =~ ^[0-9]+$ ]] ||
-           ((${#_com_event_dispatch_length} != EVENT_LENGTH_DIGITS)) ||
-           ((10#$_com_event_dispatch_length < 1 ||
-             10#$_com_event_dispatch_length > MAX_RECORD_BYTES + EVENT_TYPE_BYTES)); then
+        if [[ ! $_ed_length =~ ^[0-9]+$ ]] ||
+           ((${#_ed_length} != EVENT_LENGTH_DIGITS)) ||
+           ((10#$_ed_length < 1 ||
+             10#$_ed_length > MAX_RECORD_BYTES + EVENT_TYPE_BYTES)); then
             com_log_error 'Invalid module event length'
             return 1
         fi
-        _com_event_read_bytes _com_event_dispatch_event "$((10#$_com_event_dispatch_length))" || return 1
-        case ${_com_event_dispatch_event:0:1} in
+        _com_event_read_bytes _ed_event "$((10#$_ed_length))" || return 1
+        case ${_ed_event:0:1} in
             "$BROKER_EVENT_RENDER") : ;;
-            "$BROKER_EVENT_DATA") mod_on_data "${_com_event_dispatch_event:1}" || return $? ;;
-            "$BROKER_EVENT_ACTION_1"|"$BROKER_EVENT_ACTION_2") mod_on_action "${_com_event_dispatch_event:0:1}" || return $? ;;
+            "$BROKER_EVENT_DATA") mod_on_data "${_ed_event:1}" || return $? ;;
+            "$BROKER_EVENT_ACTION_1"|"$BROKER_EVENT_ACTION_2") mod_on_action "${_ed_event:0:1}" || return $? ;;
             "$BROKER_EVENT_TICK") mod_on_tick || return $? ;;
             "$BROKER_EVENT_EOF")
                 # The broker exits as soon as it gets the reply, so log first.
@@ -115,62 +115,62 @@ _com_event_dispatch() {
         # No command substitution or process per frame; renderer retains state.
         mod_render || return $?
         printf '\0' || return 1
-        _com_event_dispatch_event=''
+        _ed_event=''
     done
 }
 
 com_event_run() {
     com_util_check_dependencies nolifebar-module-broker
-    local _com_event_run_interval=${1:-0} _com_event_run_mode=${2:-line}
-    local _com_event_run_source_fd _com_event_run_source_pid='' _com_event_run_worker_pid _com_event_run_wait_fd
-    local -a _com_event_run_options=(--output "$FIFO_FILE" --interval-ms "$_com_event_run_interval")
-    if [[ ! $_com_event_run_interval =~ ^[0-9]{1,10}$ ]] || ((10#$_com_event_run_interval > 2147483647)) ||
-       [[ $_com_event_run_mode != line && $_com_event_run_mode != snapshot && $_com_event_run_mode != timer && $_com_event_run_mode != idle ]] ||
-       { [[ $_com_event_run_mode == timer ]] && ((10#$_com_event_run_interval == 0)); }; then
+    local _er_interval=${1:-0} _er_mode=${2:-line}
+    local _er_source_fd _er_source_pid='' _er_worker_pid _er_wait_fd
+    local -a _er_options=(--output "$FIFO_FILE" --interval-ms "$_er_interval")
+    if [[ ! $_er_interval =~ ^[0-9]{1,10}$ ]] || ((10#$_er_interval > 2147483647)) ||
+       [[ $_er_mode != line && $_er_mode != snapshot && $_er_mode != timer && $_er_mode != idle ]] ||
+       { [[ $_er_mode == timer ]] && ((10#$_er_interval == 0)); }; then
         com_log_error 'Invalid com_event_run interval or source mode'
         return 2
     fi
     trap _com_event_collector_cleanup EXIT
-    local -a _com_event_run_aux_fds=()
+    local -a _er_aux_fds=()
     if declare -F mod_collectors_init >/dev/null; then mod_collectors_init || return $?; fi
-    [[ ${c_deduplicate_data:-1} != 0 ]] || _com_event_run_options+=(--no-deduplicate-data)
-    if [[ $_com_event_run_mode != timer && $_com_event_run_mode != idle ]]; then
-        if [[ $_com_event_run_mode == line && ${c_source_control:-0} != 1 ]]; then
-            exec {_com_event_run_source_fd}< <(
+    [[ ${c_deduplicate_data:-1} != 0 ]] || _er_options+=(--no-deduplicate-data)
+    if [[ $_er_mode != timer && $_er_mode != idle ]]; then
+        if [[ $_er_mode == line && ${c_source_control:-0} != 1 ]]; then
+            exec {_er_source_fd}< <(
                 trap - USR1 USR2
                 trap 'exit 0' TERM INT
                 trap _com_event_collector_cleanup EXIT
                 mod_collect
             )
-            _com_event_run_source_pid=$!
-            _com_event_run_options+=(--source-fd "$_com_event_run_source_fd" --source-pid "$_com_event_run_source_pid")
+            _er_source_pid=$!
+            _er_options+=(--source-fd "$_er_source_fd" --source-pid "$_er_source_pid")
         else
             # A duplex collector has a permanent notification channel. Keep the
             # original stdin available for sources that consume launcher input.
-            local _com_event_run_input_fd
-            exec {_com_event_run_input_fd}<&0
+            local _er_input_fd
+            exec {_er_input_fd}<&0
             coproc _com_event_source {
                 trap - USR1 USR2
                 trap 'exit 0' TERM INT
                 trap _com_event_collector_cleanup EXIT
-                local _com_event_run_aux_fd
-                for _com_event_run_aux_fd in "${_com_event_run_aux_fds[@]}"; do exec {_com_event_run_aux_fd}>&-; done
+                local _er_aux_fd
+                for _er_aux_fd in "${_er_aux_fds[@]}"; do exec {_er_aux_fd}>&-; done
                 exec {_com_event_wait_fd}<&0
-                exec 0<&"$_com_event_run_input_fd"
-                exec {_com_event_run_input_fd}<&-
+                exec 0<&"$_er_input_fd"
+                exec {_er_input_fd}<&-
                 mod_collect
             }
-            _com_event_run_source_pid=$_com_event_source_PID
-            exec {_com_event_run_source_fd}<"/dev/fd/${_com_event_source[0]}"
-            exec {_com_event_run_wait_fd}>"/dev/fd/${_com_event_source[1]}"
+            _er_source_pid=$_com_event_source_PID
+            exec {_er_source_fd}<"/dev/fd/${_com_event_source[0]}"
+            exec {_er_wait_fd}>"/dev/fd/${_com_event_source[1]}"
             exec {_com_event_source[0]}<&- {_com_event_source[1]}>&-
-            exec {_com_event_run_input_fd}<&-
-            _com_event_run_options+=(--source-fd "$_com_event_run_source_fd" --source-pid "$_com_event_run_source_pid"
-                           --wait-fd "$_com_event_run_wait_fd")
-            if [[ $_com_event_run_mode == snapshot ]]; then
-                _com_event_run_options+=(--nul-source)
+            exec {_er_input_fd}<&-
+            _er_options+=(--source-fd "$_er_source_fd" --source-pid "$_er_source_pid"
+                           --wait-fd "$_er_wait_fd")
+            if [[ $_er_mode == snapshot ]]; then
+                _er_options+=(--nul-source)
             else
-                _com_event_run_options+=(--source-control)
+                _er_options+=(--source-control)
             fi
         fi
     fi
@@ -181,21 +181,21 @@ com_event_run() {
         trap 'exit 0' TERM INT
         trap _com_event_collector_cleanup EXIT
         _com_event_input_fd=0
-        if [[ -n $_com_event_run_source_pid ]]; then
-            exec {_com_event_run_source_fd}<&-
-            [[ -z $_com_event_run_wait_fd ]] || exec {_com_event_run_wait_fd}>&-
+        if [[ -n $_er_source_pid ]]; then
+            exec {_er_source_fd}<&-
+            [[ -z $_er_wait_fd ]] || exec {_er_wait_fd}>&-
         fi
-        local _com_event_run_aux_fd
-        for _com_event_run_aux_fd in "${_com_event_run_aux_fds[@]}"; do exec {_com_event_run_aux_fd}>&-; done
-        _com_event_source_pid=$_com_event_run_source_pid
+        local _er_aux_fd
+        for _er_aux_fd in "${_er_aux_fds[@]}"; do exec {_er_aux_fd}>&-; done
+        _com_event_source_pid=$_er_source_pid
         _com_event_dispatch
     }
-    _com_event_run_worker_pid=$_com_event_worker_PID
-    [[ -n $_com_event_run_source_pid ]] || _com_event_run_options+=(--idle)
+    _er_worker_pid=$_com_event_worker_PID
+    [[ -n $_er_source_pid ]] || _er_options+=(--idle)
     # Once exec succeeds, C supervises both persistent children. Bash no longer
     # forwards signals or blocks between noticing an action and entering read.
     trap - USR1 USR2 TERM INT
-    exec nolifebar-module-broker "${_com_event_run_options[@]}" --worker-pid "$_com_event_run_worker_pid" \
+    exec nolifebar-module-broker "${_er_options[@]}" --worker-pid "$_er_worker_pid" \
         <&"${_com_event_worker[0]}" >&"${_com_event_worker[1]}"
 }
 
@@ -220,30 +220,30 @@ com_event_send_source_control() {
 # contain only com_snapshot_emit / com_event_collect_wait records.
 # A bad interval ends the collector: it would otherwise loop without a pause.
 com_event_collect_wait() {
-    local _com_event_collect_wait_seconds=${1%%.*} _com_event_collect_wait_fraction=0 _com_event_collect_wait_notice
-    local _com_event_collect_wait_ms=0
-    if [[ $1 =~ ^[0-9]*([.][0-9]+)?$ && -n $1 && ${#_com_event_collect_wait_seconds} -le 7 ]]; then
-        [[ $1 != *.* ]] || _com_event_collect_wait_fraction=${1#*.}000
-        _com_event_collect_wait_ms=$((10#${_com_event_collect_wait_seconds:-0} * 1000 + 10#${_com_event_collect_wait_fraction:0:3}))
+    local _cw_seconds=${1%%.*} _cw_fraction=0 _cw_notice
+    local _cw_ms=0
+    if [[ $1 =~ ^[0-9]*([.][0-9]+)?$ && -n $1 && ${#_cw_seconds} -le 7 ]]; then
+        [[ $1 != *.* ]] || _cw_fraction=${1#*.}000
+        _cw_ms=$((10#${_cw_seconds:-0} * 1000 + 10#${_cw_fraction:0:3}))
     fi
-    if ((_com_event_collect_wait_ms == 0 || _com_event_collect_wait_ms > 2147483647)); then
+    if ((_cw_ms == 0 || _cw_ms > 2147483647)); then
         com_log_error "com_event_collect_wait: invalid interval '$1', expected seconds above zero, such as 2 or 0.5"
         exit 1
     fi
     printf '%s%s%d\0' "$COLLECTOR_WAIT_MARKER" \
-        "$COLLECTOR_WAIT_COMMAND" "$_com_event_collect_wait_ms"
-    local _com_event_input_fd=$_com_event_wait_fd _com_event_collect_wait_notice_length
+        "$COLLECTOR_WAIT_COMMAND" "$_cw_ms"
+    local _com_event_input_fd=$_com_event_wait_fd _cw_notice_length
     while true; do
-        _com_event_read_bytes _com_event_collect_wait_notice_length \
+        _com_event_read_bytes _cw_notice_length \
             "$EVENT_LENGTH_DIGITS" || return 1
-        [[ $_com_event_collect_wait_notice_length =~ ^[0-9]+$ ]] || return 1
-        ((${#_com_event_collect_wait_notice_length} == EVENT_LENGTH_DIGITS)) || return 1
-        ((10#$_com_event_collect_wait_notice_length >= 1 &&
-          10#$_com_event_collect_wait_notice_length <= MAX_RECORD_BYTES + EVENT_TYPE_BYTES)) || return 1
-        _com_event_read_bytes _com_event_collect_wait_notice "$((10#$_com_event_collect_wait_notice_length))" || return 1
-        case ${_com_event_collect_wait_notice:0:1} in
+        [[ $_cw_notice_length =~ ^[0-9]+$ ]] || return 1
+        ((${#_cw_notice_length} == EVENT_LENGTH_DIGITS)) || return 1
+        ((10#$_cw_notice_length >= 1 &&
+          10#$_cw_notice_length <= MAX_RECORD_BYTES + EVENT_TYPE_BYTES)) || return 1
+        _com_event_read_bytes _cw_notice "$((10#$_cw_notice_length))" || return 1
+        case ${_cw_notice:0:1} in
             "$COLLECTOR_WAIT_COMPLETE") return 0 ;;
-            "$COLLECTOR_AUXILIARY_NOTICE") mod_collect_on_aux "${_com_event_collect_wait_notice:1}" || return $? ;;
+            "$COLLECTOR_AUXILIARY_NOTICE") mod_collect_on_aux "${_cw_notice:1}" || return $? ;;
             *) return 1 ;;
         esac
     done
@@ -253,22 +253,22 @@ com_event_collect_wait() {
 # Each receives its own wait channel; auxiliary snapshots reach the primary
 # collector before its next wait completes, through mod_collect_on_aux.
 com_event_register_collector() {
-    local _com_event_register_collector_read_fd _com_event_register_collector_write_fd _com_event_register_collector_aux_fn=$1 _com_event_register_collector_aux_fd
-    ((${#_com_event_run_aux_fds[@]} < 16)) || return 2
+    local _rc_read_fd _rc_write_fd _rc_aux_fn=$1 _rc_aux_fd
+    ((${#_er_aux_fds[@]} < 16)) || return 2
     coproc _com_event_aux {
         trap - USR1 USR2
         trap 'exit 0' TERM INT
         trap _com_event_collector_cleanup EXIT
-        for _com_event_register_collector_aux_fd in "${_com_event_run_aux_fds[@]}"; do exec {_com_event_register_collector_aux_fd}>&-; done
+        for _rc_aux_fd in "${_er_aux_fds[@]}"; do exec {_rc_aux_fd}>&-; done
         exec {_com_event_wait_fd}<&0
         exec 0</dev/null
-        "$_com_event_register_collector_aux_fn"
+        "$_rc_aux_fn"
     }
-    exec {_com_event_register_collector_read_fd}<"/dev/fd/${_com_event_aux[0]}"
-    exec {_com_event_register_collector_write_fd}>"/dev/fd/${_com_event_aux[1]}"
+    exec {_rc_read_fd}<"/dev/fd/${_com_event_aux[0]}"
+    exec {_rc_write_fd}>"/dev/fd/${_com_event_aux[1]}"
     exec {_com_event_aux[0]}<&- {_com_event_aux[1]}>&-
-    _com_event_run_aux_fds+=("$_com_event_register_collector_read_fd" "$_com_event_register_collector_write_fd")
-    _com_event_run_options+=(--aux-source "$_com_event_register_collector_read_fd,$_com_event_register_collector_write_fd")
+    _er_aux_fds+=("$_rc_read_fd" "$_rc_write_fd")
+    _er_options+=(--aux-source "$_rc_read_fd,$_rc_write_fd")
 }
 
 # Split a literal separator without I/O, expansion, or loss of empty fields.
@@ -276,29 +276,29 @@ com_event_register_collector() {
 # takes the loop, as longer separators do.
 com_util_str_split() {
     [[ -n $3 ]] || return 2
-    local -n _split_ref=$1
+    local -n _spl_ref=$1
     if ((${#3} == 1)) && [[ $3 != [[:space:]] ]]; then
         local IFS=$3 -
         set -f
         # The added separator keeps a trailing empty field.
-        _split_ref=($2$3)
+        _spl_ref=($2$3)
         return 0
     fi
-    local _split_text=$2
-    _split_ref=()
-    while [[ $_split_text == *"$3"* ]]; do
-        _split_ref+=("${_split_text%%"$3"*}")
-        _split_text=${_split_text#*"$3"}
+    local _spl_text=$2
+    _spl_ref=()
+    while [[ $_spl_text == *"$3"* ]]; do
+        _spl_ref+=("${_spl_text%%"$3"*}")
+        _spl_text=${_spl_text#*"$3"}
     done
-    _split_ref+=("$_split_text")
+    _spl_ref+=("$_spl_text")
 }
 
 # Whitespace fields (like read -a), without globbing or a here-string.
 com_util_str_split_fields() {
-    local -n _fields_ref=$1
-    local _fields_text=${2//[$'\r\v\f']/ } IFS=$' \t\n' -
+    local -n _flds_ref=$1
+    local _flds_text=${2//[$'\r\v\f']/ } IFS=$' \t\n' -
     set -f
-    _fields_ref=($_fields_text)
+    _flds_ref=($_flds_text)
 }
 
 # Private record: "name flag count length... name flag count length...:data".
@@ -308,10 +308,10 @@ com_util_str_split_fields() {
 # A destination that is no identifier, or would be hidden by a local of the
 # codec, is refused.
 _com_snapshot_check_names() {
-    local _check_name
-    for _check_name in "$@"; do
-        [[ $_check_name =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ && $_check_name != _@(emit|read)_* ]] && continue
-        com_log_error "Snapshot: invalid or reserved array name '$_check_name'"
+    local _chk_name
+    for _chk_name in "$@"; do
+        [[ $_chk_name =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ && $_chk_name != _@(emit|read)_* ]] && continue
+        com_log_error "Snapshot: invalid or reserved array name '$_chk_name'"
         return 1
     done
 }
