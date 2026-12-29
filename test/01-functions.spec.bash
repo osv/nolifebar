@@ -300,6 +300,30 @@ test_draw_flags_text_color() {
     assert_has "$red" '^ro(50x8-0+8)^fg(red)^p(-49;0)^ba(49,_CENTER)D'
 }
 
+test_draw_metrics_views_and_options() {
+    CFG_BACKEND=dzen2 CFG_HEIGHT=20; com_backend_load
+    local -A g_x_formatted=([a]=AAA [b]=BBB) g_x_alerts=()
+    local -a c_visible_metrics_short=(a) c_visible_metrics_long=(a b)
+    local g_x_short=1 out
+    com_dzen2_draw_metrics out g_x g_x_short hide -label LBL
+    assert_has "$out" LBL; assert_has "$out" AAA; assert_lacks "$out" BBB
+    g_x_short=0
+    com_dzen2_draw_metrics out g_x g_x_short hide -label LBL
+    assert_has "$out" BBB
+    # Config defaults override the module's label, module settings override both.
+    local -a CFG_DEFAULT_DRAW_FLAG_PARAMS=(-label DEF)
+    com_dzen2_draw_metrics out g_x g_x_short hide -label LBL
+    assert_has "$out" DEF
+    local -a c_additional_render_params=(-label OWN)
+    com_dzen2_draw_metrics out g_x g_x_short hide -label LBL
+    assert_has "$out" OWN; assert_lacks "$out" DEF
+    c_visible_metrics_long=()
+    com_dzen2_draw_metrics out g_x g_x_short hide
+    assert_eq "$out" ''
+    com_dzen2_draw_metrics out g_x g_x_short show
+    assert_has "$out" OWN; assert_lacks "$out" AAA
+}
+
 test_cava_frame_text() {
     source "$MODULE_CORE_DIR/sc.functions"
     local c_height=7 result

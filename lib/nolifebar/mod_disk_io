@@ -10,6 +10,11 @@ declare -A g_disk_io_metric_formatted # Formatted metric values
 g_disk_io_stats_file=/proc/diskstats
 g_disk_io_uptime_file=/proc/uptime
 
+# Arrays the collector publishes to the renderer
+g_disk_io_snapshot_arrays=(g_disk_io_metric_values
+    g_disk_io_metric_formatted g_disk_io_metric_alerts
+    g_disk_io_rx_history_values g_disk_io_tx_history_values)
+
 mod_init_vars() {
     # detect first disk, but you can hardcode, e.g nvme0n1
     c_device=$(awk '$3 ~ /^(sd[a-z]|nvme[0-9]+n[0-9]+)$/ { print $3; exit }' /proc/diskstats)
@@ -82,39 +87,7 @@ mod_init_dzen2_draw() {
     com_util_create_log_scale g_disk_io_tx_scales "$c_tx_min_log_scale" "$c_tx_max_log_scale" "$g_disk_io_log_scale_max_value"
 }
 
-mod_draw_dzen2() {
-    local selected_metrics history_bar
-    com_dzen2_draw_log_history history_bar \
-        g_disk_io_rx_history_values g_disk_io_rx_scales \
-        g_disk_io_tx_history_values g_disk_io_tx_scales \
-        "${CFG_DEFAULT_CENTERED_BARS_PARAMS[@]}" \
-        -text "Disk" \
-        "${c_additional_chart_params[@]}" \
-        -height "$c_chart_height" \
-        -max_value "$g_disk_io_log_scale_max_value" \
-        -stack_padding "$c_chart_stack_padding"
-
-    local metrics=""
-    if (( g_disk_io_show_short_metric == 1 )); then
-        selected_metrics=c_visible_metrics_short
-    else
-        selected_metrics=c_visible_metrics_long
-    fi
-    if com_util_is_array_not_empty "$selected_metrics"; then
-        com_dzen2_draw_flags metrics \
-            g_disk_io_metric_formatted \
-            g_disk_io_metric_alerts \
-            "${selected_metrics}" \
-            -label "SSD" \
-            "${CFG_DEFAULT_DRAW_FLAG_PARAMS[@]}" \
-            -name_size 60 \
-            -flag_align _LEFT \
-            -flag_x_padding 3 \
-            "${additional_render_params[@]}" \
-            "${c_additional_render_params[@]}"
-    fi
-    printf "^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)%s%s^ca()^ca()\n" "$metrics" "$history_bar"
-}
+mod_draw_dzen2() { com_dzen2_draw_io g_disk_io "Disk" "SSD"; }
 
 mod_draw_lemonbar() {
     local reads=${g_disk_io_metric_values[iops_read]} writes=${g_disk_io_metric_values[iops_write]}
@@ -202,13 +175,13 @@ mod_collect() {
             com_util_apply_dictionary_value_format g_disk_io_metric_formatted g_disk_io_metric_values c_metric_fmt
         fi
 
-        com_snapshot_emit g_disk_io_metric_values g_disk_io_metric_formatted g_disk_io_metric_alerts g_disk_io_rx_history_values g_disk_io_tx_history_values
+        com_snapshot_emit "${g_disk_io_snapshot_arrays[@]}"
         com_event_collect_wait "$c_interval"
     done
 }
 
 mod_on_data() {
-    com_snapshot_read "$1" g_disk_io_metric_values g_disk_io_metric_formatted g_disk_io_metric_alerts g_disk_io_rx_history_values g_disk_io_tx_history_values
+    com_snapshot_read "$1" "${g_disk_io_snapshot_arrays[@]}"
 }
 mod_on_action() { disk_io_toggle_short_metric; }
 # A missing device gives an empty frame.

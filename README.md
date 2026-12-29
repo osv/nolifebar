@@ -607,6 +607,11 @@ string to disable it; without `xmonadctl` the state is shown but not clickable:
 | Wheel up | `c_layout_wheel_up_cmd` | `xmonadctl next-layout` |
 | Wheel down | `c_layout_wheel_down_cmd` | `xmonadctl prev-layout` |
 
+dzen2 renderers of metric modules can use `com_dzen2_draw_metrics` for flags
+with a short and a long view, and `com_dzen2_draw_io` for flags with an rx/tx
+history chart; see `dzen2.functions`. `mod_disk_io` and `mod_network` are the
+examples.
+
 CAVA retains its separate streaming compatibility adapter, which normalizes
 samples using Bash builtins. Its control pipe is allocated by the broker at
 startup; toggling pause does not allocate another pipe.

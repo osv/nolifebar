@@ -540,6 +540,46 @@ com_dzen2_draw_log_history() {
     com_dzen2_draw_centered_bars "$1" _com_dzen2_draw_log_history_rx _com_dzen2_draw_log_history_tx "${@:6}"
 }
 
+# Metric flags in their short or long view.
+# com_dzen2_draw_metrics RESULT PREFIX SHORT_VAR EMPTY [com_dzen2_draw_flags options]
+# Reads PREFIX_formatted, PREFIX_alerts and c_visible_metrics_short (the variable
+# SHORT_VAR is 1) or c_visible_metrics_long. For an empty list EMPTY=hide gives
+# an empty result, EMPTY=show draws the flags without metrics.
+# CFG_DEFAULT_DRAW_FLAG_PARAMS override the given options, the module's
+# c_additional_render_params and the old additional_render_params override all.
+# -name_size, -flag_align and -flag_x_padding are fixed here: only the last two
+# arrays can change them.
+com_dzen2_draw_metrics() {
+    local _dm_keys=c_visible_metrics_long
+    (($3 != 1)) || _dm_keys=c_visible_metrics_short
+    if [[ $4 == hide ]] && ! com_util_is_array_not_empty "$_dm_keys"; then
+        printf -v "$1" ''
+        return 0
+    fi
+    com_dzen2_draw_flags "$1" "$2_formatted" "$2_alerts" "$_dm_keys" \
+        "${@:5}" "${CFG_DEFAULT_DRAW_FLAG_PARAMS[@]}" \
+        -name_size 60 -flag_align _LEFT -flag_x_padding 3 \
+        "${additional_render_params[@]}" "${c_additional_render_params[@]}"
+}
+
+# Frame of a module with rx/tx history: metric flags and a chart, clickable.
+# com_dzen2_draw_io PREFIX CHART_TEXT LABEL
+# Reads PREFIX_{rx,tx}_history_values, PREFIX_{rx,tx}_scales,
+# PREFIX_log_scale_max_value and what com_dzen2_draw_metrics reads for
+# PREFIX_metric and PREFIX_show_short_metric. The chart also takes
+# c_chart_height, c_chart_stack_padding and c_additional_chart_params.
+com_dzen2_draw_io() {
+    local _dio_chart _dio_flags
+    local -n _dio_max=$1_log_scale_max_value
+    com_dzen2_draw_log_history _dio_chart \
+        "$1_rx_history_values" "$1_rx_scales" "$1_tx_history_values" "$1_tx_scales" \
+        "${CFG_DEFAULT_CENTERED_BARS_PARAMS[@]}" -text "$2" "${c_additional_chart_params[@]}" \
+        -height "$c_chart_height" -max_value "$_dio_max" -stack_padding "$c_chart_stack_padding"
+    com_dzen2_draw_metrics _dio_flags "$1_metric" "$1_show_short_metric" hide -label "$3"
+    printf '^ca(1, kill -SIGUSR1 %s)^ca(3, kill -SIGUSR2 %s)%s%s^ca()^ca()\n' \
+        "$$" "$$" "$_dio_flags" "$_dio_chart"
+}
+
 # Generate CPU core bar widths and paddings based on P-core/E-core topology
 # Reads lscpu -e to detect core types by max frequency
 # Returns space-separated "width,padding" pairs for each CPU
