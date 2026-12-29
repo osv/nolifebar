@@ -12,8 +12,9 @@
 #   $MOD_NAME         current module, e.g. MOD_MEM
 #   $MODULE_CORE_DIR  directory of the modules and shared code
 
-CFG_MODULES=("disk_io" "ua_alerts" "pulse" "xkbd" "xworkspaces" "xmonad" "xtitle" "mem" "time" "network" "cpu_bars" "cava_out" "cava_in"
+CFG_MODULES=("disk_io" "pulse" "xkbd" "xworkspaces" "xmonad" "xtitle" "mem" "time" "network" "cpu_bars" "cava_out" "cava_in"
              # "openvpn"
+             # "ua_alerts" # its popup needs curl and ImageMagick (convert)
              "nvidia" "battery")
 
 # DEBUG=true   # print the data for dzen2 to stderr

@@ -87,6 +87,7 @@ and the log names it in `Missing executables`.
 | XMonad layout | `xprop`; `xmonadctl` for its clicks |
 | NVIDIA GPU | `nvidia-smi`; `sed` for its popup |
 | OpenVPN, off by default | `systemctl`, `journalctl` |
+| UA alerts popup, off by default | `curl`, ImageMagick (`convert`) |
 | Popups | `dzen2`, `xdotool` |
 
 The panel uses Terminus at size 12 and truncates live window titles to 35

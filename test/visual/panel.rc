@@ -10,6 +10,12 @@
 # VISUAL_OUT      record: directory for new samples
 source "$VISUAL_CONFIG"
 
+# ua_alerts is off in the shipped config; the expected dzen2 pictures show it.
+if [[ $VISUAL_CONFIG -ef ${BASH_SOURCE[0]%/*}/../../lib/nolifebar/cfg-top-bar.rc &&
+      " ${CFG_MODULES[*]} " != *' ua_alerts '* ]]; then
+    CFG_MODULES+=(ua_alerts)
+fi
+
 [[ -z $VISUAL_MODULES ]] || read -r -a CFG_MODULES <<< "$VISUAL_MODULES"
 if [[ $VISUAL_MODE == record ]]; then
     CFG_STATUS_BAR_CMD=(bash -c 'exec cat >/dev/null')
