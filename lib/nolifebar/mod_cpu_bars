@@ -100,6 +100,7 @@ cpu_bars_popup_render() {
         | head -n $((c_popup_rows - 1)) \
         | tail -n +2 \
         | awk '{
+        gsub(/\^/, "^^");  # process names and arguments are not dzen2 markup
         # Extract the last component of the command from args (column 5 onwards)
         split($5, arg_parts, "/");
         cmd = arg_parts[length(arg_parts)];  # Get the last part of the command
@@ -194,6 +195,10 @@ cpu_bars_calculate_usage() {
         local steal_delta=$((cur_steal - prev_steal))
         local guest_delta=$((cur_guest - prev_guest))
         local guest_nice_delta=$((cur_guest_nice - prev_guest_nice))
+
+        # The kernel counts guest time in user and nice too.
+        ((user_delta > guest_delta)) && user_delta=$((user_delta - guest_delta)) || user_delta=0
+        ((nice_delta > guest_nice_delta)) && nice_delta=$((nice_delta - guest_nice_delta)) || nice_delta=0
 
         local idle_alltime_delta=$((idle_delta + iowait_delta));
         local system_alltime_delta=$((system_delta + irq_delta + softirq_delta));

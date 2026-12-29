@@ -1000,4 +1000,32 @@ SCRIPT
     done
 }
 
+test_cpu_bars_counts_guest_time_once() {
+    run_module cpu_bars <<'SCRIPT'
+g_cpu_bars_previous_stats=('cpu 0 0 0 0 0 0 0 0 0 0')
+# user includes guest, nice includes guest_nice
+g_cpu_bars_current_stats=('cpu 50 0 0 50 0 0 0 0 50 0')
+cpu_bars_calculate_usage
+printf '%s %s %s\n' "${g_cpu_bars_usage[total_perc]}" "${g_cpu_bars_usage[user_perc]}" "${g_cpu_bars_usage[virt_perc]}"
+g_cpu_bars_current_stats=('cpu 30 40 0 30 0 0 0 0 10 20')
+cpu_bars_calculate_usage
+printf '%s %s %s %s\n' "${g_cpu_bars_usage[total_perc]}" "${g_cpu_bars_usage[nice_perc]}" "${g_cpu_bars_usage[user_perc]}" "${g_cpu_bars_usage[virt_perc]}"
+SCRIPT
+    assert_eq "$output" $'50 0 50\n70 20 20 30\n'
+}
+
+test_cpu_bars_popup_process_names_are_not_markup() {
+    rm "$TMP_DIR/bin/awk"
+    stub ps <<'SCRIPT'
+printf '%s\n' 'PID COMMAND %CPU %MEM COMMAND' '42 a^ca(1,x) 1.0 2.0 /bin/a^fg(red) ^ca(1,reboot)'
+SCRIPT
+    run_module cpu_bars <<'SCRIPT'
+c_popup_rows=13
+cpu_bars_popup_render
+SCRIPT
+    assert_has "$output" 'a^^ca(1,x)'
+    assert_has "$output" 'a^^fg(red) ^^ca(1,reboot)'
+    assert_has "$output" '^ca(1, echo KILL 42)[X]^ca()'
+}
+
 run_tests
