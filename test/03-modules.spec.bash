@@ -1108,4 +1108,66 @@ SCRIPT
     [[ $output == 'next=3 prev=1 '* ]] || fail "wheel targets: $output"
 }
 
+# A newline in a name must not make a fake desktop which shifts the clicks.
+test_xworkspaces_name_with_newline_stays_one_desktop() {
+    local tool build=${MULTIPLEXER%/*}
+    rm "$TMP_DIR/bin/xprop" # the stub of the setup
+    for tool in Xvfb xprop cc; do command -v "$tool" > /dev/null || skip; done
+    # Not built when configured with --disable-nolifebar-xworkspaces.
+    grep -q '^nolifebar-xworkspaces\$' "$build/Makefile" || skip
+    make -s -C "$build" nolifebar-xworkspaces >&2
+    # xprop cannot write a list of names with their NUL bytes.
+    cc -o "$TMP_DIR/setnames" -x c - -lX11 <<'SOURCE'
+#include <X11/Xlib.h>
+#include <X11/Xatom.h>
+#include <stdio.h>
+int main(void) {
+    Display *d = XOpenDisplay(NULL);
+    unsigned char names[256];
+    int len = fread(names, 1, sizeof names, stdin);
+    XChangeProperty(d, DefaultRootWindow(d), XInternAtom(d, "_NET_DESKTOP_NAMES", False),
+                    XInternAtom(d, "UTF8_STRING", False), 8, PropModeReplace, names, len);
+    /* An empty window list, xprop cannot set one with this type. */
+    XChangeProperty(d, DefaultRootWindow(d), XInternAtom(d, "_NET_CLIENT_LIST_STACKING", False),
+                    XA_WINDOW, 32, PropModeReplace, NULL, 0);
+    return XCloseDisplay(d);
+}
+SOURCE
+
+    start_shell <<'SCRIPT'
+exec Xvfb -displayfd 1 -screen 0 320x200x24 -nolisten tcp -noreset 2>/dev/null
+SCRIPT
+    read_line "$proc.out" 10000
+    export DISPLAY=:${line%$'\n'}
+    xprop -root -f _NET_NUMBER_OF_DESKTOPS 32c -set _NET_NUMBER_OF_DESKTOPS 2
+    xprop -root -f _NET_CURRENT_DESKTOP 32c -set _NET_CURRENT_DESKTOP 0
+    printf 'work\n2 A - 1 fake\r\t\0second\0' | "$TMP_DIR/setnames"
+    start_shell <<SCRIPT
+exec "$build/nolifebar-xworkspaces"
+SCRIPT
+    expect_line "$proc.out" $'1 A - 0 work 2 A - 1 fake  \n'
+    expect_line "$proc.out" $'2 - - 0 second\n'
+    signal TERM
+    printf '%s\n' '1 A - 0 work 2 A - 1 fake' '2 - - 0 second' '' > "$TMP_DIR/desktops"
+    stub nolifebar-xworkspaces <<< 'exec cat "$TMP_DIR/desktops"'
+
+    local backend
+    for backend in dzen2 lemonbar; do
+        export CFG_BACKEND=$backend
+        run_module xworkspaces <<'SCRIPT'
+mod_init_vars
+mod_init_${CFG_BACKEND}_vars
+c_show_empty=1
+exec {_com_event_wait_fd}</dev/null
+mod_on_data "$(mod_collect | { IFS= read -r -d '' record; printf '%s' "$record"; })" || exit 11
+_com_module_draw_fn=mod_draw_$CFG_BACKEND
+[[ $CFG_BACKEND == lemonbar ]] || _com_module_draw_fn=mod_draw_default
+mod_render
+SCRIPT
+        assert_has "$output" 'set_desktop 0'
+        assert_has "$output" 'set_desktop 1'
+        assert_lacks "$output" 'set_desktop 2'
+    done
+}
+
 run_tests
