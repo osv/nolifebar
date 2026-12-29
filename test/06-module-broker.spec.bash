@@ -531,11 +531,80 @@ com_snapshot_read "${snapshot%?}" values array && exit 11
 [[ ${values[old]} == unchanged ]] || exit 12
 com_snapshot_read "$snapshot" values array || exit 13
 [[ ${values[z]} == 'Київ 🐈' && ${values['odd key:[]']} == value && ${array[0]+set} ]] || exit 14
-com_snapshot_read '6:values1:11:x99999:oops' values && exit 15
-com_snapshot_read '6:values1:11:x1:a6:values1:0' values && exit 16
+values=([old]=unchanged) array=(kept) checked=0
+# A shell error inside the codec would leave the loop early, so count the cases.
+for bad in "${snapshot}x" 'values k 1 1 99999 :xoops' 'values k 2 1 1 :xa' 'values k 1 0 1 array - 0 :a' \
+    'values k 1 1 09 array - 0 :xaaaaaaaaa' 'values - 0 array - 0 :' 'values k 0 :' \
+    'values k 0 array - 0 extra - 0 :' 'values k 0 array k 1 1 1 :xa' 'values k 0 values k 0 :' \
+    'values k 0 array k 1 19 1 :a[$(>$TMP_DIR/bad)]v'; do
+    com_snapshot_read "$bad" values array 2>/dev/null && exit 15
+    [[ ${values[old]} == unchanged && ${#values[@]} == 1 && ${array[*]} == kept ]] || exit 16
+    ((++checked))
+done
+((checked == 11)) || exit 25
+[[ ! -e $TMP_DIR/bad ]] || exit 20
+# Arrays are matched by name; a bad name must not reach any assignment.
+com_snapshot_read 'array - 1 1 values k 1 1 1 :xky' values array || exit 26
+[[ ${array[*]} == x && ${values[k]} == y && ${#values[@]} == 1 ]] || exit 27
+com_snapshot_read 'array - 1 1 bad-name - 1 1 :12' array bad-name && exit 28
+[[ ${array[*]} == x ]] || exit 29
+# Names used by the codec itself are refused instead of being lost.
+_read_data=(old) _emit_data=(old) other=(old)
+com_snapshot_read '_read_data - 1 1 other - 1 1 :xy' _read_data other && exit 30
+com_snapshot_emit _emit_data >/dev/null && exit 31
+com_snapshot_emit bad-name >/dev/null && exit 37
+[[ ${_read_data[*]} == old && ${other[*]} == old ]] || exit 32
+# nocasematch must not turn an indexed array "a" into a dictionary "A".
+(
+    shopt -s nocasematch
+    plain=(x)
+    exec {fd6}< <(com_snapshot_emit plain)
+    IFS= read -r -d '' plain_record <&$fd6 || exit 38
+    [[ $plain_record == 'plain - '* ]] || exit 39
+    plain=()
+    com_snapshot_read "$plain_record" plain && [[ ${plain[0]} == x ]] || exit 40
+    com_snapshot_read 'plain k 1 3 1 :2+2x' plain && exit 41
+    [[ ${plain[*]} == x ]] || exit 42
+) || exit $?
+# A caller with set -e survives empty values at the start of a record.
+(
+    set -e
+    lead=('' x) words=()
+    declare -A blank=([k]='')
+    exec {fd7}< <(com_snapshot_emit lead words blank)
+    IFS= read -r -d '' lead_record <&$fd7
+    com_snapshot_read "$lead_record" lead words blank
+    com_snapshot_read 'lead - 2 0 1 :x' lead
+    [[ ${#lead[@]} == 2 ]]
+) || exit 43
+# Empty arrays under set -u, also in a cut off record.
+(
+    set -u
+    nothing=() named=()
+    exec {fd5}< <(com_snapshot_emit nothing)
+    IFS= read -r -d '' empty_record <&$fd5 || exit 33
+    com_snapshot_read "$empty_record" nothing || exit 34
+    com_snapshot_read 'nothing - :' nothing && exit 35
+    com_snapshot_read 'nothing - 2 1 :x' nothing && exit 36
+    exit 0
+) || exit $?
+# Empty containers, trailing empty values, gaps in indexes, control bytes.
+declare -A none=() dict=([u]=$'p\037q' [e]='' ['*']='[a-z]' ['@']=x)
+empty=() tail=(a '' '') sparse=([0]=a [3]=$'\037' [10]='')
+exec {fd4}< <(com_snapshot_emit none empty tail sparse dict)
+IFS= read -r -d '' record <&$fd4
+expected=$(declare -p none empty tail sparse dict)
+none=([x]=1) empty=(x) tail=() sparse=(x y) dict=([old]=1)
+com_snapshot_read "$record" none empty tail sparse dict || exit 21
+[[ $(declare -p none empty tail sparse dict) == "$expected" ]] || exit 22
+before=$(declare -p none empty tail sparse dict)
+for ((i=0; i<${#record}; i++)); do
+    com_snapshot_read "${record:0:i}" none empty tail sparse dict && exit 23
+done
+[[ $(declare -p none empty tail sparse dict) == "$before" ]] || exit 24
 # The exact 65536-byte envelope includes names/counts/keys/length fields.
 values=([x]='')
-printf -v 'values[x]' '%065516d' 0
+printf -v 'values[x]' '%065515d' 0
 exec {fd3}< <(com_snapshot_emit values)
 IFS= read -r -d '' boundary <&$fd3
 LC_ALL=C

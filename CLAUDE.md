@@ -153,6 +153,10 @@ Modules call `com_*` and implement `mod_*`; shared CAVA helpers use
 filename prefix without `mod_`. Preserve all lifecycle/event/frame hooks and
 `MOD_<NAME>_*` configuration hooks and renderer precedence.
 
+Names with a leading `_` are reserved for the library; modules and configs do
+not use them for their variables. The snapshot codec refuses `_emit_*` and
+`_read_*` arrays.
+
 Settings use `c_*`, module state `g_<module>_*`, and shared CAVA state
 `g_shared_cava_*`. Private library state/functions use `_com_*`. Declare scratch
 variables `local`; use `_ref`, `_fd` and `_pid` suffixes for namerefs, descriptors
