@@ -216,13 +216,18 @@ bin/nolifebar-help com_          # all library functions, one line each
 bin/nolifebar-help com_NAME      # arguments, options and defaults of one function
 bin/nolifebar-help MODULE        # data for renderers, clicks and settings
 bin/nolifebar-help hooks         # module and config hooks in their order
+bin/nolifebar-help --check       # settings and functions without a description
 ```
 
-Keep the comments current; `make test-09-help` checks that they exist, not that
-they are right. A module header starts on line 2 with Data (state and keys that
-renderers read), Arguments (if any) and Clicks. Every `c_*` in `mod_init*_vars`
-has a comment on its line or above, with the unit. Every public `com_*` function
-has a comment above it; its first sentence says what the function does.
+Run `bin/nolifebar-help --check` after adding or changing a setting or a `com_*`
+function. `make test-09-help` runs it too and compares the Data section with the
+recorded data. Both check that a description exists, not that it is right:
+compare units, values and backends with the code yourself.
+
+A module header starts on line 2 with Data (state and keys that renderers read),
+Arguments (if any) and Clicks. Every `c_*` in `mod_init*_vars` has a comment on
+its line or above, with the unit. Every public `com_*` function has a comment
+above it; its first sentence says what the function does.
 
 ### Locale when parsing command output
 
