@@ -421,7 +421,7 @@ com_dzen2_draw_flags result_var short_names_dict status_dict keys_array [options
 - `-color_on color` - Color when any flag is ON (default: `<WIDGET_ACTIVE>`)
 - `-color_all_off color` - Color when all flags are OFF (default: `<WIDGET_INACTIVE>`)
 - `-color_bg color` - Background color for flags (default: `<WIDGET_FLAG_BG>`)
-- `-color_fg color` - Foreground color for flags (default: `<WIDGET_FLAG_FG>`)
+- `-color_fg color` - Text color of the flags (default: empty; filled flags then use `-color_bg`, empty ones their border color)
 - `-name_size N` - Width of each flag (default: 50)
 - `-y_padding N` - Vertical padding (default: 2)
 - `-fn_main font` - Main font (default: `<FN_MAIN>`)

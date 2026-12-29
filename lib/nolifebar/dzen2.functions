@@ -104,6 +104,36 @@ com_dzen2_draw_stacked_bar() {
     printf -v "$_com_dzen2_draw_stacked_bar_ref_var" '%s' "${_com_dzen2_draw_stacked_bar_res}^ib()"
 }
 
+# One stack of equal bars, the usual spectrum: one pass with a formula per bar.
+# Reads the parsed options of com_dzen2_draw_h_stacked_bars, its only caller,
+# and leaves the result in its fragments: the caller assigns it, so no local here
+# can hide the result variable.
+_com_dzen2_draw_h_single_bars() {
+    local _hsb_width=$_com_dzen2_draw_h_stacked_bars_bar_width _hsb_pad=$((_com_dzen2_draw_h_stacked_bars_bar_padding))
+    local _hsb_height=$_com_dzen2_draw_h_stacked_bars_height _hsb_low=$((_com_dzen2_draw_h_stacked_bars_bottom_margin + 1))
+    local _hsb_text=$_com_dzen2_draw_h_stacked_bars_text _hsb_value _hsb_bar _hsb_x=1 _hsb_skip=0 _hsb_out
+    local _hsb_count=${#_com_dzen2_draw_h_stacked_bars_values[@]}
+    local _hsb_box=$((_hsb_count * _hsb_width + (_hsb_count > 0 ? _hsb_count - 1 : 0) * _hsb_pad + 2))
+    local _hsb_rect="^p(_BOTTOM)^p(-3)^fg(${_com_dzen2_draw_h_stacked_bars_fg_colors[0]})^r(${_hsb_width}x"
+    _hsb_out="^p(_BOTTOM)^p(-3)^ib(1)^fg($_com_dzen2_draw_h_stacked_bars_bg)^r(${_hsb_box}x$_hsb_height+0-$((_hsb_height + _hsb_low - 1)))"
+    [[ -z $_hsb_text ]] ||
+        _hsb_out+="^fg($_com_dzen2_draw_h_stacked_bars_text_fg)^fn($_com_dzen2_draw_h_stacked_bars_text_fn)^p(-$_hsb_box;2)^ba($_hsb_box,_CENTER)$_hsb_text^p(0;-2)"
+    _hsb_out+="^fg($_com_dzen2_draw_h_stacked_bars_border_fg)^ro(${_hsb_box}x$_hsb_height-$_hsb_box+0)^p(-$_hsb_box)"
+    for _hsb_value in "${_com_dzen2_draw_h_stacked_bars_values[@]}"; do
+        _hsb_bar=$((_hsb_value * (_hsb_height - 2) / _com_dzen2_draw_h_stacked_bars_max_value))
+        if ((_hsb_bar <= 0)); then
+            # Empty bars only move the position of the next drawn one.
+            ((_hsb_skip += _hsb_x + _hsb_width))
+        else
+            ((_hsb_skip <= 0)) || _hsb_out+="^p($_hsb_skip)"
+            _hsb_skip=0
+            _hsb_out+="$_hsb_rect$_hsb_bar+$_hsb_x-$((_hsb_bar + _hsb_low)))"
+        fi
+        _hsb_x=$_hsb_pad
+    done
+    _com_dzen2_draw_h_stacked_bars_fragments=("$_hsb_out^p($((_hsb_skip + 4)))^ib()^p()")
+}
+
 com_dzen2_draw_h_stacked_bars() {
     local _com_dzen2_draw_h_stacked_bars_i _com_dzen2_draw_h_stacked_bars_s
     local _com_dzen2_draw_h_stacked_bars_ref_var="$1"
@@ -150,6 +180,13 @@ com_dzen2_draw_h_stacked_bars() {
                 ;;
         esac
     done
+
+    if ((_com_dzen2_draw_h_stacked_bars_stacks == 1)) && [[ -z $_com_dzen2_draw_h_stacked_bars_bar_params ]]; then
+        local _com_dzen2_draw_h_stacked_bars_fragments
+        _com_dzen2_draw_h_single_bars
+        printf -v "$_com_dzen2_draw_h_stacked_bars_ref_var" '%s' "${_com_dzen2_draw_h_stacked_bars_fragments[0]}"
+        return
+    fi
 
     local _com_dzen2_draw_h_stacked_bars_num_values=${#_com_dzen2_draw_h_stacked_bars_values[@]}
     local _com_dzen2_draw_h_stacked_bars_num_bars=$((_com_dzen2_draw_h_stacked_bars_num_values / _com_dzen2_draw_h_stacked_bars_stacks))
@@ -534,6 +571,7 @@ com_util_cpu_get_adaptive_bar_params() {
 
     # Parse named arguments
     while [ $# -gt 0 ]; do
+        (($# > 1)) || _com_dzen2_missing_value "$1"
         case "$1" in
             -pcore_width) _com_util_cpu_get_adaptive_bar_params_pcore_width="$2"; shift 2;;
             -ecore_width) _com_util_cpu_get_adaptive_bar_params_ecore_width="$2"; shift 2;;
