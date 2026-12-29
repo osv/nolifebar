@@ -141,14 +141,17 @@ nolifebar-help network ~/my-bar.rc    # also what your config changes
 nolifebar-help hooks                  # module hooks and their order
 nolifebar-help com_                   # list of the library functions
 nolifebar-help com_dzen2_draw_flags   # options of a library function
-nolifebar-help --check                # every setting and function is described
+nolifebar-help ./mod_clock            # the same for your own module
+nolifebar-help --check ./mod_clock    # every setting of it has a description
+nolifebar-help --check                # the same for all shipped modules and functions
 ```
 
 Without a config nothing is run. With a config the help runs it, its hooks and
 the `mod_init*_vars` of the module, as the panel would, so pass only your own
 config. Only `c_*` settings changed by the config hooks are listed, not what
 `CFG_*` changes in the defaults. A module beside your config is found too, so describe your own settings the same way: a `#` comment on the line of a `c_*`
-setting or above it, and a header which starts on the second line.
+setting or above it, and a header which starts on the second line. Then run
+`nolifebar-help --check ./mod_NAME`: it names every setting without a comment.
 
 ## Naming conventions
 
@@ -221,6 +224,8 @@ mod_loop() {
 
 com_module_run
 ```
+
+Check that its settings are described with `nolifebar-help --check ./mod_clock`.
 
 Add it to your existing bar config:
 

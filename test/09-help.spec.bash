@@ -244,6 +244,16 @@ test_function_list() {
     assert_lacks "$out" $':\n'
 }
 
+test_own_module_by_path() {
+    printf '%s\n' '#!/usr/bin/env bash' '# A clock.' 'mod_init_vars() {' '    c_format=x # Format' '    c_zone=y' '}' > "$TMP_DIR/mod_clock"
+    cd "$TMP_DIR"
+    assert_fails "$HELP" --check ./mod_clock > out
+    assert_file out $'./mod_clock: no comment: c_zone\n'
+    printf 'MOD_CLOCK_init_vars() { c_format=z; }\n' > bar.rc
+    local text; text=$("$HELP" ./mod_clock bar.rc)
+    assert_has "$text" 'A clock.'; assert_has "$text" MOD_CLOCK_init_vars; assert_has "$text" 'c_format="z"'
+}
+
 # --check reads only these forms of definitions.
 test_shipped_definitions_are_plain() {
     assert_fails grep -nE '^[[:space:]]*function[[:space:]]|^[[:space:]]+(com_|mod_init)[a-z0-9_]*[[:space:]]*\(\)|^(com_|mod_init)[a-z0-9_]*[[:space:]]+\(' \

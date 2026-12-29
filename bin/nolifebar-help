@@ -3,6 +3,7 @@
 # Prints comments and defaults from the source. Without CONFIG nothing is run.
 # With CONFIG also shows what it changes: this runs trusted code of the config
 # and the module, as nolifebar-start does, so pass only your own config.
+# MODULE is a name such as mem, or the path of your own module: ./mod_clock.
 # Functions are written "name() {", closed by "}" in the first column.
 
 : "${MODULE_CORE_DIR:=$(realpath "$(dirname "$(realpath "$0")")/../lib/nolifebar")}"
@@ -12,10 +13,11 @@ _help_die() { printf '%s\n' "$*" >&2; exit 1; }
 # The leading comment of a file, without "# ".
 _help_header() { awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$1"; }
 
-# Set the module (beside the config wins, as in the launcher) and sc.functions.
+# Set the module (a path, or beside the config as in the launcher) and sc.functions.
 _help_find_module() {
     _help_file=$MODULE_CORE_DIR/mod_$1 _help_shared=''
     [[ -z ${2-} || ! -f ${2%/*}/mod_$1 ]] || _help_file=${2%/*}/mod_$1
+    [[ $1 != */* ]] || _help_file=$1
     [[ -f $_help_file ]] || _help_die "No module $1"
     ! grep -q 'sc\.functions"' "$_help_file" || _help_shared=$MODULE_CORE_DIR/sc.functions
 }
@@ -88,13 +90,14 @@ _help_module() {
     local _help_config=''
     [[ -z ${2-} ]] || { _help_config=$(realpath "$2") && [[ -f $_help_config ]]; } || _help_die "No config $2"
     _help_find_module "$1" "$_help_config"
+    local _help_name=${1##*/}; _help_name=${_help_name#mod_}
     _help_header "$_help_file"
     [[ -z $_help_shared ]] || { echo; _help_header "$_help_shared"; }
     printf '\nRenderers: %s\n' "$(sed -nE 's/^(mod_draw_[a-z0-9_]+)\(\).*/\1/p' "$_help_file" ${_help_shared:+"$_help_shared"} | sort -u | paste -sd' ')"
-    printf '\nDefaults, override them in MOD_%s_init_vars. mod_init_<backend>_vars run\nafter mod_init_vars and win.\n' "${1^^}"
+    printf '\nDefaults, override them in MOD_%s_init_vars. mod_init_<backend>_vars run\nafter mod_init_vars and win.\n' "${_help_name^^}"
     _help_init_text || exit 1
     [[ -n $_help_config ]] || return 0
-    _help_effective "$1" "$_help_config" # not before "||": it would disable set -e
+    _help_effective "$_help_name" "$_help_config" # not before "||": it would disable set -e
     (($? == 0)) || _help_die "Cannot tell what $_help_config changes"
 }
 # Public functions with the first sentence of their comments.
