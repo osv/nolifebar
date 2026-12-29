@@ -79,11 +79,14 @@ and the log names it in `Missing executables`.
 | --- | --- |
 | Launcher and panel | `bash`, `setsid`, `stdbuf`, lemonbar with Xft |
 | Workspace and keyboard clicks | `xdotool`, `xkb-switch` |
-| Volume and audio spectra | `pactl`, `cava` |
+| Volume | `pactl` |
+| Audio spectra | `cava`; `pactl` for the input spectrum |
 | Network | `ping`, `iwgetid`, `iwevent`; `awk` for the dzen2 chart |
 | Disk | `awk` |
+| CPU | `ps` and `awk` for its popup; `lscpu` to group cores by type on dzen2 |
 | XMonad layout | `xprop`; `xmonadctl` for its clicks |
-| NVIDIA GPU | `nvidia-smi` |
+| NVIDIA GPU | `nvidia-smi`; `sed` for its popup |
+| OpenVPN, off by default | `systemctl`, `journalctl` |
 | Popups | `dzen2`, `xdotool` |
 
 The panel uses Terminus at size 12 and truncates live window titles to 35
