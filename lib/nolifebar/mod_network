@@ -317,14 +317,6 @@ network_get_traffic() {
     for file in "${!counters[@]}"; do g_network_counters[$file]=${counters[$file]}; done
 }
 
-# Seconds since boot in hundredths. Monotonic, counts the time in suspend.
-network_get_uptime() {
-    local -n uptime_ref="$1"
-    local seconds rest
-    read -r seconds rest < "$g_network_uptime_file"
-    uptime_ref=$((10#${seconds/./}))
-}
-
 mod_collect() {
     local rx tx rx_bytes tx_bytes now last='' total_rx=0 total_tx=0
     # One point per measurement of the last minute: time and bytes so far.
@@ -333,7 +325,7 @@ mod_collect() {
     g_network_metric_values+=([ping]='--' [wifi_ssid]='-' [rx]=0 [tx]=0 [rx_60]=0 [tx_60]=0)
 
     while true; do
-        network_get_uptime now
+        com_util_get_uptime now "$g_network_uptime_file"
         # The first pass only takes the base: there is no interval yet.
         if [[ -z $last ]]; then
             network_get_traffic rx_bytes tx_bytes

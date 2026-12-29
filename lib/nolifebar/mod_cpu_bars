@@ -32,12 +32,16 @@ mod_init_vars() {
 
 g_cpu_bars_show_total_only=0
 g_cpu_bars_bar_params=""  # Cached adaptive bar parameters
+g_cpu_bars_graphics=0     # The backend draws bars
 declare -A g_cpu_bars_usage=()  # Snapshot: total/cores "nice,user,system,virt" in 0.1%, *_perc, bar_params
 g_cpu_bars_draw_args=()         # Renderer arguments built from the last snapshot
 
 mod_draw_default() {
     printf 'CPU %3s%%\n' "${3:---}"
 }
+
+# Every dzen2 renderer, also one from a config, gets the bars as $1 and $2.
+mod_init_dzen2_draw() { g_cpu_bars_graphics=1; }
 
 mod_draw_dzen2() {
     local total_stats_dzen="$1"
@@ -135,14 +139,13 @@ declare -a g_cpu_bars_previous_stats
 declare -a g_cpu_bars_current_stats
 
 cpu_bars_get_cpu_stats() {
-    local line
+    local line lines
     local -n cpu_stats_ref=$1
     cpu_stats_ref=()
-    while read -r line; do
-        if [[ $line =~ ^cpu ]]; then
-            cpu_stats_ref+=("$line")
-        fi
-    done < /proc/stat
+    mapfile -t lines < /proc/stat
+    for line in "${lines[@]}"; do
+        [[ $line != cpu* ]] || cpu_stats_ref+=("$line")
+    done
 }
 
 # Calculate CPU usage between the two samples into g_cpu_bars_usage
@@ -156,61 +159,23 @@ cpu_bars_calculate_usage() {
     local total_system_perc=0
     local total_virt_perc=0
 
+    local IFS=' ' j
+    local -a current previous delta
     for i in "${!g_cpu_bars_previous_stats[@]}"; do
-        local -a previous
-        com_util_str_split_fields previous "${g_cpu_bars_previous_stats[i]}"
-        local -a current
-        com_util_str_split_fields current "${g_cpu_bars_current_stats[i]}"
-        local cpu_identifier="${current[0]}"
-
-        local prev_user="${previous[1]}"
-        local prev_nice="${previous[2]}"
-        local prev_system="${previous[3]}"
-        local prev_idle="${previous[4]}"
-        local prev_iowait="${previous[5]}"
-        local prev_irq="${previous[6]}"
-        local prev_softirq="${previous[7]}"
-        local prev_steal="${previous[8]:-0}" # Might be optional for some kernel
-        local prev_guest="${previous[9]:-0}"
-        local prev_guest_nice="${previous[10]:-0}"
-
-        local cur_user="${current[1]}"
-        local cur_nice="${current[2]}"
-        local cur_system="${current[3]}"
-        local cur_idle="${current[4]}"
-        local cur_iowait="${current[5]}"
-        local cur_irq="${current[6]}"
-        local cur_softirq="${current[7]}"
-        local cur_steal="${current[8]:-0}"
-        local cur_guest="${current[9]:-0}"
-        local cur_guest_nice="${current[10]:-0}"
-
-        local user_delta=$((cur_user - prev_user))
-        local nice_delta=$((cur_nice - prev_nice))
-        local system_delta=$((cur_system - prev_system))
-        local idle_delta=$((cur_idle - prev_idle))
-        local iowait_delta=$((cur_iowait - prev_iowait))
-        local irq_delta=$((cur_irq - prev_irq))
-        local softirq_delta=$((cur_softirq - prev_softirq))
-        local steal_delta=$((cur_steal - prev_steal))
-        local guest_delta=$((cur_guest - prev_guest))
-        local guest_nice_delta=$((cur_guest_nice - prev_guest_nice))
+        # cpuN user nice system idle iowait irq softirq steal guest guest_nice.
+        # No glob characters there; a missing column counts as 0.
+        current=(${g_cpu_bars_current_stats[i]})
+        previous=(${g_cpu_bars_previous_stats[i]})
+        for ((j = 1; j <= 10; j++)); do delta[j]=$((current[j] - previous[j])); done
 
         # The kernel counts guest time in user and nice too.
-        ((user_delta > guest_delta)) && user_delta=$((user_delta - guest_delta)) || user_delta=0
-        ((nice_delta > guest_nice_delta)) && nice_delta=$((nice_delta - guest_nice_delta)) || nice_delta=0
-
-        local idle_alltime_delta=$((idle_delta + iowait_delta));
-        local system_alltime_delta=$((system_delta + irq_delta + softirq_delta));
-        local virt_alltime_delta=$((guest_delta + guest_nice_delta));
-
-        local total_delta=$((user_delta + nice_delta +
-                            system_alltime_delta + idle_alltime_delta +
-                            steal_delta + virt_alltime_delta))
-
-        if ((total_delta == 0)); then
-            total_delta=1
-        fi
+        local user_delta=$((delta[1] > delta[9] ? delta[1] - delta[9] : 0))
+        local nice_delta=$((delta[2] > delta[10] ? delta[2] - delta[10] : 0))
+        local system_alltime_delta=$((delta[3] + delta[6] + delta[7]))
+        local virt_alltime_delta=$((delta[9] + delta[10]))
+        local total_delta=$((user_delta + nice_delta + system_alltime_delta +
+                            delta[4] + delta[5] + delta[8] + virt_alltime_delta))
+        ((total_delta)) || total_delta=1
 
         local user_usage=$((1000 * user_delta / total_delta)) # Normal
         local nice_usage=$((1000 * nice_delta / total_delta)) # Low
@@ -219,7 +184,7 @@ cpu_bars_calculate_usage() {
 
         local stats="${nice_usage},$user_usage,$system_usage,$virt_usage"
 
-        if [[ "$cpu_identifier" == "cpu" ]]; then
+        if [[ "${current[0]}" == cpu ]]; then
             result_total="${stats}"
             total_cpu_perc=$(((nice_usage + user_usage + system_usage + virt_usage) / 10))
             total_nice_perc=$((nice_usage / 10))
@@ -245,7 +210,7 @@ cpu_bars_calculate_usage() {
 # Build renderer arguments once per snapshot; clicks redraw them unchanged.
 cpu_bars_build_draw_args() {
     local total_stats_dzen="" cores_stats_dzen=""
-    if [[ "$CFG_BACKEND" == dzen2 ]]; then
+    if ((g_cpu_bars_graphics)); then
         com_dzen2_draw_h_stacked_bars total_stats_dzen \
             "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
             -bar_width 5 \
@@ -279,8 +244,8 @@ cpu_bars_redraw() {
 }
 
 mod_collect() {
-    # Initialize adaptive bar parameters once at startup
-    if [[ "$CFG_BACKEND" == dzen2 ]] && ((c_adaptive_bars)); then
+    # Once at startup, after all init hooks: a config may change these settings.
+    if ((g_cpu_bars_graphics && c_adaptive_bars)); then
         com_util_cpu_get_adaptive_bar_params g_cpu_bars_bar_params \
             -pcore_width "$c_pcore_width" \
             -ecore_width "$c_ecore_width" \

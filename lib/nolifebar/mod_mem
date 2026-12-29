@@ -8,6 +8,8 @@ com_log_info "Executing Memory Plugin"
 
 # Declare the associative array memstat
 declare -A g_mem_stats
+g_mem_meminfo_file=/proc/meminfo
+g_mem_arcstats_file=/proc/spl/kstat/zfs/arcstats
 
 mod_init_vars() {
     c_interval=2
@@ -120,7 +122,7 @@ mem_popup_render() {
     local mib_mem_buff_cache=$((mem_buff_cache / 1024))
     local buffers_display
     if ((mem_buffers < 1024)); then
-        buffers_display="${mem_buffers}KiB"
+        printf -v buffers_display '%15sKiB' "$mem_buffers" # as wide as in meminfo
     else
         local buffers_mib_tenths=$(((mem_buffers * 10 + 512) / 1024))
         buffers_display="$((buffers_mib_tenths / 10)).$((buffers_mib_tenths % 10))MiB"
@@ -191,7 +193,7 @@ EOS
 mod_on_action() { [[ $1 != 2 ]] || { mem_show_popup </dev/null >&2 & }; }
 
 mod_collect() {
-    local line key type value
+    local key value line lines
     while true; do
         # Initialize g_mem_stats associative array
         g_mem_stats=(
@@ -210,48 +212,30 @@ mod_collect() {
             [zfs_arc_c_min]=0
         )
 
-        while IFS= read -r line; do
-            if [[ "$line" == MemTotal:* ]]; then
-                g_mem_stats[mem_total]=${line#MemTotal: }
-                g_mem_stats[mem_total]=${g_mem_stats[mem_total]% kB}
-            elif [[ "$line" == MemFree:* ]]; then
-                g_mem_stats[mem_free]=${line#MemFree: }
-                g_mem_stats[mem_free]=${g_mem_stats[mem_free]% kB}
-            elif [[ "$line" == MemAvailable:* ]]; then
-                g_mem_stats[mem_available]=${line#MemAvailable: }
-                g_mem_stats[mem_available]=${g_mem_stats[mem_available]% kB}
-            elif [[ "$line" == Buffers:* ]]; then
-                g_mem_stats[mem_buffers]=${line#Buffers: }
-                g_mem_stats[mem_buffers]=${g_mem_stats[mem_buffers]% kB}
-            elif [[ "$line" == Cached:* ]]; then
-                g_mem_stats[mem_cached_raw]=${line#Cached: }
-                g_mem_stats[mem_cached_raw]=${g_mem_stats[mem_cached_raw]% kB}
-            elif [[ "$line" == Shmem:* ]]; then
-                g_mem_stats[mem_shared]=${line#Shmem: }
-                g_mem_stats[mem_shared]=${g_mem_stats[mem_shared]% kB}
-            elif [[ "$line" == SReclaimable:* ]]; then
-                g_mem_stats[mem_sreclaimable]=${line#SReclaimable: }
-                g_mem_stats[mem_sreclaimable]=${g_mem_stats[mem_sreclaimable]% kB}
-            elif [[ "$line" == SwapTotal:* ]]; then
-                g_mem_stats[mem_swap_total]=${line#SwapTotal: }
-                g_mem_stats[mem_swap_total]=${g_mem_stats[mem_swap_total]% kB}
-            elif [[ "$line" == SwapCached:* ]]; then
-                g_mem_stats[mem_swap_cache]=${line#SwapCached: }
-                g_mem_stats[mem_swap_cache]=${g_mem_stats[mem_swap_cache]% kB}
-            elif [[ "$line" == SwapFree:* ]]; then
-                g_mem_stats[mem_swap_free]=${line#SwapFree: }
-                g_mem_stats[mem_swap_free]=${g_mem_stats[mem_swap_free]% kB}
-            fi
-        done < /proc/meminfo
+        while IFS=': ' read -r key value _; do
+            case $key in
+                MemTotal) g_mem_stats[mem_total]=$value ;;
+                MemFree) g_mem_stats[mem_free]=$value ;;
+                MemAvailable) g_mem_stats[mem_available]=$value ;;
+                Buffers) g_mem_stats[mem_buffers]=$value ;;
+                Cached) g_mem_stats[mem_cached_raw]=$value ;;
+                Shmem) g_mem_stats[mem_shared]=$value ;;
+                SReclaimable) g_mem_stats[mem_sreclaimable]=$value ;;
+                SwapTotal) g_mem_stats[mem_swap_total]=$value ;;
+                SwapCached) g_mem_stats[mem_swap_cache]=$value ;;
+                SwapFree) g_mem_stats[mem_swap_free]=$value ;;
+            esac
+        done < "$g_mem_meminfo_file"
 
-        if [[ -e "/proc/spl/kstat/zfs/arcstats" ]]; then
-            while read -r key type value; do
-                if [ "$key" = "size" ]; then
-                    g_mem_stats[zfs_arc_size]=$((value / 1024))
-                elif [ "$key" = "c_min" ]; then
-                    g_mem_stats[zfs_arc_c_min]=$((value / 1024))
-                fi
-            done < /proc/spl/kstat/zfs/arcstats
+        if [[ -e $g_mem_arcstats_file ]]; then
+            # "name type value", in bytes. Read at once: the file is long.
+            mapfile -t lines < "$g_mem_arcstats_file"
+            for line in "${lines[@]}"; do
+                case ${line%% *} in
+                    size) g_mem_stats[zfs_arc_size]=$((${line##* } / 1024)) ;;
+                    c_min) g_mem_stats[zfs_arc_c_min]=$((${line##* } / 1024)) ;;
+                esac
+            done
         fi
 
         if mem_calculate_stats; then

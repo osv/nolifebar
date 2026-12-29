@@ -472,6 +472,69 @@ SCRIPT
     [[ $output == *$'290 480 330 280 430 43 150\n1000\n480 430 480 48 0\n' ]]
 }
 
+test_mem_collector_parses_meminfo_and_arcstats() {
+    printf '%-16s%8s kB\n' MemTotal: 1000 MemFree: 200 MemAvailable: 400 Buffers: 30 \
+        Cached: 300 SwapCached: 40 'Active(anon):' 9 SwapTotal: 500 SwapFree: 350 \
+        Shmem: 50 SReclaimable: 40 > "$TMP_DIR/meminfo"
+    printf '%-32s%-5s%s\n' name type data hits 4 7 c_min 4 102400 c 4 9 size 4 153600 > "$TMP_DIR/arcstats"
+    run_module mem <<'SCRIPT'
+g_mem_meminfo_file=$TMP_DIR/meminfo g_mem_arcstats_file=$TMP_DIR/arcstats
+mod_init_vars
+IFS=,
+com_snapshot_emit() {
+    local key
+    for key in mem_total mem_free mem_available mem_buffers mem_cached_raw mem_shared \
+               mem_sreclaimable mem_swap_total mem_swap_cache mem_swap_free zfs_arc_c_min zfs_arc_size; do
+        printf '%s;' "${g_mem_stats[$key]}"
+    done
+}
+com_event_collect_wait() { exit 0; }
+mod_collect
+SCRIPT
+    assert_eq "$output" '1000;200;400;30;300;50;40;500;40;350;100;150;'
+}
+
+# A config may change IFS.
+test_uptime_is_in_hundredths() {
+    printf '1234.05 99.00\n' > "$TMP_DIR/uptime"
+    run_module disk_io <<'SCRIPT'
+IFS=,
+com_util_get_uptime now "$TMP_DIR/uptime"
+printf '%s\n' "$now"
+com_util_get_uptime now
+((now > 0)) || exit 11
+SCRIPT
+    assert_eq "$output" $'123405\n'
+}
+
+test_mem_popup_keeps_small_buffers_aligned() {
+    run_module mem <<'SCRIPT'
+com_dzen2_popup() { mem_popup_render 432; }
+com_dzen2_draw_stacked_bar() { :; }
+mod_init_vars
+g_mem_stats=([mem_buffers]=512 [mem_total]=1000)
+mem_show_popup
+SCRIPT
+    assert_has "$output" 'Buffers :             512KiB'
+}
+
+test_cpu_bar_settings_from_init_hooks() {
+    export CFG_BACKEND=dzen2 CFG_HEIGHT=24 MOD_NAME=MOD_CPU_BARS
+    cat > "$RESOURCE_FILE" <<'CONFIG'
+MOD_CPU_BARS_init_dzen2_draw() {
+    c_pcore_width=9
+    com_util_cpu_get_adaptive_bar_params() { printf -v "$1" %s "$3"; }
+}
+CONFIG
+    printf '%s\n' 'com_event_run() { com_snapshot_emit() { printf "[%s]" "${g_cpu_bars_usage[bar_params]}"; exit 0; }
+com_event_collect_wait() { :; }; mod_collect; }' com_module_run > "$TMP_DIR/run.bash"
+    run_module cpu_bars < "$TMP_DIR/run.bash"
+    assert_eq "$output" '[9]'
+    printf '%s\n' 'MOD_CPU_BARS_init_draw() { c_adaptive_bars=0; }' >> "$RESOURCE_FILE"
+    run_module cpu_bars < "$TMP_DIR/run.bash"
+    assert_eq "$output" '[]'
+}
+
 test_config_override_names() {
     export RESOURCE_FILE=$CORE/cfg-top-bar.rc
     run_module network <<'SCRIPT'
@@ -726,6 +789,7 @@ test_cpu_collector_emits_data_without_markup() {
     run_module cpu_bars <<'SCRIPT'
 mod_init_vars
 c_adaptive_bars=0
+mod_init_dzen2_draw
 mod_collect_once() {
     local samples=0
     cpu_bars_get_cpu_stats() {

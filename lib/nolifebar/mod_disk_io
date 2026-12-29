@@ -139,16 +139,8 @@ disk_io_toggle_short_metric() {
 
 trap disk_io_toggle_short_metric SIGUSR1 SIGUSR2
 
-# Seconds since boot in hundredths. Monotonic, counts the time in suspend.
-disk_io_get_uptime() {
-    local -n uptime_ref="$1"
-    local seconds rest
-    IFS=' ' read -r seconds rest < "$g_disk_io_uptime_file"
-    uptime_ref=$((10#${seconds/./}))
-}
-
 mod_collect() {
-    local line now last='' found
+    local name now last='' found
     local prev_read=0
     local prev_write=0
     local prev_ops_read=0
@@ -157,25 +149,18 @@ mod_collect() {
     while true; do
         local curr_ops_read curr_read curr_ops_write curr_write
         found=0
-        # Read /proc/diskstats line-by-line
-        while IFS= read -r line; do
-            local fields
-            com_util_str_split_fields fields "$line"
+        # major minor name reads merged sectors ms writes merged sectors ...
+        while IFS=' ' read -r _ _ name curr_ops_read _ curr_read _ curr_ops_write _ curr_write _; do
             # No disk at start: take the first one which appears.
-            if [[ -z $c_device && ${fields[2]} =~ ^(sd[a-z]|nvme[0-9]+n[0-9]+)$ ]]; then
-                c_device=${fields[2]}
+            if [[ -z $c_device && $name =~ ^(sd[a-z]|nvme[0-9]+n[0-9]+)$ ]]; then
+                c_device=$name
             fi
-            # Check if this line corresponds to our device (third field)
-            if [ "${fields[2]}" = "$c_device" ]; then
-                curr_ops_read="${fields[3]}"
-                curr_read="${fields[5]}"
-                curr_ops_write="${fields[7]}"
-                curr_write="${fields[9]}"
+            if [[ $name == "$c_device" ]]; then
                 found=1
                 break
             fi
         done < "$g_disk_io_stats_file"
-        disk_io_get_uptime now
+        com_util_get_uptime now "$g_disk_io_uptime_file"
 
         if ((!found)); then
             # No device: publish no values and take a new base when it is back.
