@@ -91,10 +91,15 @@ void print_workspaces(xcb_ewmh_connection_t *ewmh, xcb_window_t root) {
                     }
                 }
 
+                // A newline in a name would break the line protocol.
+                for (uint32_t i = 0; i < names.strings_len; i++) {
+                    if (names.strings[i] && (unsigned char)names.strings[i] < ' ') names.strings[i] = ' ';
+                }
+
                 // Print the desktop names, window counts, and urgency status
                 char *name = names.strings;
-                for (unsigned int i = 0, ws_index = 0; i < names.strings_len; i++) {
-                    if (name[i] == '\0') {
+                for (unsigned int i = 0, ws_index = 0; i < names.strings_len && ws_index < num_desktops; i++) {
+                    if (names.strings[i] == '\0') {
                         // Update current_size after each snprintf to track remaining space
                         current_output_size +=
                             snprintf(current_output + current_output_size, sizeof(current_output) - current_output_size,
@@ -114,7 +119,6 @@ void print_workspaces(xcb_ewmh_connection_t *ewmh, xcb_window_t root) {
                         }
                         name += strlen(name) + 1;
                         ws_index++;
-                        if (ws_index + 1> num_desktops) break;
                     }
                 }
             }
