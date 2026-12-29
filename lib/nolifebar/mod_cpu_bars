@@ -35,6 +35,10 @@ g_cpu_bars_bar_params=""  # Cached adaptive bar parameters
 declare -A g_cpu_bars_usage=()  # Snapshot: total/cores "nice,user,system,virt" in 0.1%, *_perc, bar_params
 g_cpu_bars_draw_args=()         # Renderer arguments built from the last snapshot
 
+mod_draw_default() {
+    printf 'CPU %3s%%\n' "${3:---}"
+}
+
 mod_draw_dzen2() {
     local total_stats_dzen="$1"
     local cores_stats_dzen="$2"
@@ -65,6 +69,17 @@ mod_draw_dzen2() {
     fi
     # 1 - left click toggle show total cpu only
     printf "^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$txt"
+}
+
+mod_init_lemonbar_vars() { c_cpu_threshold=90; } # Show usage in red from this %
+
+mod_draw_lemonbar() {
+    local value=${3:-} alert=OFF
+    if [[ -z $value ]]; then printf '\n'; return; fi
+    ((value < c_cpu_threshold)) || alert=ON
+    printf '%s' "%{A3:kill -USR2 $$:}%{F<WIDGET_INACTIVE>}cpu "
+    com_lemonbar_metric "$value" "$alert" 2 %
+    printf '%s\n' '%{A}'
 }
 
 cpu_bars_toggle_cpu_view() {
@@ -234,27 +249,16 @@ cpu_bars_build_draw_args() {
             -stacks 4 \
             -values "${g_cpu_bars_usage[total]}"
 
-        if ((c_adaptive_bars)); then
-            # Use cached adaptive bar parameters
-            com_dzen2_draw_h_stacked_bars cores_stats_dzen \
-                "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
-                -text "CPU ${g_cpu_bars_usage[total_perc]}%" \
-                "${c_additional_core_params[@]}" \
-                -max_value 1000 \
-                -stacks 4 \
-                -values "${g_cpu_bars_usage[cores]}" \
-                -bar_params "${g_cpu_bars_usage[bar_params]}"
-        else
-            # Use uniform bar width and padding
-            com_dzen2_draw_h_stacked_bars cores_stats_dzen \
-                "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
-                -bar_width 3 \
-                -text "CPU ${g_cpu_bars_usage[total_perc]}%" \
-                "${c_additional_core_params[@]}" \
-                -max_value 1000 \
-                -stacks 4 \
-                -values "${g_cpu_bars_usage[cores]}"
-        fi
+        # -bar_params is empty without adaptive bars: all of them get -bar_width.
+        com_dzen2_draw_h_stacked_bars cores_stats_dzen \
+            "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
+            -bar_width 3 \
+            -text "CPU ${g_cpu_bars_usage[total_perc]}%" \
+            "${c_additional_core_params[@]}" \
+            -max_value 1000 \
+            -stacks 4 \
+            -values "${g_cpu_bars_usage[cores]}" \
+            -bar_params "${g_cpu_bars_usage[bar_params]}"
     fi
 
     g_cpu_bars_draw_args=(

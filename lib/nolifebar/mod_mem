@@ -19,6 +19,78 @@ mod_draw_default() {
     printf "%d%%\n" "${g_mem_stats[used_percentage]}"
 }
 
+# Memory and swap bars, one above the other.
+mod_draw_dzen2() {
+    local used_percentage="${g_mem_stats[used_percentage]}"
+    local mem_total="${g_mem_stats[mem_total]}"
+    local mem_buffers="${g_mem_stats[mem_buffers]}"
+    local mem_cached="${g_mem_stats[mem_cached]}"
+    local mem_shared="${g_mem_stats[mem_shared]}"
+    local mem_used_other="${g_mem_stats[mem_used_other]}"
+    local mem_swap_total="${g_mem_stats[mem_swap_total]}"
+    local mem_used_swap="${g_mem_stats[mem_used_swap]}"
+    local zfs_arc_size="${g_mem_stats[zfs_arc_size]}"
+
+    local bar_size=104
+    local mem_bar swap_bar
+    com_dzen2_draw_stacked_bar mem_bar \
+        -width "$bar_size" \
+        -height 7 \
+        -draw_outline \
+        -fg_colors '<POPUP_BAR1>,<POPUP_BAR2>,<POPUP_BAR3>,<POPUP_BAR4>,<POPUP_BAR5>' \
+        -values "${zfs_arc_size},${mem_used_other},${mem_shared},${mem_buffers},${mem_cached}" \
+        -bg "<WIDGET_BORDER>" \
+        -padding 1 \
+        -max_value "${mem_total}"
+
+    com_dzen2_draw_stacked_bar swap_bar \
+        -width "$bar_size" \
+        -height 7 \
+        -draw_outline \
+        -values "${mem_used_swap}" \
+        -bg "<WIDGET_BORDER>" \
+        -padding 1 \
+        -max_value $((mem_swap_total == 0 ? 100 : mem_swap_total))
+
+    local swap_percentage="--"
+    if ((mem_swap_total > 0)); then
+        swap_percentage=$((100 * mem_used_swap / mem_swap_total))
+    fi
+
+    local fmt
+    printf -v fmt "^p(_TOP)^p(;2)^fn(<FN_2_ROWS>)^fg(<WIDGET_INACTIVE>)^ba(70,_LEFT)Mem  %3d%%" "$used_percentage"
+    local out="$fmt"
+    out+="^ib(1)^fg(<WIDGET_BORDER>)^r(1x7-12+1)^r(10x1-0+2)^p(2;-3)${mem_bar}^ib(1)"
+    out+="^p(-175;14)^fg(<WIDGET_INACTIVE>)^ba(70,_LEFT)"
+    printf -v fmt "Swap %3s%%" "$swap_percentage"
+    out+="$fmt"
+    out+="^fg(<WIDGET_BORDER>)^r(1x7-12+4)^r(10x1-0+4)^p(2;-3)${swap_bar}"
+    printf "^ca(3, kill -SIGUSR2 $$)%s^ca()^p()^ib()^fn(<FN_MAIN>)\n" "$out"
+}
+
+mod_init_lemonbar_vars() {
+    c_mem_threshold=90            # Show memory usage in red from this %
+    c_swap_threshold=90
+}
+
+mod_draw_lemonbar() {
+    local used=${g_mem_stats[used_percentage]} alert=OFF
+    local swap=${g_mem_stats[mem_used_swap]} total=${g_mem_stats[mem_swap_total]}
+    local -i percent
+    if [[ -z $used ]]; then printf '\n'; return; fi
+    ((used < c_mem_threshold)) || alert=ON
+    printf '%s' "%{A3:kill -USR2 $$:}%{F<WIDGET_INACTIVE>}mem "
+    com_lemonbar_metric "$used" "$alert" 2 %
+    if ((swap > 0 && total > 0)); then
+        percent='100 * swap / total'
+        alert=OFF
+        ((percent < c_swap_threshold)) || alert=ON
+        printf '%s' '   %{F<WIDGET_INACTIVE>}swap '
+        com_lemonbar_metric "$percent" "$alert" 2 %
+    fi
+    printf '%s\n' '%{A}'
+}
+
 mem_show_popup() {
     local width=$((c_popup_line_height * 18))
     local rows=12

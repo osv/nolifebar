@@ -17,26 +17,18 @@ mod_init_vars() {
 
 # Render one cached title. Font selection runs once in the collector pipeline.
 mod_draw_default() { printf '%s\n' "$1"; }
-mod_draw_dzen2() { printf '%s\n' "$1"; }
 
 xtitle_truncate_text() {
-    local line
+    local text
     local ellipsis="$1"
     local max_length="$2"
 
-    while IFS= read -r line; do
-        local text="$line"
-        local text_length="${#text}"
-
-        if [ "$text_length" -le "$max_length" ]; then
-            [[ $CFG_BACKEND != dzen2 ]] || text=${text//^/^^}
-            printf "%s\n" "$text"
-        else
-            local truncated_text="${text:0:$((max_length-1))}"
-            text=${truncated_text}${ellipsis}
-            [[ $CFG_BACKEND != dzen2 ]] || text=${text//^/^^}
-            printf "%s\n" "$text"
+    while IFS= read -r text; do
+        if [ "${#text}" -gt "$max_length" ]; then
+            text=${text:0:$((max_length-1))}${ellipsis}
         fi
+        com_util_escape_markup text
+        printf "%s\n" "$text"
     done
 }
 

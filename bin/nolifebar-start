@@ -34,6 +34,7 @@ source "$MODULE_CORE_DIR/functions"
 
 # Load the resource file
 source "$RESOURCE_FILE"
+com_backend_load
 
 if ! declare -F MAIN_format_template > /dev/null; then
     echo "Function MAIN_format_template is not declared"

@@ -61,6 +61,7 @@ test_bytes_to_gigabytes_rounded() {
 
 # A breaking rename: the libraries expose only the new API, with no aliases.
 test_public_api() (
+    CFG_BACKEND=dzen2 com_backend_load
     source "$MODULE_CORE_DIR/sc.functions"
     local pair old_name new_name
     local -a renamed=(
@@ -123,6 +124,7 @@ test_public_api() (
 
 # Use caller names that used to collide with helper locals and loop indices.
 test_helper_scope() (
+    CFG_BACKEND=dzen2 com_backend_load
     local i=sentinel key=sentinel dep=sentinel offset=sentinel w=sentinel p=sentinel
     local width=sentinel height=sentinel value=sentinel suffix=sentinel prefix=sentinel
     local -a values=(1 2) colors=(red blue) fields=()
@@ -156,6 +158,68 @@ test_helper_scope() (
     [[ $i == sentinel && $key == sentinel && $dep == sentinel && $offset == sentinel &&
        $w == sentinel && $p == sentinel && $suffix == sentinel && $prefix == sentinel ]] || exit 1
 )
+
+# Only the file of the selected backend is loaded.
+test_backend_load() {
+    local backend expected loaded name
+    for backend in plain dzen2 lemonbar; do
+        expected=$([[ $backend == plain ]] || echo "$backend")
+        loaded=$(
+            CFG_BACKEND=$backend
+            com_backend_load || exit 1
+            for name in dzen2:com_dzen2_draw_flags lemonbar:com_lemonbar_metric; do
+                if declare -F "${name#*:}" >/dev/null; then echo "${name%%:*}"; fi
+            done
+        )
+        assert_eq "$loaded" "$expected"
+    done
+}
+
+test_dzen2_defaults_keep_config_values() (
+    CFG_BACKEND=dzen2 CFG_HEIGHT=40
+    CFG_DEFAULT_CENTERED_BARS_PARAMS=()
+    com_backend_load
+    assert_eq "${CFG_DEFAULT_STACK_BAR_PARAMS[*]}" '-bg <WIDGET_BG> -bottom_margin 2 -height 36'
+    assert_eq "${#CFG_DEFAULT_CENTERED_BARS_PARAMS[@]}" 0
+    assert_eq "${#CFG_DEFAULT_STACK_COLORS[@]}" 4
+)
+
+test_escape_markup() {
+    local backend text
+    local -A expected=([plain]='a^%{b' [dzen2]='a^^%{b' [lemonbar]='a^% {b')
+    for backend in "${!expected[@]}"; do
+        text=$(CFG_BACKEND=$backend; com_backend_load; text='a^%{b'; com_util_escape_markup text; printf %s "$text")
+        assert_eq "$text" "${expected[$backend]}"
+    done
+}
+
+test_cava_frame_text() {
+    source "$MODULE_CORE_DIR/sc.functions"
+    local c_height=7 result
+    unset c_bar_chars
+    shared_cava_frame_text result '0,1,2,3,4,5,6,7,8'
+    assert_eq "$result" '▁▂▃▄▅▆▇██'
+    shared_cava_frame_text result ',3,,bad,-1,2+3,7,'
+    assert_eq "$result" '▁▄▁▁▁▁█▁'
+    shared_cava_frame_text result '000,00003,18446744073709551616'
+    assert_eq "$result" '▁▄█'
+
+    c_height=28
+    local -a c_bar_chars=()
+    shared_cava_frame_text result '0,1,2,08,09,010,25,26,28,99'
+    assert_eq "$result" '▁▁▂▃▃▄▇███'
+    c_bar_chars=(. + '#')
+    shared_cava_frame_text result '0,6,7,14,20,21,28,29'
+    assert_eq "$result" '..+++###'
+
+    for c_height in 0 -1 ''; do
+        shared_cava_frame_text result '0,1'
+        assert_eq "$result" '.#'
+    done
+    unset c_height
+    shared_cava_frame_text result '0,1'
+    assert_eq "$result" '.#'
+}
 
 test_lifecycle_and_renderer_precedence() (
     MOD_NAME=MOD_TEST
@@ -209,6 +273,9 @@ test_lifecycle_and_renderer_precedence() (
         esac
         unset -f "$expected"
     done
+    shared_cava_select_renderer
+    assert_eq "$_com_module_draw_fn" shared_cava_draw_frame_text
+    assert_eq "$g_shared_cava_frame_mode" 1
 )
 
 

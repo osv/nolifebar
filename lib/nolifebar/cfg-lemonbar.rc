@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Text panel for lemonbar-xft. The modules draw themselves; override settings
+# with MOD_<NAME>_init_vars and drawing with MOD_<NAME>_draw_lemonbar.
+
+CFG_MODULES=(disk_io pulse xkbd xworkspaces xmonad xtitle mem time network
+             cpu_bars cava_out cava_in nvidia battery)
+CFG_BACKEND=lemonbar
+CFG_HEIGHT=30
+CFG_POPUP_LINE_HEIGHT=22
+CFG_DZEN2_POPUP_CMD=(dzen2 -b "1,#777" -pad "5,5")
+CFG_STATUS_BAR_CMD=(com_lemonbar_start)
+CFG_REPLACE_TXT=$THEME_CATPPUCCIN_MACCHIATO
+
+MOD_XTITLE_init_vars() { c_max_length=35; }
+
+# <LB_*> insert lemonbar markup; %{...} cannot be written here directly.
+MAIN_format_template() {
+    printf '%s%s%s%s\n' \
+        '{out_xworkspaces}  {out_xmonad}   {out_xtitle}' \
+        '<LB_RIGHT>{out_network}   {out_cpu_bars}   {out_mem}{out_nvidia}   {out_disk_io}' \
+        '   {out_pulse}  <LB_OUT>{out_cava_out}  <LB_IN>{out_cava_in}<LB_FG>' \
+        '{out_battery}   {out_xkbd}   {out_time} '
+}

@@ -4,6 +4,7 @@
 #
 # VISUAL_MODE     record | replay
 # VISUAL_CONFIG   config under test
+# VISUAL_BACKEND  replay: program name for backend-specific samples
 # VISUAL_MODULES  optional module list replacing CFG_MODULES
 # VISUAL_DATA     replay: data directories, first match wins; empty = no samples
 # VISUAL_OUT      record: directory for new samples
@@ -79,6 +80,10 @@ visual_replay() {
     local dir
     visual_file=''
     for dir in $VISUAL_DATA; do
+        if [[ -f $dir/$visual_module.$VISUAL_BACKEND.bash ]]; then
+            visual_file=$dir/$visual_module.$VISUAL_BACKEND.bash
+            break
+        fi
         if [[ -f $dir/$visual_module.bash ]]; then visual_file=$dir/$visual_module.bash; break; fi
     done
     if [[ -n $VISUAL_DATA && -z $visual_file ]]; then

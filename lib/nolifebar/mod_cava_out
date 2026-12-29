@@ -23,13 +23,6 @@ mod_init_vars() {
     c_fn_create_file="cava_out_default_create_config"
 }
 
-mod_init_dzen2_vars() {
-    c_bars=30
-    c_padding=1
-    c_height=$((CFG_HEIGHT - 2 * c_padding))
-    c_additional_bar_params=(-fg_colors "<BAR4>")
-}
-
 cava_out_default_create_config() {
     local config="$1"
     cat << EOF > "$config"

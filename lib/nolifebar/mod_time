@@ -31,6 +31,13 @@ mod_draw_dzen2() {
     printf "^fn(<FN_MAIN>)^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)${time_format}^ca()^ca()\n" -1
 }
 
+mod_draw_lemonbar() {
+    local clock
+    if [[ -z ${1:-} ]]; then printf '\n'; return; fi
+    printf -v clock "$1" -1
+    printf '%s\n' "%{A1:kill -USR1 $$:}%{A3:kill -USR2 $$:}$clock%{A}%{A}"
+}
+
 mod_draw_default() {
     local time_format="$1"
     printf "${time_format}\n" -1

@@ -95,7 +95,8 @@ start_shell() {
     pid=$reply
 }
 start_module() {
-    { module_definitions "$1"; cat; } > "$TMP_DIR/module.bash"
+    # com_module_run, removed by module_definitions, loads the backend first.
+    { module_definitions "$1"; printf 'com_backend_load\n'; cat; } > "$TMP_DIR/module.bash"
     start_shell < "$TMP_DIR/module.bash"
 }
 run_module() {

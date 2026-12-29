@@ -103,6 +103,30 @@ mod_draw_dzen2() {
     printf '%s\n' "${out:+^fn(<FN_MEDIUM>)$out^fn()}"
 }
 
+mod_init_lemonbar_draw() {
+    local binding cmd
+    g_xmonad_click_open='' g_xmonad_click_close=''
+    for binding in "1:$c_layout_click_cmd" "4:$c_layout_wheel_up_cmd" "5:$c_layout_wheel_down_cmd"; do
+        cmd=${binding#*:}
+        [[ -n $cmd ]] || continue
+        if [[ ${cmd%% *} == xmonadctl ]] && ! type xmonadctl &>/dev/null; then continue; fi
+        g_xmonad_click_open+="%{A${binding%%:*}:${cmd//:/\\:}:}"
+        g_xmonad_click_close+='%{A}'
+    done
+}
+
+mod_draw_lemonbar() {
+    local layout=${g_xmonad_state[layout]:0:24} extra=''
+    extra+="${g_xmonad_state[position]:+ ${g_xmonad_state[position]}}"
+    extra+="${g_xmonad_state[hidden]:+ +${g_xmonad_state[hidden]}}"
+    extra+="${g_xmonad_state[float]:+ $c_float_label}"
+    extra+="${g_xmonad_state[key_prefix]:+ ${g_xmonad_state[key_prefix]}}"
+    extra=${extra:0:32}
+    com_util_escape_markup layout
+    com_util_escape_markup extra
+    printf '%s\n' "${layout:+$g_xmonad_click_open$layout$g_xmonad_click_close}$extra"
+}
+
 # Store one line of xprop output: 'NAME = "value"', 'NAME = ' for an empty
 # string or 'NAME:  not found.' for a missing property.
 xmonad_parse_property() {

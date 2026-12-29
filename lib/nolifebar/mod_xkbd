@@ -53,6 +53,14 @@ mod_draw_dzen2() {
     printf '%s\n' "^ca(1, xkb-switch -n)$widget^ca()"
 }
 
+mod_draw_lemonbar() {
+    local layout=${g_xkbd_metrics[layout]:0:3} caps=''
+    if [[ -z $layout ]]; then printf '\n'; return; fi
+    [[ ${g_xkbd_metrics[capslock]} != ON ]] || caps=' %{F<BAR1>}CAPS%{F<FG>}'
+    com_util_escape_markup layout
+    printf '%s\n' "%{A1:xkb-switch -n:}$layout$caps%{A}"
+}
+
 mod_collect() {
     local line
     while IFS= read -r line; do
@@ -77,7 +85,9 @@ mod_collect() {
 mod_on_data() { com_snapshot_read "$1" g_xkbd_metrics; }
 mod_render() { if ((${#g_xkbd_metrics[@]})); then com_module_draw; fi; }
 mod_loop() {
-    [[ $CFG_BACKEND != dzen2 || $_com_module_draw_fn != mod_draw_dzen2 ]] || com_util_check_dependencies xkb-switch
+    case $_com_module_draw_fn in
+        mod_draw_dzen2|mod_draw_lemonbar) com_util_check_dependencies xkb-switch ;;
+    esac
     com_event_run 0 snapshot
 }
 

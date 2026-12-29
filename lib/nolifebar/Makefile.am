@@ -1,11 +1,14 @@
 pluginsdir = $(prefix)/lib/nolifebar
 dist_plugins_SCRIPTS = \
 	functions \
+	dzen2.functions \
+	lemonbar.functions \
 	events \
 	popup \
 	themes \
 	sc.functions \
 	cfg-top-bar.rc \
+	cfg-lemonbar.rc \
 	mod_cava_in \
 	mod_battery \
 	mod_cava_out \

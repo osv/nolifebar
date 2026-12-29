@@ -3,12 +3,41 @@ A Unix way and easy-to-use tool for generating status bars.
 ![Build Status](https://github.com/osv/nolifebar/actions/workflows/build-and-test.yml/badge.svg)
 ![GitHub License](https://img.shields.io/github/license/osv/nolifebar)
 
+The panels below are cut into rows to stay readable; click a picture to see the
+whole 2560 px strip.
+
+### dzen2: [`cfg-top-bar.rc`](lib/nolifebar/cfg-top-bar.rc)
+
+[![dzen2 panel: workspaces, layout, window title, network, CPU, memory, GPU, disk, volume, audio spectra, clock, battery and keyboard](docs/images/dzen2-normal.png)](test/visual/expected/dzen2-normal.png)
+
+With values over their limits:
+
+[![dzen2 panel with alerts: urgent workspace, high memory and GPU load, muted volume, low battery and Caps Lock](docs/images/dzen2-alert.png)](test/visual/expected/dzen2-alert.png)
+
+### lemonbar: [`cfg-lemonbar.rc`](lib/nolifebar/cfg-lemonbar.rc)
+
+[![lemonbar panel: workspaces, layout, window title, network, CPU, memory, GPU, disk, volume, audio spectra, battery, keyboard and clock](docs/images/lemonbar-normal.png)](test/visual/expected/lemonbar-normal.png)
+
+With values over their limits:
+
+[![lemonbar panel with alerts: urgent workspace, high memory, swap and GPU load, muted volume, low battery and Caps Lock in red](docs/images/lemonbar-alert.png)](test/visual/expected/lemonbar-alert.png)
+
 # BUILD
 
     autoreconf --install
     ./configure
     make
-    
+
+| Needed for | Programs |
+| --- | --- |
+| Build and `make test` | C compiler, make, autotools, pkg-config, `awk`, `setsid`; X11, Xft, XCB (EWMH, ICCCM) and PulseAudio libraries |
+| Panel | `setsid`, dzen2 or lemonbar; popups always use dzen2 |
+| Modules | see the table in [Lemonbar panel](#lemonbar-panel); a module that misses a program stops |
+| Screenshot tests | Nix only |
+| Benchmarks and CAVA test data | Xvfb, `strace`, Python 3; included in `nix develop` |
+
+`configure` warns when no panel program or `setsid` is found, and still builds.
+
 # INSTALL
 
     autoreconf --install
@@ -26,6 +55,69 @@ Run `make test` to check the shared functions, replacement engine, modules,
 FIFO transport and launcher. `make check` runs the same suite. Tests use Bash and
 a test-only C helper, mock collectors and a mock backend; they do not require
 Python or an X11 session. See [test conventions](test/README.md).
+
+# Lemonbar panel
+
+From the checkout, run one of:
+
+```bash
+nix run .#nolifebar-start -- lib/nolifebar/cfg-lemonbar.rc
+bin/nolifebar-start lib/nolifebar/cfg-lemonbar.rc    # after make, without Nix
+```
+
+Use an X11 session with Terminus, Noto Sans and Noto Color Emoji. The flake's
+`packageWithOptions` enables `useLemonbar` by default, adding coreutils and
+our patched lemonbar-xft to the launcher's PATH. Set `options.useLemonbar = false;`
+to omit those dependencies. Unpatched lemonbar-xft shows boxes for emoji above
+U+FFFF even with the fallback font installed.
+
+Without Nix, put these programs on `PATH` in addition to the built
+`nolifebar-*` binaries. A module that finds one of its programs missing stops,
+and the log names it in `Missing executables`.
+
+| Needed for | Programs |
+| --- | --- |
+| Launcher and panel | `bash`, `setsid`, `stdbuf`, lemonbar with Xft |
+| Workspace and keyboard clicks | `xdotool`, `xkb-switch` |
+| Volume and audio spectra | `pactl`, `cava` |
+| Network | `ping`, `iwgetid`, `iwevent`; `awk` for the dzen2 chart |
+| Disk | `awk` |
+| XMonad layout | `xprop`; `xmonadctl` for its clicks |
+| NVIDIA GPU | `nvidia-smi` |
+| Popups | `dzen2`, `xdotool`, `xdpyinfo` |
+
+The panel uses Terminus at size 12 and truncates live window titles to 35
+characters including the ellipsis. Network rates appear as `12↓ 12↑` followed
+by latency. CPU, memory and swap turn red at 90% in the default theme.
+
+The selected workspace is drawn on a coloured background. Other workspaces with
+windows use the normal text colour, and empty ones are hidden. The panel shows
+at most 15 workspaces besides the selected one.
+
+| Block | Left click | Wheel up / down | Right click |
+| --- | --- | --- | --- |
+| Workspace | Switch to it | Previous / next desktop | |
+| XMonad layout (with `xmonadctl`) | Default layout | Next / previous layout | |
+| Keyboard | Next layout | | |
+| Volume | Toggle mute | +5% / −5% | Set to 20% or restore |
+| CAVA output or input | Pause or resume that spectrum | | |
+| Network, CPU, memory, GPU | | | Show details |
+| Battery | Show details | | |
+| Clock | Toggle date and seconds | | Show world clocks |
+
+To customize the panel, edit `CFG_MODULES` and the matching `{out_name}` slots
+in `MAIN_format_template`. Change `THEME_CATPPUCCIN_MACCHIATO` in
+`CFG_REPLACE_TXT` to switch themes. The modules contain the lemonbar renderers
+and their settings, for example `c_mem_threshold` in `mod_mem`; override a
+setting with `MOD_MEM_init_vars` and a renderer with `MOD_MEM_draw_lemonbar`.
+`CFG_LEMONBAR_FONTS` replaces the font list. A theme of your own must give colours as
+`#RRGGBB`: lemonbar does not understand X11 names such as `white`.
+
+The multiplexer consumes braces in the template, so keep raw `%{…}` out of it.
+Use `<LB_RIGHT>` for the right side and `<LB_FG>`, `<LB_OUT>`, `<LB_IN>` for
+colours, or define your own replacement in `CFG_REPLACE_TXT`.
+Replacements also apply to window titles. Never put `%{A` in a replacement,
+leave a value empty or start it with `{`.
 
 # Writing a module
 
@@ -45,6 +137,8 @@ frame and stream renderers.
 | Functions | Purpose |
 | --- | --- |
 | `com_module_run`, `com_module_draw` | Run the lifecycle and invoke the selected renderer |
+| `com_backend_load` | Source `dzen2.functions` or `lemonbar.functions`; `com_module_run` calls it |
+| `com_util_escape_markup` | Make outside text safe for the current backend |
 | `com_event_run`, `com_event_set_timer`, `com_event_send_source_control`, `com_event_collect_wait`, `com_event_register_collector` | Event loop, timers and collectors |
 | `com_snapshot_emit`, `com_snapshot_read` | Transfer complete arrays and dictionaries |
 | `com_util_str_split`, `com_util_str_split_fields` | Split strings without I/O |
@@ -52,7 +146,9 @@ frame and stream renderers.
 | `com_util_is_array`, `com_util_is_array_not_empty` | Inspect arrays |
 | `com_util_apply_dictionary_value_format`, `com_util_update_threshold`, `com_util_extract_param_value` | Format metrics, evaluate thresholds and extract options |
 | `com_util_create_log_scale`, `com_util_find_scale_point`, `com_util_ceil_division`, `com_util_bytes_to_gigabytes_rounded`, `com_util_cpu_get_adaptive_bar_params` | Numeric and chart helpers |
-| `com_dzen2_draw_*`, `com_x11_*` | Drawing and X11 helpers |
+| `com_dzen2_*` | dzen2 drawing (`dzen2.functions`) and popups |
+| `com_lemonbar_*` | lemonbar command and metrics (`lemonbar.functions`) |
+| `com_x11_*` | X11 helpers |
 | `com_log_info`, `com_log_error` | Diagnostics to stderr; `com_log_error` prefixes `[ERROR] ` for launcher highlighting |
 | `shared_cava_*` | Shared CAVA configuration, process control and renderer selection |
 | `com_legacy_publish`, `com_legacy_wait`, `com_legacy_read_line`, `com_legacy_request_redraw`, `com_legacy_read_sleep`, `com_legacy_sleep_forever` | Legacy external-module transport helpers; use the event API for new modules |
@@ -172,6 +268,11 @@ For `CFG_BACKEND=dzen2`, the first defined renderer wins:
 when your renderer needs arguments; for example,
 `mod_render() { com_module_draw "$g_sensor_sample"; }`. All renderers for that module must accept
 the same arguments. Do not make collection depend on the selected backend.
+
+`com_module_run` reads `CFG_BACKEND` and sources `$CFG_BACKEND.functions` from the
+module directory, if there is one. `com_dzen2_draw_*` therefore exist only with the
+dzen2 backend and only inside hooks, renderers and callbacks, not at the top level
+of a module or config. Popups load them in their own process with any backend.
 
 ## Handle clicks
 
@@ -403,7 +504,13 @@ bash test/perf-module-broker.bash --root /path/to/built/checkout
 bash test/perf-module-broker.bash --root /path/to/built/checkout --snapshot
 ```
 
-It exercises idle, repeated and changing input, bursts, ten clicks, and a slow
+Measure the memory of all modules of a config, on a private Xvfb, with:
+
+```bash
+bash test/perf-memory.bash lib/nolifebar/cfg-lemonbar.rc [/path/to/built/checkout]
+```
+
+The transport benchmark exercises idle, repeated and changing input, bursts, ten clicks, and a slow
 reader with a 4096-byte FIFO and frames larger than that FIFO. It measures the
 whole module process tree after startup and before shutdown. `strace`/ptrace is
 required; a permission failure is reported as unavailable measurements and exits

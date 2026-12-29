@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Panel screenshots from recorded module data; see test/README.md.
 #   run.bash record            environment: MODULES, DURATION, FORCE
-#   run.bash check  [scenario...]
-#   run.bash update [scenario...]
+#   run.bash check  [backend|scenario|backend-scenario ...]
+#   run.bash update [backend|scenario|backend-scenario ...]
 set -u
 ROOT=$(cd -- "${BASH_SOURCE[0]%/*}/../.." && pwd) || exit 2
 HERE=$ROOT/test/visual
@@ -10,6 +10,7 @@ START=${NOLIFEBAR_START:-$ROOT/bin/nolifebar-start}
 OUT=${VISUAL_RESULTS:-$HERE/out}
 GEOMETRY=2560x40x24
 cd "$ROOT" || exit 2 # The shipped config uses icon paths relative to the checkout.
+source "$HERE/readme-images.bash" || exit 2
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/nolifebar-visual-XXXXXX") || exit 2
 bar='' xvfb='' runtime=''
@@ -32,15 +33,20 @@ start_panel() {
     bar=$!
 }
 
-export VISUAL_CONFIG=${VISUAL_CONFIG:-$ROOT/lib/nolifebar/cfg-top-bar.rc}
+declare -A configs=(
+    [dzen2]=$ROOT/lib/nolifebar/cfg-top-bar.rc
+    [lemonbar]=$ROOT/lib/nolifebar/cfg-lemonbar.rc
+)
 
 record() {
+    local -x VISUAL_CONFIG=${VISUAL_CONFIG:-${configs[dzen2]}}
     local duration=${DURATION:-90} name file failed=0 recorded=0
     local -a names wanted=()
     [[ $duration =~ ^[1-9][0-9]*$ ]] || die 'DURATION must be a number of seconds'
     if [[ -n ${MODULES:-} ]]; then read -r -a names <<< "${MODULES//,/ }"
     else mapfile -t names < <(bash -c 'source "$1" >/dev/null; printf "%s\n" "${CFG_MODULES[@]}"' _ "$VISUAL_CONFIG"); fi
     for name in "${names[@]}"; do
+        [[ $name != *.* ]] || die "expected a module name, got $name"
         file=$HERE/data/normal/$name.bash
         if [[ -f $file && $(head -n 1 "$file") == '# synthetic'* && ${FORCE:-0} != 1 ]]; then
             [[ -z ${MODULES:-} ]] || printf '%-12s kept: synthetic, FORCE=1 replaces it\n' "$name"
@@ -108,14 +114,54 @@ wait_stable() {
     return 1
 }
 
+# Only implicit backend choices depend on the shipped configs. An explicit
+# backend can also run with a caller-supplied VISUAL_CONFIG.
+select_scenarios() {
+    local backend scenario name arg dir matched
+    local -A seen=()
+    local -a scenarios=(normal) available=() names=()
+    for dir in "$HERE"/data/*; do
+        [[ -d $dir && ${dir##*/} != normal && ${dir##*/} != no-data ]] || continue
+        scenarios+=("${dir##*/}")
+    done
+    scenarios+=(no-data)
+    for backend in dzen2 lemonbar; do
+        [[ -f ${configs[$backend]} ]] && available+=("$backend")
+        for scenario in "${scenarios[@]}"; do names+=("$backend-$scenario"); done
+    done
+    names+=(lemonbar-clicks)
+    (($#)) || set -- "${available[@]}"
+    selected=()
+    for arg; do
+        matched=0
+        for name in "${names[@]}"; do
+            backend=${name%%-*}
+            [[ $arg == "$backend" || $arg == "$name" ||
+               ( $arg == "${name#*-}" && -f ${configs[$backend]} ) ]] || continue
+            matched=1
+            [[ -z ${seen[$name]:-} ]] || continue
+            seen[$name]=1
+            if [[ $mode == update && $name == lemonbar-clicks ]]; then
+                echo "skip  $name: no picture to update"
+            else selected+=("$name"); fi
+        done
+        ((matched)) || die "unknown name $arg; known names: ${names[*]}"
+    done
+    ((${#seen[@]})) || die 'no backend configs found'
+}
+
 run_scenario() {
     local mode=$1 scenario=$2 expected=$HERE/expected/$2.png status=0 kind
-    export VISUAL_MODE=replay VISUAL_MODULES=''
-    case $scenario in
+    local backend=${2%%-*} data=${2#*-} deadline real_xdotool
+    local -x PATH=$PATH
+    local -x VISUAL_CONFIG=${VISUAL_CONFIG:-${configs[$backend]}}
+    [[ -f $VISUAL_CONFIG ]] || die "missing config $VISUAL_CONFIG"
+    need "$backend"
+    export VISUAL_MODE=replay VISUAL_MODULES='' VISUAL_BACKEND=$backend
+    case $data in
         no-data) export VISUAL_DATA='' ;;
-        *)
-            [[ -d $HERE/data/$scenario ]] || die "unknown scenario $scenario"
-            export VISUAL_DATA="$HERE/data/$scenario $HERE/data/normal" ;;
+        normal|clicks) export VISUAL_DATA=$HERE/data/normal ;;
+        *) export VISUAL_DATA="$HERE/data/$data $HERE/data/normal" ;;
     esac
     # Collectors are replaced, but modules still check that their tools exist.
     mkdir -p "$work/stub"
@@ -123,15 +169,24 @@ run_scenario() {
     : > "$work/display"
     Xvfb -displayfd 9 -noreset -screen 0 "$GEOMETRY" 9> "$work/display" 2> "$work/xvfb.log" &
     xvfb=$!
+    deadline=$((SECONDS + 10))
     until [[ -s $work/display ]]; do
-        kill -0 "$xvfb" 2>/dev/null || { cat "$work/xvfb.log" >&2; die 'Xvfb did not start'; }
+        ((SECONDS < deadline)) && kill -0 "$xvfb" 2>/dev/null ||
+            { tail "$work/xvfb.log" >&2; die 'Xvfb did not start'; }
         sleep .05
     done
-    DISPLAY=:$(<"$work/display") PATH=$PATH:$work/stub
-    export DISPLAY PATH
-    start_panel "$scenario"
+    export DISPLAY=:$(<"$work/display")
+    if [[ $scenario == lemonbar-clicks ]]; then
+        source "$HERE/clicks.bash" || die 'cannot load clicks.bash'
+        start_click_panel
+    else
+        PATH=$PATH:$work/stub
+        start_panel "$scenario"
+    fi
 
-    if [[ $mode == update ]]; then
+    if [[ $scenario == lemonbar-clicks ]]; then
+        check_clicks || status=1
+    elif [[ $mode == update ]]; then
         wait_stable || { echo "$scenario: picture keeps changing"; status=1; }
     elif [[ ! -f $expected ]]; then
         echo "$scenario: no expected picture; run: make test-visual-update"; wait_stable; status=1
@@ -158,14 +213,36 @@ run_scenario() {
     return "$status"
 }
 
+# The pictures in README.md are cut from the expected ones, see readme-images.bash.
+readme_scenario() {
+    local mode=$1 scenario=$2 expected=$HERE/expected/$2.png image=docs/images/$2.png
+    local fresh=$work/readme.png
+    [[ ${scenario#*-} == @(normal|alert) && -f $expected ]] || return 0
+    readme_image "${scenario%%-*}" "$expected" "$fresh" "$work" ||
+        { printf 'FAIL  %s  cannot make %s\n' "$scenario" "$image"; return 1; }
+    [[ ! -f $ROOT/$image || $(differing "$fresh" "$ROOT/$image") != 0 ]] || return 0
+    if [[ $mode == check ]]; then
+        printf 'FAIL  %s  %s is missing or out of date; run: make test-visual-update SCENARIOS=%s\n' \
+            "$scenario" "$image" "$scenario"
+        return 1
+    fi
+    mkdir -p "$ROOT/docs/images" && cp "$fresh" "$ROOT/$image" || return 1
+    printf 'NEW   %s  look at %s\n' "$scenario" "$image"
+}
+
 mode=${1:-check}; shift || :
 case $mode in
     record) record ;;
     check|update)
-        need Xvfb import compare dzen2
-        (($#)) || set -- normal alert no-data
+        select_scenarios "$@"
+        need Xvfb import compare magick awk od
         failed=0
-        for scenario; do run_scenario "$mode" "$scenario" || failed=1; done
+        for scenario in "${selected[@]}"; do
+            # A failed update leaves README pictures alone; a check reports both.
+            if run_scenario "$mode" "$scenario"; then :
+            else failed=1; [[ $mode == check ]] || continue; fi
+            readme_scenario "$mode" "$scenario" || failed=1
+        done
         exit "$failed" ;;
     *) die "unknown command $mode" ;;
 esac

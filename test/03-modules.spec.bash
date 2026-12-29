@@ -4,7 +4,7 @@ source "${BASH_SOURCE[0]%/*}/testlib.bash"
 modules_setup() {
     export CFG_BACKEND=dzen2
     local name
-    for name in nolifebar-xtitle nolifebar-xworkspaces nolifebar-kbd nolifebar-pa-status pactl cava bc awk systemctl journalctl nvidia-smi convert xprop; do
+    for name in nolifebar-xtitle nolifebar-xworkspaces nolifebar-kbd nolifebar-pa-status pactl cava awk systemctl journalctl nvidia-smi convert xprop xdotool xkb-switch; do
         stub "$name" <<< 'exit 0'
     done
     # Legacy module tests publish to a regular file, as in the original suite.
@@ -197,6 +197,27 @@ SCRIPT
     assert_eq "$output" $'abcdef\nabcdefg…\n'
 }
 
+test_xtitle_backend_escaping_after_truncation() {
+    export CFG_BACKEND=plain
+    run_module xtitle <<'SCRIPT'
+mod_init_vars
+(
+    CFG_BACKEND=lemonbar; com_backend_load
+    printf '%s\n' '%{A:reboot:}x%{A}' '%%{F#fff}' '👾^' | xtitle_truncate_text "$c_ellipsis" "$c_max_length"
+    xtitle_truncate_text "$c_ellipsis" 5 <<< 'abc%{A}'
+    xtitle_truncate_text '{A}' 5 <<< 'abc%xyz'
+)
+(
+    CFG_BACKEND=dzen2; com_backend_load
+    xtitle_truncate_text "$c_ellipsis" 5 <<< 'a^%{'
+    xtitle_truncate_text "$c_ellipsis" 5 <<< 'a^%{A}'
+)
+xtitle_truncate_text "$c_ellipsis" 5 <<< 'a^%{'
+xtitle_truncate_text "$c_ellipsis" 5 <<< 'a^%{A}'
+SCRIPT
+    assert_eq "$output" $'% {A:reboot:}x% {A}\n%% {F#fff}\n👾^\nabc%…\nabc% {A}\na^^%{\na^^%{…\na^%{\na^%{…\n'
+}
+
 test_network_ping_loss_and_recovery() {
     export LC_ALL=C.utf8 LANGUAGE=uk:ru
     stub ping <<'SCRIPT'
@@ -296,19 +317,60 @@ test_config_override_names() {
     run_module network <<'SCRIPT'
 mod_init_vars
 MOD_NETWORK_init_vars
-printf 'CONFIG %s %s %s\n' "$c_rx_min_log_scale" "$c_interval" "$c_interface"
+printf 'CONFIG %s %s %s %s\n' "$c_rx_min_log_scale" "$c_interval" "$c_interface" "${c_metric_fmt[tx]}"
 SCRIPT
-    assert_has "$output" $'CONFIG 2 2 [ew]*\n'
-    local name
-    for name in mem cpu_bars; do
-        run_module "$name" <<SCRIPT
+    assert_has "$output" $'CONFIG 2 2 [ew]* ↑ %5sKB\n'
+    run_module xtitle <<'SCRIPT'
 mod_init_vars
-c_interval=99
-MOD_${name^^}_init_vars
-printf 'INTERVAL %s\n' "\$c_interval"
+MOD_XTITLE_init_vars
+printf 'CONFIG %s\n' "$c_max_length"
 SCRIPT
-        assert_lacks "$output" 'INTERVAL 99'
-    done
+    assert_has "$output" $'CONFIG 60\n'
+}
+
+# An external module sources functions and the config itself, as before.
+test_external_module_gets_the_backend() {
+    printf '%s\n' 'CFG_BACKEND=dzen2' > "$RESOURCE_FILE"
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+source "$RESOURCE_FILE"
+MOD_NAME=MOD_EXTERNAL
+declare -A names=([a]=A) states=([a]=ON)
+keys=(a)
+mod_draw_dzen2() { local out; com_dzen2_draw_flags out names states keys; printf '%s\n' "$out"; }
+mod_loop() { com_module_draw; exit 0; }
+com_module_run
+SCRIPT
+    expect_exit 0
+    drain "$proc.out"
+    assert_has "$reply" '^ba('
+}
+
+# Popups are drawn by dzen2 with every backend, but the module stays small.
+test_popup_from_another_backend() {
+    printf '%s\n' 'CFG_BACKEND=lemonbar' 'CFG_DZEN2_POPUP_CMD=(popup-backend)' > "$RESOURCE_FILE"
+    stub popup-backend <<< 'cat'
+    stub nolifebar-replacer <<< 'cat'
+    run_module mem <<'SCRIPT'
+com_x11_get_good_tooltip_position() { printf -v "$1" 1; printf -v "$2" 2; }
+mod_init_vars
+source "$TEST_ROOT/test/visual/data/normal/mem.bash"
+mem_show_popup || exit 11
+if declare -F com_dzen2_draw_stacked_bar >/dev/null; then exit 12; fi
+SCRIPT
+    assert_has "$output" 'Used (excl ARC cache): '
+    assert_has "$output" '^ro('
+}
+
+test_battery_icons_exist() {
+    run_module battery <<'SCRIPT'
+mod_init_dzen2_vars
+printf '%s\n' "${#c_battery_charging_chars[@]}" "${#c_battery_discharging_chars[@]}"
+for icon in "${c_battery_charging_chars[@]}" "${c_battery_discharging_chars[@]}"; do
+    icon=${icon#'^i('}; [[ -s ${icon%')'} ]] || exit 11
+done
+SCRIPT
+    assert_eq "$output" $'9\n9\n'
 }
 
 test_default_template_has_no_accidental_clear() {
@@ -319,6 +381,23 @@ MAIN_format_template
 SCRIPT
     assert_has "${output%$'\n'}" '{out_time}'
     [[ $output != *$'\n\n' ]]
+}
+
+test_cpu_default_renderer() {
+    export CFG_BACKEND=plain MOD_NAME=MOD_CPU_BARS
+    run_module cpu_bars <<'SCRIPT'
+com_event_run() {
+    g_cpu_bars_usage=([total_perc]=9 [nice_perc]=1 [user_perc]=2 [system_perc]=3 [virt_perc]=3)
+    cpu_bars_build_draw_args
+    mod_render
+    g_cpu_bars_usage=([total_perc]=100 [nice_perc]=0 [user_perc]=100 [system_perc]=0 [virt_perc]=0)
+    cpu_bars_build_draw_args
+    mod_render
+    exit 0
+}
+com_module_run
+SCRIPT
+    assert_eq "$output" $'CPU   9%\nCPU 100%\n'
 }
 
 test_cpu_custom_backend_does_not_build_dzen_graphics() {
@@ -421,7 +500,7 @@ test_disk_clicks_keep_process_alive() {
 g_disk_io_show_short_metric=1
 c_visible_metrics_short=()
 c_visible_metrics_long=()
-disk_io_draw_dzen2_log_scaled_bar() { printf -v "$1" 'history-%s' "$g_disk_io_show_short_metric"; }
+com_dzen2_draw_log_history() { printf -v "$1" 'history-%s' "$g_disk_io_show_short_metric"; }
 _com_module_draw_fn=mod_draw_dzen2
 com_module_draw
 while :; do com_legacy_wait .05 com_module_draw; done
@@ -610,6 +689,39 @@ printf 'g_shared_cava_ok\n'
 SCRIPT
         assert_has "$output" g_shared_cava_ok
     done
+}
+
+test_workspace_action_dependencies() {
+    run_module xworkspaces <<'SCRIPT'
+com_event_run() { :; }
+com_util_check_dependencies() { printf '%s %s\n' "$_com_module_draw_fn" "$*"; }
+for vars in : mod_init_dzen2_vars mod_init_lemonbar_vars; do
+    for _com_module_draw_fn in mod_draw_default mod_draw_lemonbar MOD_XWORKSPACES_draw_dzen2; do
+        printf '%s\n' "$vars"
+        mod_init_vars
+        "$vars"
+        mod_loop
+    done
+done
+SCRIPT
+    local vars expected=$':\n:\n:\n'
+    # A renderer from the config is responsible for its own commands.
+    for vars in mod_init_dzen2_vars mod_init_lemonbar_vars; do
+        expected+="$vars"$'\nmod_draw_default xdotool\n'"$vars"$'\nmod_draw_lemonbar xdotool\n'"$vars"$'\n'
+    done
+    assert_eq "$output" "$expected"
+}
+
+test_keyboard_renderer_dependencies() {
+    export CFG_BACKEND=lemonbar
+    run_module xkbd <<'SCRIPT'
+com_event_run() { printf 'run\n'; }
+com_util_check_dependencies() { printf '%s\n' "$@"; }
+for _com_module_draw_fn in mod_draw_default MOD_XKBD_draw_lemonbar mod_draw_dzen2 mod_draw_lemonbar; do
+    mod_loop
+done
+SCRIPT
+    assert_eq "$output" $'run\nrun\nxkb-switch\nrun\nxkb-switch\nrun\n'
 }
 
 test_dependency_checks_follow_renderer() {

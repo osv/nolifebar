@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-nolifebar is a Unix status bar generator that creates modular status bars using dzen2 as the backend. It's written in C and bash, using autotools for building, and includes Nix flake support for development.
+nolifebar is a Unix status bar generator with dzen2 and lemonbar backends. It's written in C and bash, using autotools for building, and includes Nix flake support for development.
 
 ## Build Commands
 
@@ -24,7 +24,8 @@ make test-01-functions      # Run only functions test
 make test-02-replacer       # Run only replacer test
 make test-nolifebar-fn-xft  # Test font functionality
 make test-07-nvidia         # NVIDIA CSV, event transport and real dzen2 renderer
-make test-visual            # Panel screenshots against expected pictures (needs Nix)
+make test-08-lemonbar       # Frames, escaping, limits and bindings without X
+make test-visual            # Panel screenshots and lemonbar clicks (needs Nix)
 make test-visual-update     # Replace the expected pictures
 make snapshot-record        # Record data for modules that have none
 nix flake check             # Build the package and run the visual test in a sandbox
@@ -32,12 +33,18 @@ nix flake check             # Build the package and run the visual test in a san
 
 ### Visual panel tests
 
-`test/visual/` runs the shipped `cfg-top-bar.rc` with recorded module data: a
-config hook replaces `mod_collect`, the rest is the real chain (module renderer,
-broker, multiplexer, replacer, dzen2 on a private Xvfb). See `test/README.md`.
+`test/visual/` runs `cfg-top-bar.rc` and `cfg-lemonbar.rc` with recorded module
+data. A config hook replaces `mod_collect`. The renderer, broker, multiplexer,
+replacer and dzen2 or lemonbar run on a private Xvfb. See `test/README.md`.
+
+Pictures use `<program>-<scenario>.png` with `dzen2` or `lemonbar` and
+`normal`, `alert` or `no-data`. Use `make test-visual SCENARIOS=lemonbar-alert`
+for one picture, `SCENARIOS=alert` for both programs or `SCENARIOS=lemonbar`
+to include `lemonbar-clicks`. That scenario checks a burst and real mouse
+events. It has no expected picture and is skipped on update.
 
 - Run `make test-visual` after changing a renderer, drawing function, theme,
-  `cfg-top-bar.rc`, the broker/launcher or the dzen2 revision in `flake.lock`.
+  either shipped config, the broker/launcher or the dzen2 revision in `flake.lock`.
 - New module in `CFG_MODULES`: run `make snapshot-record`; it records only modules
   without data. When a module's snapshot fields change, re-record just that one
   with `make snapshot-record MODULES=name`. `DURATION` defaults to 90 seconds,
@@ -82,9 +89,15 @@ make install
   - Modules follow a lifecycle: `mod_init_vars` → `mod_init_draw` → `mod_loop` → `com_module_draw`
   - Configuration overrides via `MOD_*_init_vars()` functions
 
-- **Core Library** (`lib/nolifebar/functions`): Shared bash functions and dzen2 drawing utilities
-  - Drawing functions: `com_dzen2_draw_stacked_bar`, `com_dzen2_draw_h_stacked_bars`, `com_dzen2_draw_centered_bars`, `com_dzen2_draw_flags`
+- **Core Library** (`lib/nolifebar/functions`): Shared bash functions without drawing
   - Utility functions: color generation, dependencies checking, positioning
+  - `com_backend_load` sources `$CFG_BACKEND.functions`; `com_module_run` and the
+    launcher call it after the config. Modules never source these files.
+
+- **Backend files**: `dzen2.functions` (drawing, `CFG_DEFAULT_*`, CPU topology) and
+  `lemonbar.functions` (bar command, `<LB_*>` replacements, metrics). Both define
+  `com_util_escape_markup`. `com_dzen2_popup` sources the dzen2 file in its own process.
+  - dzen2 drawing functions: `com_dzen2_draw_stacked_bar`, `com_dzen2_draw_h_stacked_bars`, `com_dzen2_draw_centered_bars`, `com_dzen2_draw_flags`, `com_dzen2_draw_log_history`
 
 ### Module System
 
@@ -153,7 +166,8 @@ launcher exports, Bash special variables, metric keys and units unchanged.
 | `com_module_run`, `com_module_draw` | Module lifecycle and renderer dispatch |
 | `com_event_run`, `com_event_set_timer`, `com_event_send_source_control`, `com_event_collect_wait`, `com_event_register_collector` | Event transport, timers and collectors |
 | `com_snapshot_emit`, `com_snapshot_read` | Structured snapshots |
-| `com_util_*`, `com_dzen2_draw_*`, `com_x11_*` | Utilities, drawing and X11 helpers |
+| `com_util_*`, `com_x11_*` | Utilities and X11 helpers |
+| `com_backend_load`, `com_dzen2_*`, `com_lemonbar_*` | Backend file and its functions |
 | `com_log_info`, `com_log_error` | Module diagnostics to stderr; `[ERROR]`-prefixed lines are highlighted by the launcher |
 | `shared_cava_*` | Shared CAVA helpers, including frame and stream renderer selection |
 | `com_legacy_*` | Legacy external-module transport helpers |
@@ -228,7 +242,8 @@ default against the last delivered value; `c_deduplicate_data=0` disables this,
 but not coalescing.
 Output deduplication must account for displayed, partial and pending frames.
 
-Run `test/perf-module-broker.bash` with and without `--snapshot` against both built
+Run `test/perf-memory.bash CONFIG [CHECKOUT]` on both checkouts for changes to what
+modules load. Run `test/perf-module-broker.bash` with and without `--snapshot` against both built
 checkouts for changes to the transport. It reports ptrace restrictions explicitly.
 See README for the 2026-09-24 comparison with `22f148c`: the new steady transport
 has no process creation, temporary pipes/files, opens, dup or close operations.
@@ -247,7 +262,7 @@ external-module helpers retain their old costs and are not the event API.
 ### Key Directories
 
 - `src/` - C source files for core utilities
-- `lib/nolifebar/` - Bash modules and core functions
+- `lib/nolifebar/` - Bash modules, core functions, `cfg-top-bar.rc` and `cfg-lemonbar.rc`
 - `bin/` - Shell scripts and entry points
 - `share/nolifebar/` - Static resources (icons, etc.)
 - `test/` - Test specifications for bash functions
@@ -256,11 +271,29 @@ external-module helpers retain their old costs and are not the event API.
 ### Configuration
 
 - `cfg-top-bar.rc` - Main configuration file defining modules, themes, and module-specific settings
+- `cfg-lemonbar.rc` - Text panel using lemonbar-xft and dzen2 popups
 - Theme system with color replacement via `CFG_REPLACE_TXT`
+- Configs hold settings and the template only. Put a renderer in the module as
+  `mod_draw_<backend>` and its settings in `mod_init_<backend>_vars`. Do not test
+  `CFG_BACKEND` in a module when a backend hook can do the job.
+
+Keep plain-text renderers as fallbacks for every backend. Preserve config
+overrides and CAVA's frame and legacy stream selection.
+
+- Keep `stdbuf -i0`. Lemonbar reads one line per wakeup. Buffered stdin can
+  hide the rest of a burst until the next write.
+- Limit the expanded line to 4095 bytes and 64 click areas (`-a 64`).
+  Keep CAVA glyphs contiguous with one left-click area per spectrum. The user
+  explicitly ruled out sending a lemonbar command per glyph.
+- Give theme colours as `#hex`, lemonbar does not understand X11 colour names.
+- Escape `%{` as `% {` in outside text. The multiplexer consumes braces in
+  the template, so insert alignment and colours via replacements such as
+  `<LB_RIGHT>`. Replacements run after escaping. Never include `%{A`, start
+  a value with `{` or use an empty value.
 
 ## Drawing Functions Reference
 
-The core library provides four main drawing functions for creating dzen2-compatible visual elements:
+`dzen2.functions` provides four main drawing functions for creating dzen2-compatible visual elements:
 
 ### `com_dzen2_draw_stacked_bar`
 

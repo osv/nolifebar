@@ -5,18 +5,11 @@
 
 g_shared_cava_base_dzen2_bar_params=()
 
-mod_init_vars() {
-    c_sensitivity=4400
-    c_framerate=15
-    c_bars=15
-    c_fn_create_file="shared_cava_default_create_config"
-}
-
 mod_init_dzen2_vars() {
     c_bars=30
     c_padding=1
     c_height=$((CFG_HEIGHT - 2 * c_padding))
-    c_additional_bar_params=()
+    c_additional_bar_params=(-fg_colors "<BAR4>")
 }
 
 # Frame renderers receive a normalized comma-separated sample.
@@ -28,6 +21,58 @@ mod_draw_frame_dzen2() {
         "${g_shared_cava_base_dzen2_bar_params[@]}" "${c_additional_bar_params[@]}" \
         -stacks 1 -height "$c_height" -max_value "$c_height" -values "$_shared_cava_draw_frame_dzen2_line"
     printf "^ca(3, kill -SIGUSR2 $$)^ca(1, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$_shared_cava_draw_frame_dzen2_out"
+}
+
+mod_init_lemonbar_vars() {
+    c_bars=12
+    c_height=7   # Eight glyphs from ▁ to █
+    c_framerate=30
+}
+
+# One click area per spectrum, no commands between the glyphs.
+mod_draw_frame_lemonbar() {
+    local _shared_cava_draw_frame_lemonbar_glyphs
+    if [[ -z ${1:-} ]]; then printf '\n'; return; fi
+    shared_cava_frame_text _shared_cava_draw_frame_lemonbar_glyphs "$1"
+    printf '%s\n' "%{A1:kill -USR2 $$:}$_shared_cava_draw_frame_lemonbar_glyphs%{A}"
+}
+
+shared_cava_frame_text() {
+    local -n _shared_cava_frame_text_result_ref=$1
+    local -a _shared_cava_frame_text_values _shared_cava_frame_text_chars=("${c_bar_chars[@]}")
+    local _shared_cava_frame_text_value
+    local -i _shared_cava_frame_text_height=1 _shared_cava_frame_text_index
+    if ((${#_shared_cava_frame_text_chars[@]} == 0)); then
+        _shared_cava_frame_text_chars=(▁ ▂ ▃ ▄ ▅ ▆ ▇ █)
+    fi
+    local -i _shared_cava_frame_text_last="${#_shared_cava_frame_text_chars[@]} - 1"
+    if [[ -n ${c_height:-} && $c_height != *[!0-9]* ]] && ((10#$c_height > 0)); then
+        _shared_cava_frame_text_height=10#$c_height
+    fi
+
+    com_util_str_split _shared_cava_frame_text_values "$2" ,
+    _shared_cava_frame_text_result_ref=''
+    for _shared_cava_frame_text_value in "${_shared_cava_frame_text_values[@]}"; do
+        _shared_cava_frame_text_index=0
+        if [[ -n $_shared_cava_frame_text_value && $_shared_cava_frame_text_value != *[!0-9]* ]]; then
+            # Strip leading zeros before comparing lengths so oversized samples clamp before arithmetic.
+            _shared_cava_frame_text_value=${_shared_cava_frame_text_value#"${_shared_cava_frame_text_value%%[!0]*}"}
+            if ((${#_shared_cava_frame_text_value} <= ${#_shared_cava_frame_text_height} &&
+                 _shared_cava_frame_text_value < _shared_cava_frame_text_height)); then
+                _shared_cava_frame_text_index='(_shared_cava_frame_text_value * _shared_cava_frame_text_last +
+                    _shared_cava_frame_text_height / 2) / _shared_cava_frame_text_height'
+            else
+                _shared_cava_frame_text_index=_shared_cava_frame_text_last
+            fi
+        fi
+        _shared_cava_frame_text_result_ref+=${_shared_cava_frame_text_chars[_shared_cava_frame_text_index]}
+    done
+}
+
+shared_cava_draw_frame_text() {
+    local _shared_cava_draw_frame_text_out
+    shared_cava_frame_text _shared_cava_draw_frame_text_out "$1"
+    printf '%s\n' "$_shared_cava_draw_frame_text_out"
 }
 
 # Compatibility for existing callers and stream renderers in configuration.
@@ -122,7 +167,8 @@ shared_cava_select_renderer() {
             return
         fi
     done
-    return 1
+    _com_module_draw_fn=shared_cava_draw_frame_text
+    g_shared_cava_frame_mode=1
 }
 
 shared_cava_apply_control() {

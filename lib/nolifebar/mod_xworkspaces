@@ -21,32 +21,42 @@ mod_init_vars() {
     c_show_name=1                 # Show workspace name
     c_show_empty=1                # Show workspaces without windows
 
-    case "$CFG_BACKEND" in
-    dzen2)
-        c_print_action_cmd="^ca(1, xdotool set_desktop %i)%s^ca()"      # optional, how to select workspace
-        c_print_action_cmd_prev="^ca(4, xdotool set_desktop %i)%s^ca()" # optional, wheel up action
-        c_print_action_cmd_next="^ca(5, xdotool set_desktop %i)%s^ca()" # optional, wheel down action
-        c_print_no_windows="<DZEN_WS_NO_WIN> %s "                       # optional, no windows, if blank do not draw empty workspaces
-        c_print_with_windows="<DZEN_WS_WITH_WIN> %s "                   # not active workspace with windows
-        c_print_current_wrapped="^p(0;-3)%s^p()"                        # optional, current workspace, including urgent
-        c_print_current_no_windows="<DZEN_WS_CUR_NO_WIN> %s "           # current workspace, if not urgent
-        c_print_current_with_windows="<DZEN_WS_CUR_WITH_WIN> %s "       # current workspace, if not urgent
-        c_print_urgent="<DZEN_WS_URGENT> %s "                           # workspace with urgent hint
-        c_print_wrapped="%s^fg()^bg()"                                  # final wrapper
-        ;;
-    *)
-        c_print_action_cmd=""
-        c_print_action_cmd_prev=""
-        c_print_action_cmd_next=""
-        c_print_no_windows=" %s "
-        c_print_with_windows=" %s "
-        c_print_current_wrapped="[%s]"
-        c_print_current_no_windows="%s"
-        c_print_current_with_windows="%s"
-        c_print_urgent="%s!"
-        c_print_wrapped="%s"
-        ;;
-    esac
+    c_print_action_cmd=""
+    c_print_action_cmd_prev=""
+    c_print_action_cmd_next=""
+    c_print_no_windows=" %s "
+    c_print_with_windows=" %s "
+    c_print_current_wrapped="[%s]"
+    c_print_current_no_windows="%s"
+    c_print_current_with_windows="%s"
+    c_print_urgent="%s!"
+    c_print_wrapped="%s"
+}
+
+mod_init_dzen2_vars() {
+    c_print_action_cmd="^ca(1, xdotool set_desktop %i)%s^ca()"      # optional, how to select workspace
+    c_print_action_cmd_prev="^ca(4, xdotool set_desktop %i)%s^ca()" # optional, wheel up action
+    c_print_action_cmd_next="^ca(5, xdotool set_desktop %i)%s^ca()" # optional, wheel down action
+    c_print_no_windows="<DZEN_WS_NO_WIN> %s "                       # optional, no windows, if blank do not draw empty workspaces
+    c_print_with_windows="<DZEN_WS_WITH_WIN> %s "                   # not active workspace with windows
+    c_print_current_wrapped="^p(0;-3)%s^p()"                        # optional, current workspace, including urgent
+    c_print_current_no_windows="<DZEN_WS_CUR_NO_WIN> %s "           # current workspace, if not urgent
+    c_print_current_with_windows="<DZEN_WS_CUR_WITH_WIN> %s "       # current workspace, if not urgent
+    c_print_urgent="<DZEN_WS_URGENT> %s "                           # workspace with urgent hint
+    c_print_wrapped="%s^fg()^bg()"                                  # final wrapper
+}
+
+mod_init_lemonbar_vars() {
+    c_show_empty=0
+    c_print_action_cmd='%%{A1:xdotool set_desktop %i:}%s%%{A}'
+    c_print_action_cmd_prev='%%{A4:xdotool set_desktop %i:}%s%%{A}'
+    c_print_action_cmd_next='%%{A5:xdotool set_desktop %i:}%s%%{A}'
+    c_print_no_windows=' %s '
+    c_print_with_windows=' %s '
+    c_print_current_no_windows=' %s '
+    c_print_current_with_windows=' %s '
+    c_print_urgent=' %s '
+    c_print_wrapped='%s'
 }
 
 mod_draw_default() {
@@ -112,6 +122,55 @@ mod_draw_default() {
     printf "${c_print_wrapped}\n" "$out"
 }
 
+# Choose colours and bound the input of mod_draw_default without
+# renumbering desktops. Keep the active one and up to 15 others within
+# lemonbar's line limit.
+mod_draw_lemonbar() {
+    local i visible=0 name color background previous=''
+    local show_empty=$c_show_empty c_show_empty=0
+    local c_print_current_wrapped='%s' c_print_wrapped='%s'
+    local -a g_xworkspaces_indexes=("${g_xworkspaces_indexes[@]}")
+    local -a g_xworkspaces_names=("${g_xworkspaces_names[@]}")
+    local -a g_xworkspaces_counts=("${g_xworkspaces_counts[@]}")
+    local -a g_xworkspaces_urgents=("${g_xworkspaces_urgents[@]}")
+    if (( ! ${#g_xworkspaces_indexes[@]} )); then printf '\n'; return; fi
+    for i in "${!g_xworkspaces_indexes[@]}"; do
+        color='<FG>'
+        (( g_xworkspaces_counts[i] )) || color='<WIDGET_INACTIVE>'
+        [[ ${g_xworkspaces_urgents[i]} != U ]] || color='<BAR1>'
+        if [[ ${g_xworkspaces_actives[i]} == A ]]; then
+            # The selected desktop swaps to a coloured background.
+            background=$color
+            [[ $background != '<FG>' ]] || background='<BAR3>'
+            c_print_current_wrapped="%%{B$background}%s%%{B-}"
+            color='<BG>'
+        else
+            if (( !g_xworkspaces_counts[i] && !show_empty )) &&
+               [[ ${g_xworkspaces_urgents[i]} != U ]]; then continue; fi
+            if ((++visible > 15)); then
+                g_xworkspaces_counts[i]=0
+                g_xworkspaces_urgents[i]=-
+                continue
+            fi
+            # mod_draw_default must not hide an empty desktop chosen here.
+            g_xworkspaces_counts[i]=1
+        fi
+        name=${g_xworkspaces_names[i]:0:8}
+        com_util_escape_markup name
+        g_xworkspaces_names[i]=$name
+        # Only the displayed text gets markup. Actions use the array position.
+        if [[ $color != "$previous" ]]; then
+            if ((c_show_index)); then
+                g_xworkspaces_indexes[i]="%{F$color}${g_xworkspaces_indexes[i]}"
+            else
+                g_xworkspaces_names[i]="%{F$color}${g_xworkspaces_names[i]}"
+            fi
+            previous=$color
+        fi
+    done
+    [[ $previous == '<FG>' || -z $previous ]] || c_print_wrapped='%s%%{F<FG>}'
+    mod_draw_default
+}
 
 mod_collect() {
     local index active urgent count name
@@ -141,8 +200,9 @@ mod_collect() {
 
 mod_on_data() { com_snapshot_read "$1" g_xworkspaces_indexes g_xworkspaces_actives g_xworkspaces_urgents g_xworkspaces_names g_xworkspaces_counts; }
 mod_loop() {
-    if [[ "$CFG_BACKEND" == dzen2 && $_com_module_draw_fn == mod_draw_default ]] &&
-       [[ -n "$c_print_action_cmd$c_print_action_cmd_prev$c_print_action_cmd_next" ]]; then
+    # Renderers from a config bring their own actions.
+    if [[ $_com_module_draw_fn == mod_draw_* &&
+          -n "$c_print_action_cmd$c_print_action_cmd_prev$c_print_action_cmd_next" ]]; then
         com_util_check_dependencies xdotool
     fi
     com_event_run 0 snapshot

@@ -5,13 +5,25 @@ source "${BASH_SOURCE[0]%/*}/testlib.bash"
 receive() {
     read_line output
     frame=$line
-    [[ $frame == "$click_prefix"* && $frame == *$'^ca()^ca()\n' ]]
+    # The memory bar comes before the clickable flags.
+    [[ $frame == '^p('*"$click_prefix"* && $frame == *$'^ca()^ca()\n' ]]
     local newlines=${frame//[^$'\n']/}
     assert_eq "${#newlines}" 1
     expect_quiet output 5
 }
 sample() { input "$1"$'\n'; receive; }
 metrics() { local metric; for metric in "$@"; do assert_has "$frame" "^ba(57,_LEFT)$metric"; done; }
+
+test_nvidia_default_renderer_before_and_after_sample() {
+    export CFG_BACKEND=plain MOD_NAME=MOD_NVIDIA
+    stub nvidia-smi <<< 'exec cat'
+    start_shell <<'SCRIPT'
+exec bash "$MODULE_CORE_DIR/mod_nvidia"
+SCRIPT
+    expect_line output $'GPU  --%  --°\n'
+    input $'0, GPU, 11, 24.15, 8192, 4096, 4096, 42, 55, 0, 0, 1500, 900\n'
+    expect_line output $'GPU  42%  55°\n'
+}
 
 test_nvidia_csv_to_real_dzen2_renderer_through_worker_and_broker() {
     export LC_ALL=C.utf8 LANGUAGE=uk:ru CFG_BACKEND=dzen2 CFG_HEIGHT=24 MOD_NAME=MOD_NVIDIA

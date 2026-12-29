@@ -1,27 +1,43 @@
 ---
 name: test-panel-ci
-description: Run, extend and debug the nolifebar panel screenshot tests (test/visual, recorded module data, expected pictures), the flake check and the GitHub Actions workflow. Use after changing a renderer, drawing function, theme, cfg-top-bar.rc, the broker/multiplexer/replacer/launcher, flake.nix or the dzen2 revision; when adding a module or changing its snapshot fields; when `make test-visual`, `nix flake check` or CI fails, is flaky or did not start; and when editing .github/workflows. Also for requests like "протестируй панель", "e2e", "сними данные модуля", "обнови эталон/скриншот", "почему упал CI", "action не запустился", "обнови ci", "кеш nix".
+description: Run, extend and debug the nolifebar panel screenshot tests (test/visual, recorded module data, expected pictures), the flake check and the GitHub Actions workflow. Use after changing a renderer, drawing function, theme, cfg-top-bar.rc, cfg-lemonbar.rc, the broker/multiplexer/replacer/launcher, flake.nix or the dzen2 revision; when adding a module or changing its snapshot fields; when `make test-visual`, `nix flake check` or CI fails, is flaky or did not start; and when editing .github/workflows. Also for requests like "протестируй панель", "e2e", "сними данные модуля", "обнови эталон/скриншот", "почему упал CI", "action не запустился", "обнови ci", "кеш nix".
 ---
 
 # Panel e2e tests and CI
 
 Commands, scenarios and the data format are documented in `test/README.md`
 ("Panel screenshots"); read it before touching `test/visual/`. This skill holds
-the workflow and the traps. For real xmonad, clicks and layout icons use the
-`test-xmonad-module` skill instead.
+the workflow and the traps. For real xmonad, dzen2 clicks and layout icons use
+the `test-xmonad-module` skill instead.
 
 ## Which check answers which question
 
 | Question | Check | Does not cover |
 | --- | --- | --- |
-| Module logic, collectors, broker, launcher | `make test` | the picture; dzen2 never runs |
-| Does the panel look right? | `make test-visual` | collectors (replaced by recorded data), popups, clicks |
-| Does the installed Nix package work? | `nix flake check -L` | same as above; compares pictures on x86_64 only |
+| Module logic, collectors, broker, launcher | `make test` | the picture; dzen2 and lemonbar never run |
+| Do the two panels look right? | `make test-visual` | collectors (replaced by recorded data), popups, dzen2 clicks |
+| Do lemonbar clicks reach the modules? | `make test-visual SCENARIOS=lemonbar-clicks` | dzen2; blocks it does not click |
+| Does the installed Nix package work? | `nix flake check -L` | same as `make test-visual`; verified on x86_64 only |
 | Will the CI `build` job pass? | `scripts/ubuntu-check.bash` | Nix |
 | What did CI do? | `scripts/ci-status.bash --wait` | |
 
 `make test` passing says nothing about appearance: a lost 2px offset went
 unnoticed until these screenshots existed.
+
+## Scenarios
+
+Names are `<program>-<scenario>`: `dzen2` or `lemonbar` with `normal`, `alert`
+or `no-data`, plus `lemonbar-clicks`. `SCENARIOS=lemonbar-alert` runs one,
+`SCENARIOS=alert` runs it for both programs, `SCENARIOS=lemonbar` runs all of
+lemonbar. Expected pictures are `test/visual/expected/<name>.png`.
+
+`lemonbar-clicks` (`test/visual/clicks.bash`) has no picture and is skipped on
+update. It clicks the real lemonbar with xdotool, records the commands with
+stubs and checks that lemonbar shows the last frame of a burst.
+
+`docs/images/` holds the `normal` and `alert` pictures cut into rows for
+README.md. `update` regenerates them; after a change of the panel layout look at
+them too, no row may end inside a block.
 
 ## A visual test failed
 
@@ -31,6 +47,7 @@ unnoticed until these screenshots existed.
    `magick in.png -crop 1280x32 +repage -append -scale 150% out.png`
 2. Decide whether the change was intended. If not, fix the code. dzen2 rendering
    bugs belong in the fork (github.com/osv/dzen), not in a config workaround.
+   Our lemonbar patch is `nix/lemonbar-xft-emoji.patch`.
 3. Intended: `make test-visual-update`, look at the new pictures, and say in the
    commit what changed visibly. Updating without looking turns the test off.
 
@@ -58,11 +75,25 @@ The snapshot should hold values, not markup. If a data file contains `^fg(` or
 ## Prove that a new test can fail
 
 A test that has never failed proves little. Break the thing on purpose and expect
-a failure. For the config, use a copy instead of editing the shipped file:
+a failure. Override a renderer in a config instead of editing the module:
 
 ```bash
-sed 's/\^p(_TOP)^p(;2)/^p(_TOP)/' lib/nolifebar/cfg-top-bar.rc > "$SCRATCH/broken.rc"
-VISUAL_CONFIG="$SCRATCH/broken.rc" VISUAL_RESULTS="$SCRATCH/out" nix run .#test-visual -- check normal
+cat > "$SCRATCH/broken.rc" <<EOF
+source "$PWD/lib/nolifebar/cfg-top-bar.rc"
+MOD_XKBD_draw_dzen2() { echo broken; }
+EOF
+VISUAL_CONFIG="$SCRATCH/broken.rc" VISUAL_RESULTS="$SCRATCH/out" nix run .#test-visual -- check dzen2-normal
+```
+
+With `VISUAL_CONFIG` name the program, or the other one reads your config too.
+For the clicks, draw the keyboard block without its click command:
+
+```bash
+cat > "$SCRATCH/noclick.rc" <<EOF
+source "$PWD/lib/nolifebar/cfg-lemonbar.rc"
+MOD_XKBD_draw_lemonbar() { echo Eng; }
+EOF
+VISUAL_CONFIG="$SCRATCH/noclick.rc" VISUAL_RESULTS="$SCRATCH/out" nix run .#test-visual -- check lemonbar-clicks
 ```
 
 Then repeat the unbroken test 10-15 times: one green run does not show stability.
