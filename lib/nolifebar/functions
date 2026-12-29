@@ -170,93 +170,6 @@ com_module_draw() {
     "$_com_module_draw_fn" "$@"
 }
 
-# Legacy compatibility helpers for external modules only.
-# Click handlers only request work; the module's main loop owns FIFO writes.
-_com_legacy_redraw_pending=0
-
-# com_legacy_request_redraw
-# Ask the main loop to redraw, safe in a trap. Only for old external modules.
-com_legacy_request_redraw() {
-    _com_legacy_redraw_pending=1
-}
-
-# com_legacy_publish COMMAND...
-# Write the output of COMMAND to $FIFO_FILE, again if a redraw is requested
-# meanwhile. Only for old external modules, new ones use com_event_run.
-com_legacy_publish() {
-    local _lp_status
-    while true; do
-        _com_legacy_redraw_pending=0
-        "$@" > "$FIFO_FILE"
-        _lp_status=$?
-        if ((_lp_status != 0)); then return "$_lp_status"; fi
-        # A click during rendering is serviced after the current frame ends.
-        if (( ! _com_legacy_redraw_pending )); then break; fi
-    done
-}
-
-# com_legacy_wait SECONDS COMMAND...
-# Sleep without a process and redraw with com_legacy_publish COMMAND on request.
-# Clicks do not move the deadline. Only for old external modules.
-com_legacy_wait() {
-    local _lw_seconds="${1%%.*}" _lw_fraction=0
-    if [[ "$1" == *.* ]]; then
-        _lw_fraction="${1#*.}000000"
-        _lw_fraction="${_lw_fraction:0:6}"
-    fi
-    shift
-    local _lw_deadline=$(( ${EPOCHREALTIME/./} + 10#${_lw_seconds:-0} * 1000000 + 10#$_lw_fraction ))
-    local _lw_remaining _lw_timeout
-    while true; do
-        if (( _com_legacy_redraw_pending )); then com_legacy_publish "$@"; fi
-        _lw_remaining=$((_lw_deadline - ${EPOCHREALTIME/./}))
-        if ((_lw_remaining <= 0)); then break; fi
-        # Bound the check/read race if a signal arrives just before read starts.
-        if ((_lw_remaining > 250000)); then _lw_remaining=250000; fi
-        printf -v _lw_timeout '0.%06d' "$_lw_remaining"
-        com_legacy_read_sleep "$_lw_timeout"
-    done
-}
-
-# com_legacy_read_line VAR COMMAND...
-# Read one line from stdin and redraw on request meanwhile. Partial lines are
-# kept, returns 1 at end of input. Only for old external modules.
-com_legacy_read_line() {
-    local -n _rl_result_ref="$1"
-    shift
-    local _rl_buffer="" _rl_chunk _rl_status
-    while true; do
-        if (( _com_legacy_redraw_pending )); then com_legacy_publish "$@"; fi
-        _rl_chunk=""
-        if IFS= read -r -t 0.25 _rl_chunk; then
-            _rl_result_ref="$_rl_buffer$_rl_chunk"
-            return 0
-        else
-            _rl_status=$?
-        fi
-        _rl_buffer+="$_rl_chunk"
-        if ((_rl_status <= 128)); then return 1; fi
-    done
-}
-
-# com_legacy_read_sleep [SECONDS]
-# Sleep without a subprocess, forever without SECONDS. Only for old external
-# modules.
-# https://blog.dhampir.no/content/sleeping-without-a-subprocess-in-bash-and-how-to-sleep-forever
-com_legacy_read_sleep() {
-    local IFS _rs_reply
-    [[ -n "${_com_legacy_snore_fd:-}" ]] || exec {_com_legacy_snore_fd}<> <(:)
-    read ${1:+-t "$1"} -u $_com_legacy_snore_fd _rs_reply || :
-}
-
-# com_legacy_sleep_forever
-# Sleep forever and never return. Only for old external modules.
-com_legacy_sleep_forever() {
-    while true; do
-        com_legacy_read_sleep 9999
-    done
-}
-
 # com_util_build_replace_file
 # Write CFG_REPLACE_TXT, the backend and default theme to $CFG_REPLACER_FILE
 # for nolifebar-replacer.
@@ -482,7 +395,7 @@ com_x11_get_good_tooltip_position() {
     _tp_y_res_ref="$_tp_ypos"
 }
 
-# Shared event transport; legacy module helpers above remain available.
+# Shared event transport.
 source "$MODULE_CORE_DIR/events"
 
 source "$MODULE_CORE_DIR/popup"

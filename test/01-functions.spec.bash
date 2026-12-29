@@ -82,12 +82,6 @@ test_public_api() (
         handle_sigusr2:shared_cava_handle_sigusr2
         generate_color_variables:com_util_generate_color_variables
         check_dependencies:com_util_check_dependencies
-        mod_request_redraw:com_legacy_request_redraw
-        mod_publish:com_legacy_publish
-        mod_wait:com_legacy_wait
-        mod_read_line:com_legacy_read_line
-        read_sleep:com_legacy_read_sleep
-        sleep_forever:com_legacy_sleep_forever
         build_replace_file:com_util_build_replace_file
         is_array:com_util_is_array
         is_array_not_empty:com_util_is_array_not_empty

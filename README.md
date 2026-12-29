@@ -556,13 +556,11 @@ opens/redirections are source I/O. Network initialization builds logarithmic
 scales; SSID queries run `iwgetid` at startup and on connection changes; OpenVPN runs
 `systemctl` for each service at startup and on every journal line of them. External streams and the Xft title formatter remain persistent.
 Popups, volume commands and explicit CAVA start/stop are user actions with their
-own process/I/O costs. Legacy helpers also retain their old costs.
+own process/I/O costs.
 
 ## Module renderer interfaces
 
-All 16 shipped modules use the event loop. `com_legacy_publish`, `com_legacy_wait`,
-`com_legacy_read_line`, `com_legacy_read_sleep` and `com_legacy_sleep_forever` remain only for compatibility
-with external modules; do not use them in new event callbacks or collectors.
+All 16 shipped modules use the event loop.
 Renderers receive module data as arguments or read cached module state, and
 print a complete frame to stdout. For example:
 
