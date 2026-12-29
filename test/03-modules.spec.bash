@@ -626,6 +626,35 @@ SCRIPT
     [[ $output != *$'\n\n' ]]
 }
 
+# POSIX time zones need no tzdata.
+test_time_popup_uses_city_zones_and_keeps_tz() {
+    stub date <<< 'echo date >> "$TMP_DIR/forked"'
+    stub xargs <<< 'echo xargs >> "$TMP_DIR/forked"'
+    run_module time <<'SCRIPT'
+mod_init_vars
+c_popup_cities="  Tokyo East : JST-9
+  Delhi: IST-5:30"
+c_popup_format_date='%Z'
+c_popup_format_date_addon='(%z)'
+export TZ=UTC0
+IFS=$'\n\t' # must not reach the zone names
+time_popup_render
+[[ $IFS == $'\n\t' ]] || exit 11
+printf '%s %(%z)T\n' "$TZ" -1
+unset TZ
+time_popup_render >/dev/null
+printf '%s\n' "${TZ-unset}"
+c_popup_cities='Empty: UTC0'
+c_popup_format_date='' c_popup_format_date_addon=''
+time_popup_render
+SCRIPT
+    assert_has "$output" '  Tokyo East  : ^fn(<POPUP_FN_BIG>)^fg(<POPUP_BAR2>)JST ^fg(<POPUP_BAR4>)^fn(<POPUP_FN>)(+0900)'
+    assert_has "$output" '  Delhi       : ^fn(<POPUP_FN_BIG>)^fg(<POPUP_BAR2>)IST ^fg(<POPUP_BAR4>)^fn(<POPUP_FN>)(+0530)'
+    assert_has "$output" $'\nUTC0 +0000\nunset\n'
+    assert_has "$output" '  Empty       : ^fn(<POPUP_FN_BIG>)^fg(<POPUP_BAR2>) ^fg(<POPUP_BAR4>)^fn(<POPUP_FN>)'$'\n'
+    assert_absent "$TMP_DIR/forked"
+}
+
 test_cpu_default_renderer() {
     export CFG_BACKEND=plain MOD_NAME=MOD_CPU_BARS
     run_module cpu_bars <<'SCRIPT'
