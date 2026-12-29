@@ -349,6 +349,30 @@ mod_loop
 SCRIPT
     expect_frame $'gpu:24:1\n'; signal USR1; expect_frame $'gpu:24:0\n'
 }
+test_invalid_collector_interval_stops_module() {
+    local interval
+    for interval in 2s '' 0; do
+        : > "$TMP_DIR/samples"
+        start_shell <<SCRIPT
+source "\$MODULE_CORE_DIR/functions"
+c_interval='$interval'
+mod_collect() {
+    local -A data=([x]=1)
+    while true; do
+        echo >> "\$TMP_DIR/samples"
+        com_snapshot_emit data
+        com_event_collect_wait "\$c_interval"
+    done
+}
+mod_on_data() { :; }
+mod_render() { :; }
+com_event_run 0 snapshot
+SCRIPT
+        rpc "wait $proc 3000"; [[ $reply != 0 ]]
+        drain "$proc.err"; assert_has "$reply" "com_event_collect_wait: invalid interval '$interval'"
+        assert_eq "$(wc -l < "$TMP_DIR/samples")" 1
+    done
+}
 test_cava_failure_does_not_restart() {
     stub pactl <<< 'exit 0'
     stub cava <<'SCRIPT'

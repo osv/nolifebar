@@ -25,6 +25,12 @@ com_util_escape_markup() {
     _com_util_escape_markup_ref=${_com_util_escape_markup_ref//^/^^}
 }
 
+# An option without its value would make `shift 2` fail and the parser loop forever.
+_com_dzen2_missing_value() {
+    com_log_error "${FUNCNAME[1]}(): Option $1 needs a value"
+    exit 1
+}
+
 com_dzen2_draw_stacked_bar() {
     local _com_dzen2_draw_stacked_bar_i _com_dzen2_draw_stacked_bar_offset
     local _com_dzen2_draw_stacked_bar_ref_var="$1"
@@ -41,6 +47,7 @@ com_dzen2_draw_stacked_bar() {
 
     # Parse named arguments
     while [ $# -gt 0 ]; do
+        (($# > 1)) || [[ $1 == -draw_outline ]] || _com_dzen2_missing_value "$1"
         case "$1" in
             -width) _com_dzen2_draw_stacked_bar_width="$2"; shift 2;;
             -height) _com_dzen2_draw_stacked_bar_height="$2"; shift 2;;
@@ -78,7 +85,7 @@ com_dzen2_draw_stacked_bar() {
         local _com_dzen2_draw_stacked_bar_bar_width=$((_com_dzen2_draw_stacked_bar_value * _com_dzen2_draw_stacked_bar_available_width / _com_dzen2_draw_stacked_bar_max_value))
 
         if ((_com_dzen2_draw_stacked_bar_bar_width > 0)); then
-            _com_dzen2_draw_stacked_bar_res="${_com_dzen2_draw_stacked_bar_res}^fg(${_com_dzen2_draw_stacked_bar_fg_color})^r(${_com_dzen2_draw_stacked_bar_bar_width}x${_com_dzen2_draw_stacked_bar_height}})^p(${_com_dzen2_draw_stacked_bar_padding},0)"
+            _com_dzen2_draw_stacked_bar_res="${_com_dzen2_draw_stacked_bar_res}^fg(${_com_dzen2_draw_stacked_bar_fg_color})^r(${_com_dzen2_draw_stacked_bar_bar_width}x${_com_dzen2_draw_stacked_bar_height})^p(${_com_dzen2_draw_stacked_bar_padding},0)"
             _com_dzen2_draw_stacked_bar_rendered_width=$((_com_dzen2_draw_stacked_bar_rendered_width + _com_dzen2_draw_stacked_bar_bar_width + _com_dzen2_draw_stacked_bar_padding))
         fi
     done
@@ -120,6 +127,7 @@ com_dzen2_draw_h_stacked_bars() {
 
     # Parse named arguments
     while [ $# -gt 0 ]; do
+        (($# > 1)) || _com_dzen2_missing_value "$1"
         case "$1" in
             -bar_width) _com_dzen2_draw_h_stacked_bars_bar_width="$2"; shift 2;;
             -height) _com_dzen2_draw_h_stacked_bars_height="$2"; shift 2;;
@@ -284,6 +292,7 @@ com_dzen2_draw_centered_bars() {
 
     # Parse named arguments
     while [ $# -gt 0 ]; do
+        (($# > 1)) || _com_dzen2_missing_value "$1"
         case "$1" in
             -bar_width) _com_dzen2_draw_centered_bars_bar_width="$2"; shift 2;;
             -height) _com_dzen2_draw_centered_bars_height="$2"; shift 2;;
@@ -365,7 +374,7 @@ com_dzen2_draw_flags() {
     local _com_dzen2_draw_flags_color_on="<WIDGET_ACTIVE>"
     local _com_dzen2_draw_flags_color_all_off="<WIDGET_INACTIVE>"
     local _com_dzen2_draw_flags_color_bg="<WIDGET_FLAG_BG>"
-    local _com_dzen2_draw_flags_color_fg="<WIDGET_FLAG_FG>"
+    local _com_dzen2_draw_flags_color_fg=""         # text; unset: color_bg when ON, border color when OFF
     local _com_dzen2_draw_flags_name_size=50
     local _com_dzen2_draw_flags_y_padding=2
     local _com_dzen2_draw_flags_fn_main="<FN_MAIN>" # will be rendered as ^fn()
@@ -384,6 +393,7 @@ com_dzen2_draw_flags() {
 
     # override params
     while [[ $# -gt 0 ]]; do
+        (($# > 1)) || _com_dzen2_missing_value "$1"
         case "$1" in
             -label) _com_dzen2_draw_flags_label="$2"; shift 2;;
             -label_size) _com_dzen2_draw_flags_label_size="$2"; shift 2;;
@@ -399,7 +409,7 @@ com_dzen2_draw_flags() {
             -fn_2rows_y_offset) _com_dzen2_draw_flags_fn_2rows_y_offset="$2"; shift 2;;
             -flag_align) _com_dzen2_draw_flags_flag_align="$2"; shift 2;;
             -flag_x_padding) _com_dzen2_draw_flags_flag_x_padding="$2"; shift 2;;
-            *) echo "com_dzen2_draw_flags(): Unknown parameter: $1"; exit 1;;
+            *) com_log_error "com_dzen2_draw_flags(): Unknown parameter: $1"; exit 1;;
         esac
     done
 
@@ -421,7 +431,7 @@ com_dzen2_draw_flags() {
         if ((_com_dzen2_draw_flags_label_highlight == 1)); then
             _com_dzen2_draw_flags_setup_label_area="^p()^fg(${_com_dzen2_draw_flags_color_on})^r(${_com_dzen2_draw_flags_label_size}x${_com_dzen2_draw_flags_height})^fg(${_com_dzen2_draw_flags_color_bg})"
         else
-            _com_dzen2_draw_flags_setup_label_area="^p()^fg(${_com_dzen2_draw_flags_color_on})^ro(${_com_dzen2_draw_flags_label_size}x${_com_dzen2_draw_flags_height}})"
+            _com_dzen2_draw_flags_setup_label_area="^p()^fg(${_com_dzen2_draw_flags_color_on})^ro(${_com_dzen2_draw_flags_label_size}x${_com_dzen2_draw_flags_height})"
         fi
         _com_dzen2_draw_flags_set_border_color="^fg(${_com_dzen2_draw_flags_color_on})"
     else
@@ -438,6 +448,9 @@ com_dzen2_draw_flags() {
     # set 2 rows font
     _com_dzen2_draw_flags_res+="^fn($_com_dzen2_draw_flags_fn_2rows)"
 
+    local _com_dzen2_draw_flags_on_fg=${_com_dzen2_draw_flags_color_fg:-$_com_dzen2_draw_flags_color_bg}
+    local _com_dzen2_draw_flags_off_fg=${_com_dzen2_draw_flags_color_fg:+"^fg($_com_dzen2_draw_flags_color_fg)"}
+
     local _com_dzen2_draw_flags_index=0
     # draw flag state
     for _com_dzen2_draw_flags_key in "${_com_dzen2_draw_flags_keys_to_render_ref[@]}"; do
@@ -451,17 +464,17 @@ com_dzen2_draw_flags() {
             # draw in top
             _com_dzen2_draw_flags_res+="${_com_dzen2_draw_flags_set_border_color}^p(_TOP)^p(-3;${_com_dzen2_draw_flags_y_padding})"
             if [[ "${_com_dzen2_draw_flags_dictionary_ref[$_com_dzen2_draw_flags_key]}" == "ON" ]]; then
-                _com_dzen2_draw_flags_res+="^r(${_com_dzen2_draw_flags_name_size}x$((_com_dzen2_draw_flags_height / 2 + 1)))^fg(${_com_dzen2_draw_flags_color_bg})$_com_dzen2_draw_flags_label_cmd"
+                _com_dzen2_draw_flags_res+="^r(${_com_dzen2_draw_flags_name_size}x$((_com_dzen2_draw_flags_height / 2 + 1)))^fg(${_com_dzen2_draw_flags_on_fg})$_com_dzen2_draw_flags_label_cmd"
             else
-                _com_dzen2_draw_flags_res+="^ro(${_com_dzen2_draw_flags_name_size}x$((_com_dzen2_draw_flags_height / 2  +1)))$_com_dzen2_draw_flags_label_cmd"
+                _com_dzen2_draw_flags_res+="^ro(${_com_dzen2_draw_flags_name_size}x$((_com_dzen2_draw_flags_height / 2  +1)))$_com_dzen2_draw_flags_off_fg$_com_dzen2_draw_flags_label_cmd"
             fi
         else
             # draw in bottom
             _com_dzen2_draw_flags_res+="${_com_dzen2_draw_flags_set_border_color}^p(_TOP)^p(-$((_com_dzen2_draw_flags_name_size + 2));${_com_dzen2_draw_flags_y_padding})"
             if [[ "${_com_dzen2_draw_flags_dictionary_ref[$_com_dzen2_draw_flags_key]}" == "ON" ]]; then
-                _com_dzen2_draw_flags_res+="^r(${_com_dzen2_draw_flags_name_size}x$((_com_dzen2_draw_flags_height / 2))-0+$((_com_dzen2_draw_flags_height / 2)))^fg(${_com_dzen2_draw_flags_color_bg})$_com_dzen2_draw_flags_label_cmd"
+                _com_dzen2_draw_flags_res+="^r(${_com_dzen2_draw_flags_name_size}x$((_com_dzen2_draw_flags_height / 2))-0+$((_com_dzen2_draw_flags_height / 2)))^fg(${_com_dzen2_draw_flags_on_fg})$_com_dzen2_draw_flags_label_cmd"
             else
-                _com_dzen2_draw_flags_res+="^ro(${_com_dzen2_draw_flags_name_size}x$((_com_dzen2_draw_flags_height / 2 ))-0+$((_com_dzen2_draw_flags_height / 2)))$_com_dzen2_draw_flags_label_cmd"
+                _com_dzen2_draw_flags_res+="^ro(${_com_dzen2_draw_flags_name_size}x$((_com_dzen2_draw_flags_height / 2 ))-0+$((_com_dzen2_draw_flags_height / 2)))$_com_dzen2_draw_flags_off_fg$_com_dzen2_draw_flags_label_cmd"
             fi
         fi
         _com_dzen2_draw_flags_index=$((_com_dzen2_draw_flags_index+1)) # 1px - border

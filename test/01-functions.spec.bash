@@ -193,6 +193,42 @@ test_escape_markup() {
     done
 }
 
+# A timeout guards against the old endless `shift 2` loop.
+test_draw_option_without_value() {
+    local call message
+    for call in \
+        'com_dzen2_draw_stacked_bar res -width' \
+        'com_dzen2_draw_h_stacked_bars res -values 1 -stacks' \
+        'com_dzen2_draw_centered_bars res a a -height' \
+        'com_dzen2_draw_flags res names states keys -label'; do
+        assert_fails timeout 5 "$TEST_BASH" -c 'source "$MODULE_CORE_DIR/functions"
+            CFG_BACKEND=dzen2 CFG_HEIGHT=20; com_backend_load; '"$call" 2> "$TMP_DIR/error"
+        file_text "$TMP_DIR/error"; message=$text
+        assert_has "$message" "[ERROR] ${call%% *}(): Option ${call##* } needs a value"
+    done
+    CFG_BACKEND=dzen2 CFG_HEIGHT=20; com_backend_load
+    com_dzen2_draw_stacked_bar res -values 50 -draw_outline
+    assert_has "$res" '^ro(100x4)'
+    assert_lacks "$res" '}'
+}
+
+test_draw_flags_text_color() {
+    CFG_BACKEND=dzen2 CFG_HEIGHT=20; com_backend_load
+    local -A names=([a]=A [b]=B [c]=C [d]=D) states=([a]=ON [b]=ON [c]=OFF [d]=OFF)
+    local -a keys=(a b c d)
+    local plain red key
+    com_dzen2_draw_flags plain names states keys -label L -label_highlight 0
+    com_dzen2_draw_flags red names states keys -label L -color_fg red
+    # Without -color_fg: background colour on filled flags, border colour on empty ones.
+    for key in A B; do assert_has "$plain" "^fg(<WIDGET_FLAG_BG>)^p(-49;0)^ba(49,_CENTER)$key"; done
+    assert_has "$plain" '^ro(50x9)^p(-49;0)^ba(49,_CENTER)C'
+    assert_has "$plain" '^ro(50x8-0+8)^p(-49;0)^ba(49,_CENTER)D'
+    assert_lacks "$plain" '}'
+    for key in A B; do assert_has "$red" "^fg(red)^p(-49;0)^ba(49,_CENTER)$key"; done
+    assert_has "$red" '^ro(50x9)^fg(red)^p(-49;0)^ba(49,_CENTER)C'
+    assert_has "$red" '^ro(50x8-0+8)^fg(red)^p(-49;0)^ba(49,_CENTER)D'
+}
+
 test_cava_frame_text() {
     source "$MODULE_CORE_DIR/sc.functions"
     local c_height=7 result
