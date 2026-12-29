@@ -12,6 +12,8 @@ com_util_check_dependencies nolifebar-pa-status pactl
 mod_init_vars() {
     c_sink_name="default"         # PulseAudio sink name to monitor.
     c_toggle_volume_min=20        # Volume level on right-click. Click again to restore the volume level.
+    # A click changes the known volume, so a repeated record is not old news.
+    c_deduplicate_data=0
 }
 
 mod_draw_default() {
@@ -58,17 +60,23 @@ mod_draw_lemonbar() {
         "%{A3:kill -USR1 $$:}%{F<WIDGET_INACTIVE>}vol $value%{A}%{A}%{A}%{A}"
 }
 
-g_pulse_toggle_volume=0  # variable for saving last volume level
+g_pulse_toggle_volume=''  # volume to restore on the next right click
 
 pulse_toggle_volume_level() {
-    local current_volume
-    current_volume=$(LC_ALL=C pactl get-sink-volume "$g_pulse_sink" | awk '{print $5}' | tr -d '%')
-    if [[ "$current_volume" == "$c_toggle_volume_min" ]]; then
-        pactl set-sink-volume "$g_pulse_sink" "${g_pulse_toggle_volume}%"
-    else
-        g_pulse_toggle_volume="$current_volume"
-        pactl set-sink-volume "$g_pulse_sink" "$c_toggle_volume_min%"
+    local current=${g_pulse_volume:-} target=$c_toggle_volume_min
+    [[ -n $current ]] || return 0
+    if [[ $current == "$c_toggle_volume_min" ]]; then
+        # Nothing to restore when the volume was not lowered by a click.
+        [[ -n $g_pulse_toggle_volume ]] || return 0
+        target=$g_pulse_toggle_volume
     fi
+    if ! pactl set-sink-volume "$g_pulse_sink" "$target%"; then
+        com_log_error "pactl failed to set the volume of $g_pulse_sink"
+        return 0
+    fi
+    [[ $current == "$c_toggle_volume_min" ]] || g_pulse_toggle_volume=$current
+    # The next click may come before pa-status reports the new volume.
+    g_pulse_volume=$target
 }
 
 mod_on_action() { [[ $1 != 1 ]] || pulse_toggle_volume_level >&2; }
@@ -77,6 +85,8 @@ mod_on_data() {
     local -a fields
     com_util_str_split_fields fields "$1"
     ((${#fields[@]} >= 6)) || return 1
+    # A volume saved for one device must not be set on another.
+    [[ ${fields[5]} == "${g_pulse_sink:-}" ]] || g_pulse_toggle_volume=''
     g_pulse_volume=${fields[1]}; g_pulse_muted=${fields[3]}; g_pulse_sink=${fields[5]}
 }
 mod_render() { [[ -z ${g_pulse_sink:-} ]] || com_module_draw "$g_pulse_volume" "$g_pulse_muted" "$g_pulse_sink"; }

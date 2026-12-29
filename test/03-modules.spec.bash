@@ -420,6 +420,7 @@ SCRIPT
     run_module pulse <<'SCRIPT'
 g_pulse_sink=test-sink
 c_toggle_volume_min=10
+g_pulse_volume=42
 pulse_toggle_volume_level
 printf '%s %s\n' "$g_pulse_toggle_volume" "$LC_ALL"
 SCRIPT
@@ -1026,6 +1027,54 @@ SCRIPT
     assert_has "$output" 'a^^ca(1,x)'
     assert_has "$output" 'a^^fg(red) ^^ca(1,reboot)'
     assert_has "$output" '^ca(1, echo KILL 42)[X]^ca()'
+}
+
+test_pulse_toggle_restores_only_a_saved_volume() {
+    stub pactl <<'SCRIPT'
+printf '%s\n' "$*" >> "$TMP_DIR/calls"
+[[ ! -f $TMP_DIR/broken ]]
+SCRIPT
+    run_module pulse <<'SCRIPT'
+g_pulse_sink=out c_toggle_volume_min=20
+click() { mod_on_action 1; printf '%s %s %s\n' "$?" "$g_pulse_volume" "$g_pulse_toggle_volume"; }
+data() { mod_on_data "Volume: $1 Muted: no Sink: $2"; }
+data 20 out; click   # nothing was saved: keep the volume
+data 65 out; click
+click                # no new data between two clicks
+click
+data 20 phones; click  # another device: the saved volume is not for it
+: > "$TMP_DIR/broken"
+data 40 out; click     # a failure changes nothing and keeps the module
+SCRIPT
+    assert_eq "$output" $'0 20 \n0 20 65\n0 65 65\n0 20 65\n0 20 \n0 40 \n'
+    assert_file "$TMP_DIR/calls" $'set-sink-volume out 20%\nset-sink-volume out 65%\nset-sink-volume out 20%\nset-sink-volume out 20%\n'
+    assert_has "$diagnostics" '[ERROR] pactl failed'
+}
+
+# The volume goes back before the panel saw the change: the record repeats the
+# last delivered one and must still arrive.
+test_pulse_repeated_volume_after_a_click_is_shown() {
+    export CFG_BACKEND=plain MOD_NAME=MOD_PULSE
+    stub nolifebar-pa-status <<< 'exec cat'
+    stub pactl <<'SCRIPT'
+: > "$TMP_DIR/busy"
+until [[ -f $TMP_DIR/go ]]; do sleep .02; done
+SCRIPT
+    # The setup of this file replaced the FIFO, make it again.
+    rm -f "$FIFO_FILE"; mkfifo "$FIFO_FILE"; open_fifo output "$FIFO_FILE"
+    start_shell <<'SCRIPT'
+exec bash "$MODULE_CORE_DIR/mod_pulse"
+SCRIPT
+    input $'Volume: 65 Muted: no Sink: out\n'
+    expect_frame $'Vol: 65%\n'
+    signal USR1
+    await test -f "$TMP_DIR/busy"
+    input $'Volume: 20 Muted: no Sink: out\nVolume: 65 Muted: no Sink: out\n'
+    pause 100
+    : > "$TMP_DIR/go"
+    expect_line output $'Vol: 20%\n'
+    expect_line output $'Vol: 65%\n'
+    stop
 }
 
 run_tests
