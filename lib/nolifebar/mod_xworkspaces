@@ -56,16 +56,17 @@ mod_init_dzen2_vars() {
 }
 
 mod_init_lemonbar_vars() {
+    # Colours come from the renderer. It ignores c_print_wrapped,
+    # c_print_current_wrapped and c_print_no_windows.
+
     c_show_empty=0              # 1: show workspaces without windows
     c_print_action_cmd='%%{A1:xdotool set_desktop %i:}%s%%{A}'      # Left click selects
     c_print_action_cmd_prev='%%{A4:xdotool set_desktop %i:}%s%%{A}' # Wheel up
     c_print_action_cmd_next='%%{A5:xdotool set_desktop %i:}%s%%{A}' # Wheel down
-    c_print_no_windows=' %s '            # Not current, no windows
-    c_print_with_windows=' %s '          # Not current, with windows
+    c_print_with_windows=' %s '          # Not current, with or without windows
     c_print_current_no_windows=' %s '    # Current, no windows
     c_print_current_with_windows=' %s '  # Current, with windows
     c_print_urgent=' %s '                # With an urgent window
-    c_print_wrapped='%s'                 # Around the whole module
 }
 
 mod_draw_default() {

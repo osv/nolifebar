@@ -18,7 +18,8 @@ declare -A g_battery_info
 mod_init_vars() {
     c_interval=5                          # Seconds between samples; 30 without a battery
     c_battery_device=""                   # Directory name such as BAT0; empty: the first BAT*
-    c_low_battery_threshold=50            # While discharging, dzen2 and lemonbar turn red below this %
+    # Red below this %, except while charging; in dzen2 also not when full
+    c_low_battery_threshold=50
     c_critical_battery_threshold=15       # %, same colour as the low one for now
     c_battery_path="/sys/class/power_supply" # Directory with the batteries
     c_show_no_battery=0                   # Without a battery: 1 prints "No Battery", 0 an empty frame
