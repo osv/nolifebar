@@ -133,4 +133,59 @@ test_second_instance_refuses_and_keeps_the_first() {
     stop
 }
 
+# Real X server, two dzen2 windows stand in for application windows.
+window_title() { xprop -id "$1" -f _NET_WM_NAME 8u -set _NET_WM_NAME "$2"; }
+activate() { xprop -root -f _NET_ACTIVE_WINDOW 32x -set _NET_ACTIVE_WINDOW "$1"; }
+open_window() {
+    start_shell <<SCRIPT
+exec dzen2 -p -title-name $1 </dev/null
+SCRIPT
+    await xdotool search --name "^$1\$" > /dev/null
+    window=$(xdotool search --name "^$1\$")
+}
+test_xtitle_follows_the_initial_window_and_survives_destroy() {
+    local tool build=${MULTIPLEXER%/*}
+    for tool in Xvfb xprop xdotool dzen2; do command -v "$tool" > /dev/null || skip; done
+    # Not built when configured with --disable-nolifebar-xtitle.
+    grep -q '^nolifebar-xtitle\$' "$build/Makefile" || skip
+    make -s -C "$build" nolifebar-xtitle >&2
+
+    start_shell <<'SCRIPT'
+exec Xvfb -displayfd 1 -screen 0 320x200x24 -nolisten tcp 2>/dev/null
+SCRIPT
+    read_line "$proc.out" 10000
+    export DISPLAY=:${line%$'\n'}
+
+    local window first other first_pid first_proc
+    open_window nlb-first
+    first=$window first_pid=$pid first_proc=$proc
+    open_window nlb-other
+    other=$window
+    window_title "$first" first
+    window_title "$other" other
+    activate "$first"
+
+    start_shell <<SCRIPT
+exec "$build/nolifebar-xtitle"
+SCRIPT
+    local xtitle=$proc
+    expect_line "$xtitle.out" $'first\n'
+    window_title "$first" changed
+    expect_line "$xtitle.out" $'changed\n'
+
+    activate "$other"
+    expect_line "$xtitle.out" $'other\n'
+    window_title "$first" unseen
+    window_title "$other" second
+    expect_line "$xtitle.out" $'second\n'
+
+    signal TERM "$first_pid"
+    rpc "wait $first_proc 3000"
+    activate "$first" # the window no longer exists
+    expect_line "$xtitle.out" $'\n'
+    activate "$other"
+    expect_line "$xtitle.out" $'second\n'
+    alive "$xtitle"
+}
+
 run_tests
