@@ -187,8 +187,7 @@ with `chmod +x mod_clock`:
 
 ```bash
 #!/usr/bin/env bash
-source "$MODULE_CORE_DIR/functions"
-[[ ! -f "$RESOURCE_FILE" ]] || source "$RESOURCE_FILE"
+source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 mod_init_vars() {
     c_format='%(%H:%M)T'
@@ -240,8 +239,13 @@ MOD_CLOCK_init_vars() {
 ```
 
 The `c_` prefix denotes configuration values; `g_<module>_` denotes runtime state. These
-are naming conventions, not mandatory config declarations. Source the config
-before calling `com_module_run`; init hooks run after the module's defaults are set.
+are naming conventions, not mandatory config declarations.
+
+The first line of a module sources [module](lib/nolifebar/module). It loads
+`functions` and then the bar config; init hooks run later, in `com_module_run`, after
+the module's defaults are set. A module that sources `functions` and
+`$RESOURCE_FILE` itself keeps working. Use one form only: a config read twice
+can wrap its own hooks in themselves.
 
 A module can supply `mod_draw_dzen2`, `mod_draw_OTHER_BACKEND` and a plain-text
 `mod_draw_default`. A config can supply a renderer without editing the module:
@@ -321,8 +325,7 @@ or override `c_source` in `MOD_SENSOR_init_vars`.
 
 ```bash
 #!/usr/bin/env bash
-source "$MODULE_CORE_DIR/functions"
-[[ ! -f "$RESOURCE_FILE" ]] || source "$RESOURCE_FILE"
+source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 mod_init_vars() {
     c_source=(sensor-program --stream)

@@ -2,11 +2,7 @@
 
 set -e
 
-: "${MODULE_CORE_DIR:=$(dirname $0)}"
-. "$MODULE_CORE_DIR/functions"
-[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
-
-com_log_info "Executing CPU Bars Plugin"
+source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 mod_init_vars() {
     c_interval=1
@@ -89,7 +85,6 @@ mod_draw_lemonbar() {
 cpu_bars_toggle_cpu_view() {
   com_log_info "Signal received: g_cpu_bars_show_total_only=${g_cpu_bars_show_total_only}"
   g_cpu_bars_show_total_only=$((g_cpu_bars_show_total_only ? 0 : 1))
-  com_legacy_request_redraw
 }
 
 cpu_bars_show_popup() {
@@ -131,9 +126,6 @@ cpu_bars_popup_action() {
         *) com_log_error "Unknown popup command: $1"; return 1 ;;
     esac
 }
-
-trap 'cpu_bars_toggle_cpu_view' SIGUSR1
-trap 'cpu_bars_show_popup&' SIGUSR2
 
 declare -a g_cpu_bars_previous_stats
 declare -a g_cpu_bars_current_stats

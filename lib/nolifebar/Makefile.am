@@ -3,6 +3,7 @@ dist_plugins_SCRIPTS = \
 	functions \
 	dzen2.functions \
 	lemonbar.functions \
+	module \
 	events \
 	popup \
 	themes \

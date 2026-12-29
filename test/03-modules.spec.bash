@@ -248,7 +248,7 @@ waits=0
 com_event_collect_wait() { ((++waits < 3)) || exit 0; }
 network_run_ping_cmd
 SCRIPT
-    assert_eq "$diagnostics" $'Executing Network Plugin\nping exited, retry in 30 s. ping: github.com: no DNS\n'
+    assert_eq "$diagnostics" $'ping exited, retry in 30 s. ping: github.com: no DNS\n'
 }
 
 test_network_ping_exit_is_retried() {
@@ -291,7 +291,7 @@ mod_init_vars
 mod_draw_default || exit 11
 SCRIPT
     assert_eq "$output" $'\n'
-    assert_eq "$diagnostics" $'Executing Network Plugin\n'
+    assert_eq "$diagnostics" ''
 }
 
 test_network_wireless_interface() {
@@ -569,6 +569,26 @@ SCRIPT
     assert_has "$reply" '^ba('
 }
 
+# A second read would run the hooks of a config twice.
+test_config_is_read_once() {
+    printf '%s\n' 'printf x >> "$TMP_DIR/reads"' > "$RESOURCE_FILE"
+    local header
+    for header in $'source "$MODULE_CORE_DIR/functions"\nsource "$RESOURCE_FILE"' \
+        'source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"'; do
+        rm -f "$TMP_DIR/reads"
+        start_shell <<SCRIPT
+$header
+MOD_NAME=MOD_EXTERNAL
+mod_draw_default() { printf 'frame\n'; }
+mod_loop() { com_module_draw; exit 0; }
+com_module_run
+SCRIPT
+        expect_exit 0
+        drain "$proc.out"; assert_eq "$reply" $'frame\n'
+        assert_file "$TMP_DIR/reads" x
+    done
+}
+
 # Popups are drawn by dzen2 with every backend, but the module stays small.
 test_popup_from_another_backend() {
     printf '%s\n' 'CFG_BACKEND=lemonbar' 'CFG_DZEN2_POPUP_CMD=(popup-backend)' > "$RESOURCE_FILE"
@@ -718,36 +738,111 @@ $script"
     assert_has "$diagnostics" 'xmonadctl not found'
 }
 
-test_disk_clicks_keep_process_alive() {
-    start_module disk_io <<'SCRIPT'
-g_disk_io_show_short_metric=1
-c_visible_metrics_short=()
-c_visible_metrics_long=()
-com_dzen2_draw_log_history() { printf -v "$1" 'history-%s' "$g_disk_io_show_short_metric"; }
-_com_module_draw_fn=mod_draw_dzen2
-com_module_draw
-while :; do com_legacy_wait .05 com_module_draw; done
+test_module_actions_toggle_views_without_rendering() {
+    local name
+    for name in disk_io network nvidia cpu_bars time; do
+        run_module "$name" <<'SCRIPT'
+mod_init_vars
+com_module_draw() { exit 90; }
+mod_on_action 1
+[[ ! -e "$FIFO_FILE" ]] || exit 92
 SCRIPT
-    expect_line "$proc.err" $'Executing Disk IO Plugin\n'
-    read_line "$proc.out"
-    assert_has "$line" "kill -SIGUSR1 $pid"; assert_has "$line" "kill -SIGUSR2 $pid"
+        assert_has "$diagnostics" 'Signal received: '
+    done
+}
+
+test_disk_and_network_actions_change_the_view() {
+    run_module disk_io <<'SCRIPT'
+mod_init_vars
+g_disk_io_show_short_metric=1
+mod_on_action 1; printf %s "$g_disk_io_show_short_metric"
+mod_on_action 2; printf %s "$g_disk_io_show_short_metric"
+SCRIPT
+    assert_eq "$output" 01
+    run_module network <<'SCRIPT'
+mod_init_vars
+g_network_show_short_metric=1
+mod_on_action 1; printf %s "$g_network_show_short_metric"
+mod_on_action 1; printf %s "$g_network_show_short_metric"
+SCRIPT
+    assert_eq "$output" 01
+}
+
+# Without MODULE_CORE_DIR the module header finds the library beside itself.
+test_module_runs_without_the_launcher() {
+    export CFG_BACKEND=plain MOD_NAME=MOD_TIME
+    mkfifo "$FIFO_FILE"; open_fifo output "$FIFO_FILE"
+    start_shell <<'SCRIPT'
+exec env -u MODULE_CORE_DIR -u TMP_DIR bash "$CORE/mod_time"
+SCRIPT
+    read_line output
+    assert_has "$line" :
+    alive
+    stop
+}
+
+test_disk_frame_has_click_bindings() {
+    run_module disk_io <<'SCRIPT'
+mod_init_vars
+c_visible_metrics_short=()
+com_dzen2_draw_log_history() { printf -v "$1" history; }
+mod_draw_dzen2
+printf 'PID %s\n' "$$"
+SCRIPT
+    local shell_pid=${output##*PID }; shell_pid=${shell_pid%$'\n'}
+    assert_has "$output" "^ca(1, kill -SIGUSR1 $shell_pid)^ca(3, kill -SIGUSR2 $shell_pid)"
+}
+
+# Shipped modules use the event API. An external module with the old header and
+# signal traps still redraws with com_legacy_*.
+legacy_module() {
+    {
+        cat <<'MODULE'
+source "$MODULE_CORE_DIR/functions"
+source "$RESOURCE_FILE"
+g_view=1
+toggle_view() {
+    g_view=$((g_view ? 0 : 1))
+    com_log_info "view=$g_view"
+    com_legacy_request_redraw
+}
+trap toggle_view SIGUSR1 SIGUSR2
+com_log_info ready
+MODULE
+        cat
+    } > "$TMP_DIR/legacy.bash"
+    start_shell < "$TMP_DIR/legacy.bash"
+}
+run_legacy_module() {
+    legacy_module
+    expect_exit 0
+    drain "$proc.out"; output=$reply
+}
+
+test_legacy_clicks_keep_process_alive() {
+    legacy_module <<'SCRIPT'
+render() { printf 'view-%s\n' "$g_view"; }
+render
+while :; do com_legacy_wait .05 render; done
+SCRIPT
+    expect_line "$proc.err" $'ready\n'
+    expect_line "$proc.out" $'view-1\n'
     local action mode
     for action in USR1 USR2 USR2; do
         case $action:$mode in USR1:*) mode=0;; USR2:0) mode=1;; *) mode=0;; esac
         signal "$action"
-        expect_line "$proc.err" "Signal received: g_disk_io_show_short_metric=$mode"$'\n'
-        expect_file "$FIFO_FILE" "history-$mode"
+        expect_line "$proc.err" "view=$mode"$'\n'
+        expect_file "$FIFO_FILE" "view-$mode"
         alive
     done
 }
 
 test_click_during_large_frame_is_redrawn_by_main_process() {
     mkfifo "$FIFO_FILE"; open_fifo output "$FIFO_FILE"
-    start_module disk_io <<'SCRIPT'
-g_disk_io_show_short_metric=1
+    legacy_module <<'SCRIPT'
 calls=0
 render() {
-    local mode="$g_disk_io_show_short_metric"
+    local mode="$g_view"
     calls=$((calls + 1))
     printf '%s:%s:' "$BASHPID" "$mode"
     printf '%05000d' 0
@@ -768,9 +863,8 @@ SCRIPT
 }
 
 test_wait_handles_click_without_advancing_sampling_deadline() {
-    run_module disk_io <<'SCRIPT'
-g_disk_io_show_short_metric=1
-render() { printf '%s\n' "$g_disk_io_show_short_metric"; }
+    run_legacy_module <<'SCRIPT'
+render() { printf '%s\n' "$g_view"; }
 # An already pending click must be serviced even before entering read.
 kill -USR1 "$$"
 start=${EPOCHREALTIME/./}
@@ -827,25 +921,23 @@ cpu_bars_build_draw_args
 cpu_bars_redraw
 # The next sampling interval may have a new baseline but no new final sample.
 g_cpu_bars_previous_stats=('cpu 40 0 0 360 0 0 0 0 0 0')
-kill -USR1 "$$"
-com_legacy_wait .01 cpu_bars_redraw
-cat "$FIFO_FILE"
+mod_on_action 1
+mod_render
 SCRIPT
     [[ $output == *$'10 0\n10 1\n' ]]
 }
 
 test_stream_read_preserves_partial_lines_across_clicks_and_timeouts() {
-    start_module disk_io <<'SCRIPT'
-g_disk_io_show_short_metric=1
+    legacy_module <<'SCRIPT'
 sample=initial
-render() { printf '%s|%s\n' "$sample" "$g_disk_io_show_short_metric"; }
+render() { printf '%s|%s\n' "$sample" "$g_view"; }
 while com_legacy_read_line record render; do
     sample="$record"
     com_legacy_publish render
 done
 printf 'EOF\n'
 SCRIPT
-    expect_line "$proc.err" $'Executing Disk IO Plugin\n'
+    expect_line "$proc.err" $'ready\n'
     input $'complete\n'; expect_file_eq "$FIFO_FILE" $'complete|1\n'
     input part; pause 50; signal USR1
     expect_file_eq "$FIFO_FILE" $'complete|0\n'
@@ -854,17 +946,12 @@ SCRIPT
     drain "$proc.out"; assert_eq "$reply" $'EOF\n'
 }
 
-test_click_handlers_only_request_redraw() {
-    local name
-    for name in disk_io network nvidia cpu_bars; do
-        run_module "$name" <<'SCRIPT'
-mod_init_vars
-com_module_draw() { exit 90; }
-update() { exit 91; }
+test_legacy_click_handlers_only_request_redraw() {
+    run_legacy_module <<'SCRIPT'
+render() { exit 90; }
 kill -USR1 "$$"
 [[ "$_com_legacy_redraw_pending" == 1 && ! -e "$FIFO_FILE" ]] || exit 92
 SCRIPT
-    done
 }
 
 test_nvidia_idle_click_keeps_collector_and_latest_sample() {

@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
 
-: "${MODULE_CORE_DIR:=$(dirname $0)}"
-. "$MODULE_CORE_DIR/functions"
-[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
-: "${TMP_DIR:=/tmp}"
-
-com_log_info "Executing XKeyboard Plugin"
+source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 com_util_check_dependencies nolifebar-kbd
 
@@ -21,7 +16,6 @@ mod_init_vars() {
     )
     c_additional_render_params=()
 }
-
 
 mod_draw_default() {
 

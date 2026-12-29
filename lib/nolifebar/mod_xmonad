@@ -11,12 +11,7 @@
 # xmonad has to publish these properties and accept the xmonadctl commands used
 # for clicks. Minimal working config: share/nolifebar/examples/xmonad.hs
 
-: "${MODULE_CORE_DIR:=$(dirname $0)}"
-. "$MODULE_CORE_DIR/functions"
-[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
-: "${TMP_DIR:=/tmp}"
-
-com_log_info "Executing XMonad Plugin"
+source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 com_util_check_dependencies xprop
 

@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 
-: "${MODULE_CORE_DIR:=$(dirname $0)}"
-source "$MODULE_CORE_DIR/functions"
-
-com_log_info "Executing Network Plugin"
-[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
+source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 declare -A c_metric_alert_treshold
 declare -A g_network_metric_alerts # ON/OFF if value > treshold in c_metric_alert_treshold
@@ -195,11 +191,7 @@ EOS
 network_toggle_short_metric() {
     g_network_show_short_metric=$((g_network_show_short_metric ? 0 : 1))
     com_log_info "Signal received: g_network_show_short_metric=$g_network_show_short_metric"
-    com_legacy_request_redraw
 }
-
-trap network_toggle_short_metric SIGUSR1
-trap 'network_show_popup&' SIGUSR2
 
 # Set the interface and signal level (dBm without the sign) of the given or the
 # first wireless interface. Both stay unchanged when there is none.
