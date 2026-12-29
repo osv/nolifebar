@@ -139,25 +139,21 @@ mod_draw_lemonbar() {
     printf '%s\n' "%{A}$reset"
 }
 
-# Helper to read sysfs file safely (strips trailing whitespace)
+# Read a sysfs attribute without trailing whitespace.
+# battery_read_sysfs result_ref file [default]
 battery_read_sysfs() {
-    local file="$1"
-    local default="${2:-}"
-    local value
-    if [[ -f "$file" ]]; then
-        value=$(< "$file") 2>/dev/null || value="$default"
-        # Trim trailing whitespace
-        echo "${value%"${value##*[![:space:]]}"}"
-    else
-        echo "$default"
-    fi
+    local -n _br_ref=$1
+    _br_ref=''
+    # Some attributes exist but fail to read.
+    [[ ! -f $2 ]] || IFS= read -r _br_ref 2>/dev/null < "$2" || :
+    _br_ref=${_br_ref%"${_br_ref##*[![:space:]]}"}
+    [[ -n $_br_ref ]] || _br_ref=${3:-}
 }
 
 # Format a single battery's info for popup
 battery_format_battery_info() {
     local bat_path="$1"
-    local bat_name
-    bat_name=$(basename "$bat_path")
+    local bat_name=${bat_path##*/}
 
     local capacity status technology manufacturer model
     local charge_full charge_full_design charge_now cycle_count
@@ -165,21 +161,28 @@ battery_format_battery_info() {
     local charge_start charge_end
 
     # Read all available info
-    capacity=$(battery_read_sysfs "$bat_path/capacity" "?")
-    status=$(battery_read_sysfs "$bat_path/status" "Unknown")
-    technology=$(battery_read_sysfs "$bat_path/technology" "")
-    manufacturer=$(battery_read_sysfs "$bat_path/manufacturer" "")
-    model=$(battery_read_sysfs "$bat_path/model_name" "")
-    charge_full=$(battery_read_sysfs "$bat_path/charge_full" "0")
-    charge_full_design=$(battery_read_sysfs "$bat_path/charge_full_design" "0")
-    charge_now=$(battery_read_sysfs "$bat_path/charge_now" "0")
-    cycle_count=$(battery_read_sysfs "$bat_path/cycle_count" "")
-    voltage_now=$(battery_read_sysfs "$bat_path/voltage_now" "0")
-    voltage_min_design=$(battery_read_sysfs "$bat_path/voltage_min_design" "0")
-    current_now=$(battery_read_sysfs "$bat_path/current_now" "0")
-    temp=$(battery_read_sysfs "$bat_path/temp" "")
-    charge_start=$(battery_read_sysfs "$bat_path/charge_control_start_threshold" "")
-    charge_end=$(battery_read_sysfs "$bat_path/charge_control_end_threshold" "")
+    battery_read_sysfs capacity "$bat_path/capacity" "?"
+    battery_read_sysfs status "$bat_path/status" "Unknown"
+    battery_read_sysfs technology "$bat_path/technology"
+    battery_read_sysfs manufacturer "$bat_path/manufacturer"
+    battery_read_sysfs model "$bat_path/model_name"
+    battery_read_sysfs charge_full "$bat_path/charge_full" 0
+    battery_read_sysfs charge_full_design "$bat_path/charge_full_design" 0
+    battery_read_sysfs charge_now "$bat_path/charge_now" 0
+    battery_read_sysfs cycle_count "$bat_path/cycle_count"
+    battery_read_sysfs voltage_now "$bat_path/voltage_now" 0
+    battery_read_sysfs voltage_min_design "$bat_path/voltage_min_design" 0
+    battery_read_sysfs current_now "$bat_path/current_now" 0
+    battery_read_sysfs temp "$bat_path/temp"
+    battery_read_sysfs charge_start "$bat_path/charge_control_start_threshold"
+    battery_read_sysfs charge_end "$bat_path/charge_control_end_threshold"
+
+    # Device strings are not markup. The popup is always dzen2, with any backend.
+    bat_name=${bat_name//^/^^}
+    status=${status//^/^^}
+    technology=${technology//^/^^}
+    manufacturer=${manufacturer//^/^^}
+    model=${model//^/^^}
 
     # Calculate health percentage
     local health="--"
@@ -187,35 +190,31 @@ battery_format_battery_info() {
         health=$((100 * charge_full / charge_full_design))
     fi
 
-    # Convert units
+    # Convert units: sysfs has microvolts, microamperes and tenths of a degree.
     local voltage_v current_ma temp_c
-    voltage_v=$(awk "BEGIN {printf \"%.2f\", $voltage_now / 1000000}")
-    current_ma=$(awk "BEGIN {printf \"%.0f\", $current_now / 1000}")
-    if [[ -n "$temp" ]]; then
-        temp_c=$(awk "BEGIN {printf \"%.1f\", $temp / 10}")
-    fi
+    LC_ALL=C printf -v voltage_v '%.2f' "${voltage_now}e-6"
+    LC_ALL=C printf -v current_ma '%.0f' "${current_now}e-3"
+    [[ -z $temp ]] || LC_ALL=C printf -v temp_c '%.1f' "${temp}e-1"
 
     # Build output
-    cat <<EOS
-^fg(<POPUP_HEADER>)^fn(<POPUP_FN_BIG>)${bat_name}: ${capacity}% ${status}^fn(<POPUP_FN>)^fg()
-EOS
+    printf '%s\n' "^fg(<POPUP_HEADER>)^fn(<POPUP_FN_BIG>)${bat_name}: ${capacity}% ${status}^fn(<POPUP_FN>)^fg()"
 
     # Health and cycles
     if [[ "$health" != "--" ]]; then
         local cycle_info=""
         [[ -n "$cycle_count" && "$cycle_count" != "0" ]] && cycle_info=" (${cycle_count} cycles)"
-        echo "  Health    : ${health}%${cycle_info}"
+        printf '%s\n' "  Health    : ${health}%${cycle_info}"
     fi
 
     # Temperature
-    [[ -n "$temp" ]] && echo "  Temp      : ${temp_c} C"
+    [[ -n "$temp" ]] && printf '%s\n' "  Temp      : ${temp_c} C"
 
     # Power info
-    echo "  Voltage   : ${voltage_v}V @ ${current_ma}mA"
+    printf '%s\n' "  Voltage   : ${voltage_v}V @ ${current_ma}mA"
 
     # Charge limits
     if [[ -n "$charge_start" && -n "$charge_end" ]]; then
-        echo "  Limits    : ${charge_start}-${charge_end}%"
+        printf '%s\n' "  Limits    : ${charge_start}-${charge_end}%"
     fi
 
     # Hardware info
@@ -223,7 +222,7 @@ EOS
     [[ -n "$manufacturer" ]] && hw_info="$manufacturer"
     [[ -n "$model" ]] && hw_info="$hw_info $model"
     [[ -n "$technology" ]] && hw_info="$hw_info ($technology)"
-    [[ -n "$hw_info" ]] && echo "^fg(<WIDGET_INACTIVE>)  ${hw_info}^fg()"
+    [[ -n "$hw_info" ]] && printf '%s\n' "^fg(<WIDGET_INACTIVE>)  ${hw_info}^fg()"
 }
 
 battery_show_popup() {
@@ -247,11 +246,10 @@ battery_show_popup() {
         content+=$'\n'
     done
 
-    # Count rows (number of newlines in content)
-    local rows
-    rows=$(echo -n "$content" | grep -c '^')
+    # One row per newline
+    local newlines=${content//[!$'\n']/}
 
-    com_dzen2_popup -title "Battery Info" -width "$width" -rows "$rows" \
+    com_dzen2_popup -title "Battery Info" -width "$width" -rows "${#newlines}" \
         -render battery_popup_render -- "$content"
 }
 
