@@ -102,11 +102,13 @@ make install
 ### Module System
 
 New modules use the shared event API in `lib/nolifebar/events`, sourced through
-`functions`. See [Writing a module](README.md#writing-a-module) for complete,
+`functions`, which `lib/nolifebar/module` loads. See [Writing a module](README.md#writing-a-module) for complete,
 copyable examples and renderer precedence.
 
-1. Source `functions`, then `$RESOURCE_FILE`; define module functions and call
-   `com_module_run` once at the end.
+1. Start with `source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"`, which loads
+   `functions` and then the config; define module functions and call
+   `com_module_run` once at the end. `functions` must not read the config itself:
+   external modules source both, and a second read can recurse in config hooks.
 2. Put defaults in `mod_init_vars`; config `MOD_<NAME>_init_vars` and backend
    hooks override them. Prefer conventions over extra config declarations.
 3. Implement `mod_loop` using `com_event_run`. For a stream, implement `mod_collect`
@@ -127,6 +129,8 @@ Renderer selection permits backend implementations in either the module or the
 config; config overrides take precedence. Preserve this and CAVA's legacy stream
 adapter when changing the API. Source EOF/worker failure stops the module and
 clears its value; never automatically restart failed modules or missing commands.
+One exception: `mod_network` starts `ping` again 30 s after it exits, because
+without network the module and the source are fine.
 
 ### Module event broker
 

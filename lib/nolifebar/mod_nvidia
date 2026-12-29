@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
 
-: "${MODULE_CORE_DIR:=$(dirname $0)}"
-. "$MODULE_CORE_DIR/functions"
-[ -f "$RESOURCE_FILE" ] && source "$RESOURCE_FILE"
-
-: "${TMP_DIR:=/tmp}"
-
-com_log_info "Executing Nvidia GPU Stats Plugin"
+source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 com_util_check_dependencies nvidia-smi
 
@@ -143,11 +137,7 @@ mod_draw_lemonbar() {
 nvidia_toggle_short_metric() {
     g_nvidia_dzen2_show_short_metric=$((g_nvidia_dzen2_show_short_metric ? 0 : 1))
     com_log_info "Signal received: g_nvidia_dzen2_show_short_metric=$g_nvidia_dzen2_show_short_metric"
-    com_legacy_request_redraw
 }
-
-trap nvidia_toggle_short_metric SIGUSR1
-trap 'nvidia_show_popup&' SIGUSR2
 
 mod_collect() {
     # Select the GPU in the producer, before latest-record coalescing.

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Header of a module: shared functions, then the bar config.
+: "${MODULE_CORE_DIR:=${BASH_SOURCE[0]%/*}}"
+: "${TMP_DIR:=/tmp}"
+source "$MODULE_CORE_DIR/functions"
+[[ ! -f ${RESOURCE_FILE:-} ]] || source "$RESOURCE_FILE"
