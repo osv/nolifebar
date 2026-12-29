@@ -98,4 +98,40 @@ SCRIPT
     alive
 }
 
+test_nvidia_unavailable_values_are_dashes() {
+    export CFG_BACKEND=plain MOD_NAME=MOD_NVIDIA
+    stub nvidia-smi <<< 'exit 0'
+    run_module nvidia <<'SCRIPT'
+mod_init_vars
+mod_on_data '0, GPU, [N/A], [N/A], [N/A], [Not Supported], 4096, 42, [Unknown Error], [N/A], 0, [N/A], 900'
+for key in fan.speed power.draw memory.total memory.free temperature.gpu utilization.decoder clocks.current.graphics utilization.gpu; do
+    printf '%s|' "${g_nvidia_metric_formatted[$key]}"
+done
+printf '\n%s\n' "${g_nvidia_metric_alerts[power.draw]}"
+mod_draw_default
+c_gpu_metrics_fmt[power.draw]='Pwr %4.1fW'
+mod_on_data '0, GPU, 1, [N/A], 1, 1, 1, 1, 1, 1, 1, 1, 1'
+printf '%s\n' "${g_nvidia_metric_formatted[power.draw]}"
+c_gpu_metrics_fmt[power.draw]='%% Pwr %% %3iW'
+mod_on_data '0, GPU, 1, [N/A], 1, 1, 1, 1, 1, 1, 1, 1, 1'
+printf '%s\n' "${g_nvidia_metric_formatted[power.draw]}"
+SCRIPT
+    assert_eq "$output" $'Fan  --%|Pwr  --W|Ttl   --M|Fre   --M|t    --°C|Dec  --%|P   --MHz|GPU  42%|\nOFF\nGPU  42%  --°\nPwr   --W\n% Pwr %  --W\n'
+    assert_lacks "$diagnostics" 'printf'
+}
+
+test_nvidia_additional_render_params_old_and_new_name() {
+    export CFG_BACKEND=dzen2 CFG_HEIGHT=24 MOD_NAME=MOD_NVIDIA
+    stub nvidia-smi <<< 'exit 0'
+    run_module nvidia <<'SCRIPT'
+mod_init_vars
+com_dzen2_draw_flags() { shift 4; printf '%s\n' "$*"; }
+g_nvidia_dzen2_show_short_metric=1
+additional_render_params=(-label OLD)
+c_additional_render_params=(-label NEW)
+nvidia_draw_flags out
+SCRIPT
+    assert_has "$output" '-flag_x_padding 3 -label OLD -label NEW'
+}
+
 run_tests

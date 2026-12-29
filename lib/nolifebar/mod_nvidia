@@ -95,6 +95,7 @@ nvidia_draw_flags() {
         -name_size 60 \
         -flag_align _LEFT \
         -flag_x_padding 3 \
+        "${additional_render_params[@]}" \
         "${c_additional_render_params[@]}"
 }
 
@@ -160,6 +161,11 @@ mod_on_data() {
     local line=${1//, /,}
     local -a fields
     com_util_str_split fields "$line" ,
+    # "[N/A]", "[Not Supported]" and the like are not measurements.
+    local i
+    for ((i = 2; i < ${#fields[@]}; i++)); do
+        [[ ${fields[i]} != \[*\] ]] || fields[i]=--
+    done
     local index=${fields[0]}
     local name=${fields[1]}
     local fan_speed=${fields[2]}
@@ -189,7 +195,15 @@ mod_on_data() {
         g_nvidia_metric_values["clocks.current.graphics"]="$clocks_graphics"
         g_nvidia_metric_values["clocks.current.memory"]="$clocks_memory"
 
-        com_util_apply_dictionary_value_format g_nvidia_metric_formatted g_nvidia_metric_values c_gpu_metrics_fmt
+        # "--" goes into the same column: %i and friends become %s without precision.
+        local key conversion='^(([^%]|%%)*%[-+ #0]*[0-9]*)(\.[0-9]*)?[diouxXfFeEgG](.*)$'
+        local -A formats=()
+        for key in "${!g_nvidia_metric_values[@]}"; do
+            formats[$key]=${c_gpu_metrics_fmt[$key]}
+            [[ ${g_nvidia_metric_values[$key]} == -- && ${formats[$key]} =~ $conversion ]] || continue
+            formats[$key]=${BASH_REMATCH[1]}s${BASH_REMATCH[4]}
+        done
+        com_util_apply_dictionary_value_format g_nvidia_metric_formatted g_nvidia_metric_values formats
         com_util_update_threshold g_nvidia_metric_alerts g_nvidia_metric_values c_gpu_metrics_alert_treshold
 }
 mod_on_action() {
