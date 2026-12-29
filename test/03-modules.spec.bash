@@ -232,9 +232,168 @@ c_ping_interval=7
 c_ping_params=(-W 2)
 exec {_com_event_wait_fd}</dev/null
 com_snapshot_emit() { printf '%s\n' "${g_network_aux[ping]}"; }
+waits=0
+com_event_collect_wait() { printf 'WAIT %s\n' "$1"; ((++waits < 1)) || exit 0; }
 network_run_ping_cmd
 SCRIPT
-    assert_eq "$output" $'47\n--\n21\n--\n--\n1\n'
+    assert_eq "$output" $'47\n--\n21\n--\n--\n1\n--\nWAIT 30\n'
+    # The same reason for an exit is logged once.
+    stub ping <<< 'echo "ping: github.com: no DNS" >&2; exit 2'
+    run_module network <<'SCRIPT'
+c_ping_interval=7
+c_ping_params=()
+exec {_com_event_wait_fd}</dev/null
+com_snapshot_emit() { :; }
+waits=0
+com_event_collect_wait() { ((++waits < 3)) || exit 0; }
+network_run_ping_cmd
+SCRIPT
+    assert_eq "$diagnostics" $'Executing Network Plugin\nping exited, retry in 30 s. ping: github.com: no DNS\n'
+}
+
+test_network_ping_exit_is_retried() {
+    stub ping <<'SCRIPT'
+if [[ ! -f $TMP_DIR/failed ]]; then
+    : > "$TMP_DIR/failed"
+    printf '64 bytes from 192.0.2.1: icmp_seq=1 ttl=64 time=11 ms\n'
+    sleep .3
+    printf 'ping: github.com: Temporary failure in name resolution\n' >&2
+    exit 2
+fi
+until [[ -f $TMP_DIR/go ]]; do sleep .02; done
+printf '64 bytes from 192.0.2.1: icmp_seq=1 ttl=64 time=48.2 ms\n'
+exec sleep 30
+SCRIPT
+    : > "$FIFO_FILE"
+    start_module network <<'SCRIPT'
+# Do not wait 30 seconds in the test.
+definition=$(declare -f com_event_collect_wait)
+eval "real_wait ${definition#com_event_collect_wait }"
+com_event_collect_wait() { if [[ $1 == 30 ]]; then real_wait .05; else real_wait "$1"; fi; }
+mod_init_vars
+c_interval=.05
+c_monitor_ssid_enable=0
+mod_init_draw
+_com_module_draw_fn=mod_draw_default
+mod_loop
+SCRIPT
+    expect_file "$FIFO_FILE" 'Ping: 11ms'
+    expect_file "$FIFO_FILE" 'Ping: --ms'
+    alive
+    : > "$TMP_DIR/go"
+    expect_file "$FIFO_FILE" 'Ping: 48ms'
+    stop
+}
+
+test_network_empty_first_frame() {
+    run_module network <<'SCRIPT'
+mod_init_vars
+mod_draw_default || exit 11
+SCRIPT
+    assert_eq "$output" $'\n'
+    assert_eq "$diagnostics" $'Executing Network Plugin\n'
+}
+
+test_network_wireless_interface() {
+    printf '%s\n' \
+        'Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE' \
+        ' face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22' \
+        '   wl0: 0000   50.  -60.  -256        0      0      0      0      0        0' \
+        ' wlan1: 0000   40.  -71.  -256        0      0      0      0      0        0' > "$TMP_DIR/wireless"
+    run_module network <<'SCRIPT'
+g_network_wireless_file=$TMP_DIR/wireless
+for wanted in '' wlan1 wl9 wl; do
+    interface=-- signal=-
+    network_get_wireless_interface_and_signal interface signal "$wanted"
+    printf '%s %s %s\n' "$?" "$interface" "$signal"
+done
+mod_init_vars
+c_monitor_ssid_interface=wl9
+com_snapshot_emit() { printf '%s\n' "${g_network_metric_values[wifi_status]}"; }
+com_event_collect_wait() { exit 0; }
+mod_collect
+SCRIPT
+    assert_eq "$output" $'0 wl0 60\n0 wlan1 71\n1 -- -\n1 -- -\nOff\n'
+}
+
+# Counters and uptime are files, each wait moves them one step forward.
+test_network_speed_uses_elapsed_time_and_survives_counter_resets() {
+    run_module network <<'SCRIPT'
+mkdir "$TMP_DIR/eth0"
+g_network_uptime_file=$TMP_DIR/uptime
+# uptime in hundredths, rx bytes of eth0, rx bytes of eth1 (- is absent)
+steps=('100000 500000 -'
+       '100050 551200 -'    # 50 KB in 0.5 s
+       '100050 602400 -'    # no time passed: the sample is skipped
+       '100250 602400 -'    # 50 KB in 2 s
+       '100350 1000 -'      # counter reset
+       '100450 103400 9000000' # 100 KB, eth1 appears
+       '100550 103400 -'    # eth1 disappears
+       '106550 103400 -'    # a minute later
+       '106650 308200 -')   # 200 KB
+step=0
+apply() {
+    local uptime rx0 rx1
+    read -r uptime rx0 rx1 <<< "${steps[step]}"
+    printf '%d.%02d 0.00\n' $((uptime / 100)) $((uptime % 100)) > "$TMP_DIR/uptime"
+    printf '%s\n' "$rx0" > "$TMP_DIR/eth0/rx_bytes"
+    printf '0\n' > "$TMP_DIR/eth0/tx_bytes"
+    rm -rf "$TMP_DIR/eth1"
+    [[ $rx1 == - ]] || { mkdir "$TMP_DIR/eth1"; printf '%s\n' "$rx1" > "$TMP_DIR/eth1/rx_bytes"; }
+}
+mod_init_vars
+c_interval=.5
+c_history_size=3
+mod_init_draw() { :; }
+g_network_interfaces=("$TMP_DIR/eth*")
+g_network_rx_history_values=(0 0 0) g_network_tx_history_values=(0 0 0)
+com_snapshot_emit() {
+    printf '%s %s %s\n' "${g_network_metric_values[rx]}" "${g_network_metric_values[rx_60]}" "${#g_network_rx_history_60[@]}"
+}
+com_event_collect_wait() {
+    [[ $1 == .5 ]] || exit 11
+    step=$((step + 1))
+    ((step < ${#steps[@]})) || exit 0
+    apply
+}
+apply
+mod_collect
+SCRIPT
+    assert_eq "$output" $'0 0 0\n100 100 1\n100 100 1\n25 40 2\n0 28 3\n100 44 4\n0 36 5\n0 0 1\n200 200 1\n'
+}
+
+test_network_ssid_is_not_markup() {
+    export CFG_BACKEND=dzen2 CFG_HEIGHT=24
+    run_module network <<'SCRIPT'
+mod_init_vars
+mod_init_draw() { :; }
+data=$(
+    g_network_metric_values=([wifi_ssid]='^ca(1,x)' [wifi_active_interface]=wl0)
+    g_network_metric_formatted=([wifi_ssid]='ID ^ca(1,x)' [wifi_active_interface]='Iw wl0')
+    com_snapshot_emit g_network_metric_values g_network_metric_formatted g_network_metric_alerts g_network_rx_history_values g_network_tx_history_values g_network_rx_history_60 g_network_tx_history_60 | { IFS= read -r -d '' record; printf '%s' "$record"; }
+)
+mod_on_data "$data" || exit 11
+printf '%s\n' "${g_network_metric_formatted[wifi_ssid]}" "${g_network_metric_values[wifi_ssid]}"
+c_visible_metrics_short=(wifi_ssid)
+g_network_show_short_metric=1
+com_dzen2_draw_log_history() { printf -v "$1" history; }
+printf 'frame=%s\n' "$(mod_draw_dzen2)"
+SCRIPT
+    assert_has "$output" $'ID ^^ca(1,x)\n^ca(1,x)\nframe='
+    assert_has "${output#*frame=}" 'ID ^^ca(1,x)'
+    assert_lacks "${output#*frame=}" 'ID ^ca('
+    # The popup is drawn by dzen2 also when the panel is lemonbar.
+    printf '%s\n' 'CFG_BACKEND=lemonbar' 'CFG_DZEN2_POPUP_CMD=(popup-backend)' > "$RESOURCE_FILE"
+    export CFG_BACKEND=lemonbar
+    stub popup-backend <<< 'cat'
+    stub nolifebar-replacer <<< 'cat'
+    run_module network <<'SCRIPT'
+com_x11_get_good_tooltip_position() { printf -v "$1" 1; printf -v "$2" 2; }
+mod_init_vars
+g_network_metric_values=([wifi_ssid]='^ca(1,x)')
+network_show_popup || exit 11
+SCRIPT
+    assert_has "$output" '^^ca(1,x)'
 }
 
 test_pactl_parser_locale_is_scoped() {
