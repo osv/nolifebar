@@ -80,4 +80,57 @@ test_crash_clears_without_restart_and_stops_children() { exercise_failure crash;
 test_missing_dependency_stops_without_restart() { exercise_failure missing_dependency; }
 test_event_worker_failure_clears_without_restart() { exercise_failure event_worker; }
 
+# A launcher with one idle module, for the restart tests.
+idle_launcher_config() {
+    config=$TMP_DIR/${TMP_DIR##*/}.rc
+    runtime_dir=/tmp/nolifebar--${config##*/}
+    cat > "$config" <<CONFIG
+CFG_MODULES=(idle)
+CFG_STATUS_BAR_CMD=(sh -c 'exec cat > "\$1"' sink "$TMP_DIR/frames")
+MAIN_format_template() { printf '[{out_idle}]\n'; }
+CONFIG
+    cat > "$TMP_DIR/mod_idle" <<'SCRIPT'
+#!/usr/bin/env bash
+printf 'alive\n' > "$FIFO_FILE"
+exec sleep 300
+SCRIPT
+    chmod +x "$TMP_DIR/mod_idle"
+}
+start_launcher() {
+    start_shell <<SCRIPT
+exec "\$TEST_BASH" "\$TEST_ROOT/bin/nolifebar-start" "$config" > "$1" 2>&1
+SCRIPT
+}
+
+test_leftover_fifos_do_not_block_start() {
+    idle_launcher_config
+    mkdir -p "$runtime_dir"
+    mkfifo "$runtime_dir/out_idle" "$runtime_dir/template.fifo"
+    # The PID is alive but belongs to something else, as after PID reuse.
+    printf '%s\n' "$BASHPID" > "$runtime_dir/launcher.pid"
+    start_launcher "$TMP_DIR/log"
+    expect_file "$TMP_DIR/frames" '[alive]'
+    assert_file "$runtime_dir/launcher.pid" "$pid"$'\n'
+    stop
+    assert_absent "$runtime_dir/launcher.pid"
+}
+
+test_second_instance_refuses_and_keeps_the_first() {
+    idle_launcher_config
+    start_launcher "$TMP_DIR/log"
+    local first=$pid first_proc=$proc inodes
+    expect_file "$TMP_DIR/frames" '[alive]'
+    inodes=$(stat -c %i "$runtime_dir/out_idle" "$runtime_dir/template.fifo")
+
+    start_launcher "$TMP_DIR/second-log"
+    expect_exit 1
+    file_has "$TMP_DIR/second-log" "already running with this config (PID $first"
+    assert_eq "$(stat -c %i "$runtime_dir/out_idle" "$runtime_dir/template.fifo")" "$inodes"
+    assert_file "$runtime_dir/launcher.pid" "$first"$'\n'
+    process_running "$first"
+
+    pid=$first proc=$first_proc
+    stop
+}
+
 run_tests

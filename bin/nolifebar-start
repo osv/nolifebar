@@ -23,6 +23,33 @@ TMP_DIR=/tmp/nolifebar--$(basename "$RESOURCE_FILE")
 mkdir -p "$TMP_DIR"
 export TMP_DIR
 template_fifo="$TMP_DIR/template.fifo"
+pid_file="$TMP_DIR/launcher.pid"
+
+# The PID may be reused by an unrelated process, so check the command line too.
+# Nix installs the script under the -wrapped name.
+is_running_launcher() {
+    local pid=$1 arg
+    local -a args=()
+    [[ $pid =~ ^[0-9]+$ && $pid != "$$" ]] || return 1
+    { mapfile -d '' -t args < "/proc/$pid/cmdline"; } 2>/dev/null || return 1
+    for arg in "${args[@]}"; do
+        [[ ${arg##*/} == @(nolifebar-start|.nolifebar-start-wrapped) ]] && return 0
+    done
+    return 1
+}
+
+# One instance per TMP_DIR. A crashed one leaves FIFOs that make mkfifo fail,
+# remove them only when their launcher is gone.
+# Modules orphaned by a killed launcher are not stopped: when one exits later,
+# it can blank the new module's value for one frame.
+old_pid=""
+if [[ -f $pid_file ]]; then read -r old_pid < "$pid_file" || true; fi
+if is_running_launcher "$old_pid"; then
+    echo "nolifebar-start is already running with this config (PID $old_pid, $TMP_DIR)" >&2
+    exit 1
+fi
+rm -f "$TMP_DIR"/out_* "$template_fifo"
+printf '%s\n' "$$" > "$pid_file"
 
 # Get the directory of the resource file
 RESOURCE_DIR=$(dirname "$RESOURCE_FILE")
@@ -163,7 +190,7 @@ cleanup_on_exit() {
 
     # Remove temporary files and FIFOs
     rm -f "$TMP_DIR"/out_*
-    rm -f "$template_fifo"
+    rm -f "$template_fifo" "$pid_file"
 }
 
 load_module() {
