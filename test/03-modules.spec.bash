@@ -982,4 +982,22 @@ SCRIPT
     assert_eq "$output" $'|1\nsda|0\n'
 }
 
+# disk_io and network take flag options under the usual name and the old one.
+test_additional_render_params_of_disk_io_and_network() {
+    export CFG_BACKEND=dzen2 CFG_HEIGHT=24
+    local module
+    for module in disk_io network; do
+        run_module "$module" <<'SCRIPT'
+mod_init_vars
+com_dzen2_draw_log_history() { printf -v "$1" history; }
+com_dzen2_draw_flags() { shift 4; printf '%s\n' "$*" >&2; }
+g_disk_io_show_short_metric=1 g_network_show_short_metric=1
+additional_render_params=(-label OLD)
+c_additional_render_params=(-label NEW)
+mod_draw_dzen2 >/dev/null
+SCRIPT
+        assert_has "$diagnostics" '-flag_x_padding 3 -label OLD -label NEW'
+    done
+}
+
 run_tests
