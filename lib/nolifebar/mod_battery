@@ -11,7 +11,7 @@ declare -A g_battery_info
 
 mod_init_vars() {
     c_interval=5                          # Update every 5 seconds
-    c_battery_device="BAT0"               # Battery device name
+    c_battery_device=""                   # Battery device name, empty - the first BAT*
     c_low_battery_threshold=50            # Alert threshold
     c_critical_battery_threshold=15       # Critical threshold
     c_battery_path="/sys/class/power_supply"
@@ -33,9 +33,19 @@ mod_init_dzen2_vars() {
 }
 
 mod_collect() {
-    local battery_full_path="$c_battery_path/$c_battery_device"
+    local battery_full_path dir
 
     while true; do
+        battery_full_path="$c_battery_path/$c_battery_device"
+        if [[ -z $c_battery_device ]]; then
+            battery_full_path=''
+            for dir in "$c_battery_path"/BAT*; do
+                [[ -d $dir ]] || continue
+                battery_full_path=$dir
+                break
+            done
+        fi
+
         # Keep monitoring so hot-plugged batteries can appear again.
         if [ ! -d "$battery_full_path" ]; then
             g_battery_info=([missing]=1)
