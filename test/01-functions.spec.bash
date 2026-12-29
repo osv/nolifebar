@@ -75,7 +75,6 @@ test_public_api() (
         mod_fields:com_util_str_split_fields
         mod_snapshot_emit:com_snapshot_emit
         mod_snapshot_read:com_snapshot_read
-        mod_snapshot_field:_com_snapshot_field
         mod_stop_tree:_com_event_stop_tree
         mod_collector_cleanup:_com_event_collector_cleanup
         mod_event_read_bytes:_com_event_read_bytes
@@ -158,6 +157,28 @@ test_helper_scope() (
     [[ $i == sentinel && $key == sentinel && $dep == sentinel && $offset == sentinel &&
        $w == sentinel && $p == sentinel && $suffix == sentinel && $prefix == sentinel ]] || exit 1
 )
+
+test_str_split() {
+    local -a fields
+    local separator text
+    # One character, whitespace and longer separators keep every field.
+    for separator in , ' ' $'\n' $'\r' $'\v' $'\f' '::' '*' '\' 'ї'; do
+        text="${separator}a*${separator}${separator}?b${separator}"
+        [[ $separator != '*' ]] || text="${separator}a?${separator}${separator}?b${separator}"
+        com_util_str_split fields "$text" "$separator"
+        assert_eq "${#fields[@]} ${fields[0]}|${fields[2]}|${fields[4]}" '5 ||'
+        assert_eq "${fields[3]}" '?b'
+    done
+    com_util_str_split fields '' ,
+    assert_eq "${#fields[@]}:${fields[0]}" '1:'
+    assert_fails com_util_str_split fields a ''
+    com_util_str_split_fields fields $' \ta*\r\n  [b]\v\f? '
+    assert_eq "${#fields[@]} ${fields[*]}" '3 a* [b] ?'
+    com_util_str_split_fields fields '   '
+    assert_eq "${#fields[@]}" 0
+    assert_lacks "$-" f
+    assert_eq "$IFS" $' \t\n'
+}
 
 # Only the file of the selected backend is loaded.
 test_backend_load() {

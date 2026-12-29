@@ -415,13 +415,17 @@ mod_draw_default() { printf '%s\n' "${g_sensor_values[load]:-...}"; }
 mod_loop() { com_event_run 0 snapshot; }
 ```
 
-Snapshots contain length-prefixed array names, counts, keys and values. Names
-appear once per array; dictionary keys are sorted with Bash builtins. The codec
-counts bytes in a local C locale without changing the renderer's locale, preserves
-empty values, whitespace, backslashes and Unicode, and validates the full record
-before assigning destinations. List the same destination arrays in emit/read.
-The 64 KiB limit includes the snapshot envelope. This is an internal format:
-install the Bash library and broker together, rather than mixing versions.
+A snapshot record is `name flag count length... :data`, repeated in the header
+for every array. Flag `-` marks a dense indexed array, whose values have no
+keys; flag `k` sends the key length before each value length. Lengths count bytes
+in a local C locale, without changing the renderer's locale; the data follows the
+first `:` and is cut by those lengths. Dictionary keys are sorted with Bash
+builtins. The codec preserves empty values, whitespace, backslashes and Unicode,
+and validates the full record before assigning destinations. List the same
+destination arrays in emit/read, in any order. Names with a leading `_` are
+reserved for the library. The 64 KiB limit includes the header. This is an
+internal format: install the Bash library and broker together, rather than mixing
+versions.
 
 For additional collectors, define `mod_collectors_init` and call
 `com_event_register_collector function_name` for each (up to eight). Each function

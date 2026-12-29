@@ -272,105 +272,162 @@ com_event_register_collector() {
 }
 
 # Split a literal separator without I/O, expansion, or loss of empty fields.
+# IFS does that for one character. Whitespace in IFS merges empty fields, so it
+# takes the loop, as longer separators do.
 com_util_str_split() {
-    local -n _com_util_str_split_result_ref=$1
-    local _com_util_str_split_text=$2 _com_util_str_split_separator=$3
-    [[ -n $_com_util_str_split_separator ]] || return 2
-    _com_util_str_split_result_ref=()
-    while [[ $_com_util_str_split_text == *"$_com_util_str_split_separator"* ]]; do
-        _com_util_str_split_result_ref+=("${_com_util_str_split_text%%"$_com_util_str_split_separator"*}")
-        _com_util_str_split_text=${_com_util_str_split_text#*"$_com_util_str_split_separator"}
+    [[ -n $3 ]] || return 2
+    local -n _split_ref=$1
+    if ((${#3} == 1)) && [[ $3 != [[:space:]] ]]; then
+        local IFS=$3 -
+        set -f
+        # The added separator keeps a trailing empty field.
+        _split_ref=($2$3)
+        return 0
+    fi
+    local _split_text=$2
+    _split_ref=()
+    while [[ $_split_text == *"$3"* ]]; do
+        _split_ref+=("${_split_text%%"$3"*}")
+        _split_text=${_split_text#*"$3"}
     done
-    _com_util_str_split_result_ref+=("$_com_util_str_split_text")
+    _split_ref+=("$_split_text")
 }
 
 # Whitespace fields (like read -a), without globbing or a here-string.
 com_util_str_split_fields() {
-    local -n _com_util_str_split_fields_result_ref=$1
-    local _com_util_str_split_fields_text=$2 _com_util_str_split_fields_field
-    _com_util_str_split_fields_result_ref=()
-    while [[ $_com_util_str_split_fields_text =~ ^[[:space:]]*([^[:space:]]+)(.*)$ ]]; do
-        _com_util_str_split_fields_field=${BASH_REMATCH[1]}
-        _com_util_str_split_fields_text=${BASH_REMATCH[2]}
-        _com_util_str_split_fields_result_ref+=("$_com_util_str_split_fields_field")
+    local -n _fields_ref=$1
+    local _fields_text=${2//[$'\r\v\f']/ } IFS=$' \t\n' -
+    set -f
+    _fields_ref=($_fields_text)
+}
+
+# Private record: "name flag count length... name flag count length...:data".
+# Flag "-" marks a dense array, its values have no keys; flag "k" sends the key
+# length before each value length. All lengths are bytes, so the C locale is
+# scoped to the codec; callbacks keep their original locale.
+# A destination that is no identifier, or would be hidden by a local of the
+# codec, is refused.
+_com_snapshot_check_names() {
+    local _check_name
+    for _check_name in "$@"; do
+        [[ $_check_name =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ && $_check_name != _@(emit|read)_* ]] && continue
+        com_log_error "Snapshot: invalid or reserved array name '$_check_name'"
+        return 1
     done
 }
 
-# Private netstring fields: array name, entry count, then key/value pairs.
-# Locale is scoped to the codec; callbacks keep their original locale.
 com_snapshot_emit() {
-    local LC_ALL=C _com_snapshot_emit_name _com_snapshot_emit_key _com_snapshot_emit_value _com_snapshot_emit_i _com_snapshot_emit_j
-    local _com_snapshot_emit_output='' _com_snapshot_emit_field
-    local -a _com_snapshot_emit_keys
-    for _com_snapshot_emit_name in "$@"; do
-        local -n _com_snapshot_emit_ref=$_com_snapshot_emit_name
-        _com_snapshot_emit_keys=("${!_com_snapshot_emit_ref[@]}")
-        # Builtin insertion sort produces identical bytes for equal dictionaries.
-        for ((_com_snapshot_emit_i=1; _com_snapshot_emit_i<${#_com_snapshot_emit_keys[@]}; _com_snapshot_emit_i++)); do
-            _com_snapshot_emit_key=${_com_snapshot_emit_keys[_com_snapshot_emit_i]}; _com_snapshot_emit_j=$_com_snapshot_emit_i
-            while ((_com_snapshot_emit_j>0)) && [[ ${_com_snapshot_emit_keys[_com_snapshot_emit_j-1]} > $_com_snapshot_emit_key ]]; do
-                _com_snapshot_emit_keys[_com_snapshot_emit_j]=${_com_snapshot_emit_keys[_com_snapshot_emit_j-1]}
-                _com_snapshot_emit_j=$((_com_snapshot_emit_j-1))
+    local LC_ALL=C _emit_name _emit_key _emit_value _emit_head='' _emit_data='' _emit_i _emit_j
+    local _emit_size=0 _emit_flags _emit_assoc -
+    local -a _emit_keys
+    set +u # an empty array counts as unset for a caller with set -u
+    _com_snapshot_check_names "$@" || return 1
+    for _emit_name in "$@"; do
+        local -n _emit_ref=$_emit_name
+        _emit_keys=("${!_emit_ref[@]}")
+        # Removing a prefix minds the case of "A" even with nocasematch.
+        _emit_flags=${_emit_ref@a} _emit_assoc=0
+        [[ ${_emit_flags#*A} == "$_emit_flags" ]] || _emit_assoc=1
+        if ((!_emit_assoc)) &&
+           ((!${#_emit_keys[@]} || _emit_keys[-1] == ${#_emit_keys[@]} - 1)); then
+            _emit_head+="$_emit_name - ${#_emit_keys[@]} "
+            for _emit_value in "${_emit_ref[@]}"; do
+                # Stop at the limit instead of collecting the rest.
+                ((_emit_size += ${#_emit_value}, _emit_size <= 65536)) || break 2
+                _emit_head+="${#_emit_value} "
+                _emit_data+=$_emit_value
             done
-            _com_snapshot_emit_keys[_com_snapshot_emit_j]=$_com_snapshot_emit_key
-        done
-        for _com_snapshot_emit_field in "$_com_snapshot_emit_name" "${#_com_snapshot_emit_keys[@]}"; do
-            _com_snapshot_emit_output+="${#_com_snapshot_emit_field}:$_com_snapshot_emit_field"
-        done
-        for _com_snapshot_emit_key in "${_com_snapshot_emit_keys[@]}"; do
-            _com_snapshot_emit_value=${_com_snapshot_emit_ref[$_com_snapshot_emit_key]}
-            _com_snapshot_emit_output+="${#_com_snapshot_emit_key}:$_com_snapshot_emit_key${#_com_snapshot_emit_value}:$_com_snapshot_emit_value"
-            ((${#_com_snapshot_emit_output}<=65536)) || { com_log_error 'Snapshot exceeds 64 KiB'; return 1; }
+            continue
+        fi
+        if ((_emit_assoc)); then
+            # Builtin insertion sort produces identical bytes for equal dictionaries.
+            for ((_emit_i=1; _emit_i<${#_emit_keys[@]}; _emit_i++)); do
+                _emit_key=${_emit_keys[_emit_i]}
+                for ((_emit_j=_emit_i; _emit_j>0; _emit_j--)); do
+                    [[ ${_emit_keys[_emit_j-1]} > $_emit_key ]] || break
+                    _emit_keys[_emit_j]=${_emit_keys[_emit_j-1]}
+                done
+                _emit_keys[_emit_j]=$_emit_key
+            done
+        fi
+        _emit_head+="$_emit_name k ${#_emit_keys[@]} "
+        for _emit_key in "${_emit_keys[@]}"; do
+            _emit_value=${_emit_ref[$_emit_key]}
+            ((_emit_size += ${#_emit_key} + ${#_emit_value}, _emit_size <= 65536)) || break 2
+            _emit_head+="${#_emit_key} ${#_emit_value} "
+            _emit_data+=$_emit_key$_emit_value
         done
     done
-    ((${#_com_snapshot_emit_output}<=65536)) || { com_log_error 'Snapshot exceeds 64 KiB'; return 1; }
-    printf '%s\0' "$_com_snapshot_emit_output"
+    ((_emit_size <= 65536 && ${#_emit_head} + 1 + ${#_emit_data} <= 65536)) || { com_log_error 'Snapshot exceeds 64 KiB'; return 1; }
+    printf '%s:%s\0' "$_emit_head" "$_emit_data"
 }
 
-_com_snapshot_field() {
-    local _com_snapshot_field_length=${_com_snapshot_read_payload%%:*}
-    [[ $_com_snapshot_read_payload == *:* && $_com_snapshot_field_length =~ ^[0-9]{1,5}$ ]] || return 1
-    _com_snapshot_field_length=$((10#$_com_snapshot_field_length))
-    _com_snapshot_read_payload=${_com_snapshot_read_payload#*:}
-    ((_com_snapshot_field_length<=${#_com_snapshot_read_payload})) || return 1
-    printf -v "$1" '%s' "${_com_snapshot_read_payload:0:_com_snapshot_field_length}"
-    _com_snapshot_read_payload=${_com_snapshot_read_payload:_com_snapshot_field_length}
-}
-
+# The destinations must be the arrays of the record, in any order.
 com_snapshot_read() {
-    local LC_ALL=C _com_snapshot_read_payload=$1 _com_snapshot_read_name _com_snapshot_read_key _com_snapshot_read_value _com_snapshot_read_count _com_snapshot_read_i
-    local -A _com_snapshot_read_allowed=() _com_snapshot_read_seen=() _com_snapshot_read_entry_seen=()
-    local -a _com_snapshot_read_names=() _com_snapshot_read_keys=() _com_snapshot_read_values=()
+    local LC_ALL=C IFS=' ' _read_record=$1 _read_head=${1%%:*} _read_data _read_name _read_key
+    local _read_i=0 _read_o=0 _read_end _read_step _read_len _read_count=0 _read_flags _read_assoc -
+    local -A _read_wanted=()
+    set -f +u
     shift
-    ((${#_com_snapshot_read_payload}<=65536)) || return 1
-    for _com_snapshot_read_name in "$@"; do
-        [[ $_com_snapshot_read_name =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || return 1
-        _com_snapshot_read_allowed[$_com_snapshot_read_name]=1
+    ((${#_read_record} <= 65536)) || return 1
+    [[ $_read_record == *:* && $_read_head != *[!a-zA-Z0-9_\ -]* ]] || return 1
+    _read_data=${_read_record#*:}
+    local -a _read_fields=($_read_head)
+    _com_snapshot_check_names "$@" || return 1
+    for _read_name in "$@"; do
+        _read_wanted[$_read_name]=1
     done
     # Validate the entire record before changing any destination.
-    while [[ -n $_com_snapshot_read_payload ]]; do
-        _com_snapshot_field _com_snapshot_read_name && _com_snapshot_field _com_snapshot_read_count || return 1
-        [[ -n $_com_snapshot_read_name && ${_com_snapshot_read_allowed[$_com_snapshot_read_name]:-0} == 1 &&
-           ! ${_com_snapshot_read_seen[$_com_snapshot_read_name]+set} && $_com_snapshot_read_count =~ ^[0-9]{1,5}$ ]] || return 1
-        _com_snapshot_read_seen[$_com_snapshot_read_name]=1
-        _com_snapshot_read_entry_seen=()
-        local -n _com_snapshot_read_ref=$_com_snapshot_read_name
-        for ((_com_snapshot_read_i=0; _com_snapshot_read_i<10#$_com_snapshot_read_count; _com_snapshot_read_i++)); do
-            _com_snapshot_field _com_snapshot_read_key && _com_snapshot_field _com_snapshot_read_value || return 1
-            [[ -n $_com_snapshot_read_key && ! ${_com_snapshot_read_entry_seen[$_com_snapshot_read_key]+set} ]] || return 1
-            _com_snapshot_read_entry_seen[$_com_snapshot_read_key]=1
-            [[ ${_com_snapshot_read_ref@a} == *A* || $_com_snapshot_read_key =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
-            _com_snapshot_read_names+=("$_com_snapshot_read_name"); _com_snapshot_read_keys+=("$_com_snapshot_read_key"); _com_snapshot_read_values+=("$_com_snapshot_read_value")
+    while ((_read_i < ${#_read_fields[@]})); do
+        _read_name=${_read_fields[_read_i]}
+        [[ ${_read_wanted[$_read_name]} == 1 &&
+           ${_read_fields[_read_i+2]} =~ ^(0|[1-9][0-9]{0,4})$ ]] || return 1
+        _read_wanted[$_read_name]=seen
+        ((++_read_count))
+        local -n _read_ref=$_read_name
+        _read_flags=${_read_ref@a} _read_assoc=0
+        [[ ${_read_flags#*A} == "$_read_flags" ]] || _read_assoc=1
+        case ${_read_fields[_read_i+1]} in
+            -) ((!_read_assoc)) || return 1; _read_step=1 ;;
+            k) _read_step=2 ;;
+            *) return 1 ;;
+        esac
+        _read_end=$((_read_i + 3 + _read_step * _read_fields[_read_i+2]))
+        ((_read_end <= ${#_read_fields[@]})) || return 1
+        for ((_read_i+=3; _read_i<_read_end; _read_i++)); do
+            _read_len=${_read_fields[_read_i]}
+            # Same rule as for the count above; a regex per field costs too much.
+            [[ $_read_len != @(*[!0-9]*|0?*|??????*|) ]] || return 1
+            # A key must not be empty; an indexed array evaluates it as
+            # arithmetic, so only a number may reach the assignment.
+            if ((_read_step == 2 && (_read_end - _read_i) % 2 == 0)); then
+                ((_read_len)) || return 1
+                ((_read_assoc)) ||
+                    [[ ${_read_data:_read_o:_read_len} =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
+            fi
+            _read_o=$((_read_o + _read_len))
         done
     done
-    ((${#_com_snapshot_read_seen[@]}==${#_com_snapshot_read_allowed[@]})) || return 1
-    for _com_snapshot_read_name in "$@"; do
-        local -n _com_snapshot_read_ref=$_com_snapshot_read_name
-        _com_snapshot_read_ref=()
+    ((_read_count == ${#_read_wanted[@]} && _read_o == ${#_read_data})) || return 1
+    _read_i=0 _read_o=0
+    while ((_read_i < ${#_read_fields[@]})); do
+        local -n _read_ref=${_read_fields[_read_i]}
+        _read_ref=()
+        _read_end=$((_read_i + 3))
+        _read_len=${_read_fields[_read_i+2]}
+        if [[ ${_read_fields[_read_i+1]} == - ]]; then
+            for ((_read_i=_read_end; _read_i<_read_end+_read_len; _read_i++)); do
+                _read_ref+=("${_read_data:_read_o:_read_fields[_read_i]}")
+                _read_o=$((_read_o + _read_fields[_read_i]))
+            done
+        else
+            for ((_read_i=_read_end; _read_i<_read_end+2*_read_len; _read_i+=2)); do
+                _read_key=${_read_data:_read_o:_read_fields[_read_i]}
+                _read_o=$((_read_o + _read_fields[_read_i]))
+                _read_ref[$_read_key]=${_read_data:_read_o:_read_fields[_read_i+1]}
+                _read_o=$((_read_o + _read_fields[_read_i+1]))
+            done
+        fi
     done
-    for ((_com_snapshot_read_i=0; _com_snapshot_read_i<${#_com_snapshot_read_names[@]}; _com_snapshot_read_i++)); do
-        local -n _com_snapshot_read_ref=${_com_snapshot_read_names[_com_snapshot_read_i]}
-        _com_snapshot_read_key=${_com_snapshot_read_keys[_com_snapshot_read_i]}
-        _com_snapshot_read_ref[$_com_snapshot_read_key]=${_com_snapshot_read_values[_com_snapshot_read_i]}
-    done
+    return 0
 }
