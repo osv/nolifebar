@@ -1170,4 +1170,24 @@ SCRIPT
     done
 }
 
+test_battery_default_is_the_first_present_one() {
+    run_module battery <<'SCRIPT'
+mod_init_vars
+c_battery_path=$TMP_DIR/batteries
+mkdir -p "$c_battery_path/BAT1"
+printf '42\n' > "$c_battery_path/BAT1/capacity"
+com_snapshot_emit() { printf '%s %s\n' "${g_battery_info[missing]}" "${g_battery_info[capacity]-none}"; }
+com_event_collect_wait() { exit 0; }
+(mod_collect)
+# A configured device is never replaced.
+c_battery_device=BAT0
+(mod_collect)
+# No battery at all, with nullglob from a config.
+c_battery_device= c_battery_path=$TMP_DIR
+shopt -s nullglob
+(mod_collect)
+SCRIPT
+    assert_eq "$output" $'0 42\n1 none\n1 none\n'
+}
+
 run_tests
