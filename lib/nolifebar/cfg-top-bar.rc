@@ -3,7 +3,7 @@
 # with MOD_<NAME>_init_vars and drawing with MOD_<NAME>_draw_dzen2. All settings
 # with their defaults are in mod_init_vars and mod_init_dzen2_vars of a module.
 #
-# Note: dzen2 lines are limited to 8k, too many bars do not fit.
+# Note: the line of the whole bar is limited to 64 KiB before the theme is applied.
 #
 # Prefixes: CFG_ - main script and modules, MOD_ - one module, MAIN_ - main script.
 # The main script and every module evaluate this file. Available variables:
