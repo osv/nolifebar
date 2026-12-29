@@ -3,7 +3,6 @@
 `make test` (also `make check`) builds a test-only C helper and runs the Bash
 suites. No Python, pip, GPU, audio server or X11 session is needed. The Linux
 integration tests use `/proc`, FIFO pipe sizing and util-linux `setsid`.
-`bc` is needed for the real logarithmic-scale unit test.
 
 The helper is a `check_PROGRAMS` target: normal builds and installs do not ship
 it. `make test-06-module-broker` builds it automatically. To select one scenario:
@@ -148,14 +147,17 @@ sample_line='Volume: 55 Muted: no Sink: test-sink'    # line modules
 The window title, Wi-Fi name and audio sink are replaced while recording
 (`visual_sanitize` in `panel.rc`). Review the files before committing.
 
-To regenerate the lemonbar spectra, run Python 3 with `cava` on PATH. The
+To regenerate the lemonbar spectra, run this in `nix develop`, or with Python 3
+and `cava` on PATH. A failed run keeps the old file. The
 script feeds synthetic audio through a FIFO and selects a frame after warm-up.
 Review the new samples before updating the pictures and the literal glyph
 checks in `test/08-lemonbar.spec.bash`.
 
 ```bash
-python3 test/visual/cava-samples.py cava_out > test/visual/data/normal/cava_out.lemonbar.bash
-python3 test/visual/cava-samples.py cava_in > test/visual/data/normal/cava_in.lemonbar.bash
+for name in cava_out cava_in; do
+    file=test/visual/data/normal/$name.lemonbar.bash
+    python3 test/visual/cava-samples.py $name > $file.new && mv $file.new $file || rm -f $file.new
+done
 ```
 
 ## Coverage retained from the Python suites

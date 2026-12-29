@@ -306,7 +306,7 @@ SCRIPT
     signal USR1; expect_frame $'cpu:10:1\n'
 }
 test_network_history_is_complete_when_rendering_skips_samples() {
-    stub bc <<< 'exit 0'; stub awk <<< 'exit 0'
+    stub awk <<< 'exit 0'
     start_module network <<'SCRIPT'
 mod_init_vars
 c_interval=1

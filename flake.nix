@@ -41,7 +41,16 @@
             lib = pkgs.lib;
             actualOptions = lib.recursiveUpdate defaultOptions options;
             runtimeDeps = with pkgs;
-              [ bash bc xkb-switch util-linux xorg.xprop xorg.xdpyinfo xdotool ]
+              [
+                bash
+                gawk
+                procps # ps
+                util-linux # setsid, lscpu
+                xkb-switch
+                xdotool
+                xorg.xprop
+                xorg.xdpyinfo
+              ]
               ++ lib.optional actualOptions.useOSVDzen2Fork (myDzen2Fork pkgs)
               ++ lib.optionals actualOptions.useLemonbar [ (lemonbarXft pkgs) coreutils ]
               ++ lib.optional actualOptions.useCava cava
@@ -76,7 +85,8 @@
 
             postInstall = ''
               wrapProgram $out/bin/nolifebar-start \
-                --prefix PATH : ${lib.makeBinPath runtimeDeps}
+                --prefix PATH : ${lib.makeBinPath runtimeDeps} \
+                --suffix PATH : ${lib.makeBinPath [ pkgs.iputils ]} # the system ping may have extra privileges
             '';
 
             meta = with pkgs.lib; {
@@ -203,7 +213,6 @@
             # Runtimes for plugins
             imagemagick         # ua alert plugin
             xkb-switch
-            bc
             cava
             xdotool
             (lemonbarXft pkgs)
@@ -211,6 +220,14 @@
             wirelesstools # iwgetid, iwevent
             xorg.xdpyinfo.out   # for dzen2 popup
             xorg.xprop          # xmonad plugin
+            iputils             # ping
+            procps              # ps
+            util-linux          # setsid, lscpu
+
+            # Developer tools, not needed for the build or `make test`
+            python3             # test/visual/cava-samples.py
+            strace              # test/perf-module-broker.bash
+            xorg.xorgserver     # Xvfb for test/perf-memory.bash
             valgrind
 
             (myDzen2Fork pkgs) # Include the overridden dzen2 in the devShell

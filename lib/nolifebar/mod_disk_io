@@ -77,7 +77,7 @@ mod_draw_default() {
 
 # Only the dzen2 chart needs the logarithmic scale.
 mod_init_dzen2_draw() {
-    com_util_check_dependencies bc
+    com_util_check_dependencies awk
     g_disk_io_log_scale_max_value=$(((c_chart_height / 2) - c_chart_stack_padding))
     com_log_info "Log scale: $g_disk_io_log_scale_max_value points"
     g_disk_io_rx_scales=()

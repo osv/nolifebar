@@ -286,22 +286,13 @@ com_util_extract_param_value() {
     printf -v "$_com_util_extract_param_value_ref_var" '%s' "$_com_util_extract_param_value_param_value"
 }
 
-# Function to create a logarithmic scale
+# Function to create a logarithmic scale of at least 2 points, min above 0
 # com_util_create_log_scale result_ref min max points
-function com_util_create_log_scale() {
-    local _com_util_create_log_scale_i
-    local -n _com_util_create_log_scale_scale_points_ref="$1"
-    local _com_util_create_log_scale_min_value=$2
-    local _com_util_create_log_scale_max_value=$3
-    local _com_util_create_log_scale_points=$4
-
-    local _com_util_create_log_scale_min_log=$(echo "l($_com_util_create_log_scale_min_value)/l(10)" | bc -l)
-    local _com_util_create_log_scale_max_log=$(echo "l($_com_util_create_log_scale_max_value)/l(10)" | bc -l)
-
-    for ((_com_util_create_log_scale_i=0; _com_util_create_log_scale_i<_com_util_create_log_scale_points; _com_util_create_log_scale_i++)); do
-        local _com_util_create_log_scale_scale_value=$(echo "e(($_com_util_create_log_scale_min_log + $_com_util_create_log_scale_i * ($_com_util_create_log_scale_max_log - $_com_util_create_log_scale_min_log) / ($_com_util_create_log_scale_points - 1)) * l(10))" | bc -l)
-        printf -v _com_util_create_log_scale_scale_points_ref[$_com_util_create_log_scale_i] "%.0f" "$_com_util_create_log_scale_scale_value"
-    done
+com_util_create_log_scale() {
+    mapfile -t "$1" < <(LC_ALL=C awk -v min="$2" -v max="$3" -v points="$4" 'BEGIN {
+        for (i = 0; i < points; i++)
+            printf "%.0f\n", min * (max / min) ^ (i / (points - 1))
+    }')
 }
 
 # Function to determine the scale point

@@ -4,7 +4,7 @@ source "${BASH_SOURCE[0]%/*}/testlib.bash"
 lemonbar_setup() {
     local tool
     for tool in xdotool xmonadctl nolifebar-xworkspaces nolifebar-kbd nolifebar-xtitle \
-                xprop nvidia-smi bc cava pactl nolifebar-pa-status; do
+                xprop nvidia-smi cava pactl nolifebar-pa-status; do
         stub "$tool" </dev/null
     done
     RESOURCE_FILE="$CORE/cfg-lemonbar.rc"

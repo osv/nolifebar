@@ -4,7 +4,7 @@ source "${BASH_SOURCE[0]%/*}/testlib.bash"
 modules_setup() {
     export CFG_BACKEND=dzen2
     local name
-    for name in nolifebar-xtitle nolifebar-xworkspaces nolifebar-kbd nolifebar-pa-status pactl cava bc awk systemctl journalctl nvidia-smi convert xprop xdotool xkb-switch; do
+    for name in nolifebar-xtitle nolifebar-xworkspaces nolifebar-kbd nolifebar-pa-status pactl cava awk systemctl journalctl nvidia-smi convert xprop xdotool xkb-switch; do
         stub "$name" <<< 'exit 0'
     done
     # Legacy module tests publish to a regular file, as in the original suite.

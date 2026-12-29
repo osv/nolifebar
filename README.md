@@ -27,7 +27,17 @@ With values over their limits:
     autoreconf --install
     ./configure
     make
-    
+
+| Needed for | Programs |
+| --- | --- |
+| Build and `make test` | C compiler, make, autotools, pkg-config, `awk`, `setsid`; X11, Xft, XCB (EWMH, ICCCM) and PulseAudio libraries |
+| Panel | `setsid`, dzen2 or lemonbar; popups always use dzen2 |
+| Modules | see the table in [Lemonbar panel](#lemonbar-panel); a module that misses a program stops |
+| Screenshot tests | Nix only |
+| Benchmarks and CAVA test data | Xvfb, `strace`, Python 3; included in `nix develop` |
+
+`configure` warns when no panel program or `setsid` is found, and still builds.
+
 # INSTALL
 
     autoreconf --install
@@ -70,7 +80,7 @@ and the log names it in `Missing executables`.
 | Launcher and panel | `bash`, `setsid`, `stdbuf`, lemonbar with Xft |
 | Workspace and keyboard clicks | `xdotool`, `xkb-switch` |
 | Volume and audio spectra | `pactl`, `cava` |
-| Network | `ping`, `iwgetid`, `iwevent` |
+| Network | `ping`, `iwgetid`, `iwevent`; `awk` for the dzen2 chart |
 | Disk | `awk` |
 | XMonad layout | `xprop`; `xmonadctl` for its clicks |
 | NVIDIA GPU | `nvidia-smi` |

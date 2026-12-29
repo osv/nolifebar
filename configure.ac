@@ -88,11 +88,15 @@ fi
 
 # Checks for optional programs.
 AC_PATH_PROG([DZEN2], [dzen2])
-if test -z "$DZEN2"; then
-  AC_MSG_WARN([dzen2 program not found. Please install it (e.g., sudo apt-get install dzen2)])
-  dzen2_status="no"
-else
-  dzen2_status="yes"
+AC_PATH_PROG([LEMONBAR], [lemonbar])
+AC_PATH_PROG([SETSID], [setsid])
+if test -z "$DZEN2" && test -z "$LEMONBAR"; then
+  AC_MSG_WARN([neither dzen2 nor lemonbar found. Install one of them to show the panel])
+elif test -z "$DZEN2"; then
+  AC_MSG_WARN([dzen2 not found. The lemonbar panel works, but its popups need dzen2])
+fi
+if test -z "$SETSID"; then
+  AC_MSG_WARN([setsid not found. The panel cannot start without it, install util-linux])
 fi
 
 AC_CONFIG_FILES([
@@ -123,6 +127,8 @@ echo "  nolifebar-xtitle      : $enable_nolifebar_xtitle"
 echo "  nolifebar-pa-status   : $enable_nolifebar_pa_status"
 echo "  nolifebar-kbd         : $enable_nolifebar_kbd"
 echo ""
-echo "Required runtime binaries/apps:"
-echo "  dzen2                 : ${dzen2_status}"
+echo "Runtime programs (dzen2 or lemonbar, and setsid):"
+echo "  dzen2                 : ${DZEN2:-no}"
+echo "  lemonbar              : ${LEMONBAR:-no}"
+echo "  setsid                : ${SETSID:-no}"
 echo "==========================="
