@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
+# Volume and mute state of a PulseAudio sink.
+#
+# Data, read by renderers (they are not called before the first sample):
+#   g_pulse_volume  volume, %
+#   g_pulse_muted   yes or no
+#   g_pulse_sink    sink name
+# Arguments of a renderer:
+#   $1 volume, $2 muted, $3 sink name
+# Clicks: USR1 (right click) sets c_toggle_volume_min, the next one restores the
+# volume. The renderers also call pactl to mute and change the volume.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 com_util_check_dependencies nolifebar-pa-status pactl
 
 mod_init_vars() {
-    c_sink_name="default"         # PulseAudio sink name to monitor.
-    c_toggle_volume_min=20        # Volume level on right-click. Click again to restore the volume level.
-    # A click changes the known volume, so a repeated record is not old news.
+    c_sink_name="default"         # Sink name; "default" follows the default sink
+    c_toggle_volume_min=20        # Volume of the right click, %
+    # 0: deliver a repeated record too. A click changes the known volume, so a
+    # repeated record is not old news.
     c_deduplicate_data=0
 }
 

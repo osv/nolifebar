@@ -1,29 +1,47 @@
 #!/usr/bin/env bash
+# CPU usage of the whole machine and of every logical CPU.
+#
+# Data, read by renderers (they are not called before the first sample):
+#   g_cpu_bars_usage  total        "low,normal,system,guest" of all CPUs, 0.1 %
+#                     cores        the same four numbers for each CPU, comma-separated
+#                     total_perc   sum of the four, %
+#                     nice_perc    low priority, %
+#                     user_perc    normal priority, %
+#                     system_perc  kernel and interrupts, %
+#                     virt_perc    guests, %
+#                     bar_params   "width,padding" per CPU in pixels; empty without
+#                                  adaptive bars
+#   g_cpu_bars_show_total_only     1 after the left click: show numbers, not bars
+# Arguments of a renderer:
+#   $1  dzen2 bar of all CPUs (empty with other backends)
+#   $2  dzen2 bars of each CPU (empty with other backends)
+#   $3 to $7  total_perc, nice_perc, user_perc, system_perc, virt_perc
+# Clicks: USR1 switches bars and numbers, USR2 opens the process list.
 
 set -e
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 mod_init_vars() {
-    c_interval=1
-    c_additional_core_params=()
-    c_additional_total_params=()
+    c_interval=1                  # Seconds between samples
+    c_additional_core_params=()   # Options of com_dzen2_draw_h_stacked_bars for the CPU bars
+    c_additional_total_params=()  # The same for the bar of all CPUs
 
-    c_popup_delay=4               # delay before hide popup
-    c_popup_line_height="$CFG_POPUP_LINE_HEIGHT"
-    c_popup_line_width=$((CFG_POPUP_LINE_HEIGHT * 25))
-    c_popup_rows=13
+    c_popup_delay=4               # Seconds before the popup closes
+    c_popup_line_height="$CFG_POPUP_LINE_HEIGHT" # Popup row height, pixels
+    c_popup_line_width=$((CFG_POPUP_LINE_HEIGHT * 25)) # Popup width, pixels
+    c_popup_rows=13               # Popup rows: a header, the processes and a hint
 
-    # P-core vs E-core bar appearance (Intel hybrid CPUs)
-    c_pcore_width=4               # Width for performance cores
-    c_ecore_width=2               # Width for efficiency cores
-    c_same_pcore_padding=1        # Padding between HT siblings on P-core
-    c_same_ecore_padding=2        # Padding between HT siblings on E-core
-    c_diff_pcore_padding=2        # Padding between different P-cores
-    c_diff_ecore_padding=2        # Padding between different E-cores
-    c_pcore_ecore_padding=4       # Padding between P-core and E-core boundary
-    c_freq_threshold=0            # MHz threshold to distinguish P/E (0=auto)
-    c_adaptive_bars=1             # Enable adaptive bar widths/paddings (0=disable)
+    # P-core vs E-core bar appearance (Intel hybrid CPUs), used with dzen2
+    c_pcore_width=4               # Bar width of performance cores, pixels
+    c_ecore_width=2               # Bar width of efficiency cores, pixels
+    c_same_pcore_padding=1        # Pixels between threads of one P-core
+    c_same_ecore_padding=2        # Pixels between threads of one E-core
+    c_diff_pcore_padding=2        # Pixels between P-cores
+    c_diff_ecore_padding=2        # Pixels between E-cores
+    c_pcore_ecore_padding=4       # Pixels between the P-cores and the E-cores
+    c_freq_threshold=0            # Max frequency of a P-core is at least this, MHz; 0: detect
+    c_adaptive_bars=1             # 1: widths and paddings by core type; 0: all bars alike
 }
 
 g_cpu_bars_show_total_only=0
@@ -71,7 +89,9 @@ mod_draw_dzen2() {
     printf "^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$txt"
 }
 
-mod_init_lemonbar_vars() { c_cpu_threshold=90; } # Show usage in red from this %
+mod_init_lemonbar_vars() {
+    c_cpu_threshold=90            # Show usage in red from this %
+}
 
 mod_draw_lemonbar() {
     local value=${3:-} alert=OFF

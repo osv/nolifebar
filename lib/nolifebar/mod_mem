@@ -1,4 +1,28 @@
 #!/usr/bin/env bash
+# Memory and swap usage, with ZFS ARC.
+#
+# Data, read by renderers (they are not called before the first sample).
+# g_mem_stats, all in KiB except used_percentage:
+#   used_percentage       mem_used_effective of mem_total, %
+#   mem_total             MemTotal
+#   mem_free              MemFree
+#   mem_available         MemAvailable, or mem_free on old kernels
+#   mem_buffers           Buffers
+#   mem_cached            Cached + SReclaimable - Shmem
+#   mem_cached_raw        Cached
+#   mem_shared            Shmem
+#   mem_sreclaimable      SReclaimable
+#   mem_used              total - free - buffers - mem_cached
+#   mem_used_without_arc  mem_used - zfs_arc_size
+#   mem_used_other        mem_used_without_arc - mem_shared
+#   mem_used_effective    mem_used_without_arc + the part of ARC below zfs_arc_c_min
+#   mem_swap_total        SwapTotal
+#   mem_swap_free         SwapFree
+#   mem_swap_cache        SwapCached
+#   mem_used_swap         swap total - free
+#   zfs_arc_size          size of the ARC, 0 without ZFS
+#   zfs_arc_c_min         lowest size of the ARC, 0 without ZFS
+# Clicks: USR2 opens a popup with details.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -8,9 +32,9 @@ g_mem_meminfo_file=/proc/meminfo
 g_mem_arcstats_file=/proc/spl/kstat/zfs/arcstats
 
 mod_init_vars() {
-    c_interval=2
-    c_popup_delay=4
-    c_popup_line_height="$CFG_POPUP_LINE_HEIGHT"
+    c_interval=2                # Seconds between samples
+    c_popup_delay=4             # Seconds before the popup closes
+    c_popup_line_height="$CFG_POPUP_LINE_HEIGHT" # Popup row height, pixels; width is 18 rows
 }
 
 mod_draw_default() {
@@ -68,7 +92,7 @@ mod_draw_dzen2() {
 
 mod_init_lemonbar_vars() {
     c_mem_threshold=90            # Show memory usage in red from this %
-    c_swap_threshold=90
+    c_swap_threshold=90           # The same for swap, %
 }
 
 mod_draw_lemonbar() {

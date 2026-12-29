@@ -1,4 +1,12 @@
 #!/usr/bin/env bash
+# Keyboard layout, Caps Lock and Num Lock.
+#
+# Data, read by renderers (they are not called before the first sample):
+#   g_xkbd_metrics  layout    name of the layout, e.g. "English (US)"
+#                   capslock  ON or OFF
+#                   numlock   ON or OFF
+# Clicks: none for the module; the dzen2 and lemonbar renderers switch the layout
+# with xkb-switch on the left click.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -8,13 +16,13 @@ declare -gA c_metrics_formatted
 declare -gA g_xkbd_metrics
 
 mod_init_vars() {
-    # Used for dzen2 draw
-    c_visible_metrics=('capslock' 'numlock')
+    c_visible_metrics=('capslock' 'numlock') # Flags of dzen2: capslock, numlock
+    # Label of each flag
     c_metrics_formatted=(
-        ["capslock"]="Capslock"
-        ["numlock"]="Numlock"
+        ["capslock"]="Capslock"   # Caps Lock flag
+        ["numlock"]="Numlock"     # Num Lock flag
     )
-    c_additional_render_params=()
+    c_additional_render_params=() # Options of com_dzen2_draw_flags
 }
 
 mod_draw_default() {

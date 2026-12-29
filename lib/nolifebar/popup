@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Show a dzen2 popup window for a module. The options are below.
 # Sourced by functions; do not execute directly.
 #
 # ## Module popups
@@ -111,7 +112,7 @@
 # command loop; renderer/transport failures and termination clean up the interactive
 # child. Option errors return `2`; runtime errors return a nonzero status. There is
 # no automatic restart, polling timer or shared live connection to the module.
-
+#
 # Show a dzen2 popup. Runs in an isolated shell so descriptors/traps stay private.
 # Render callbacks print the body; action callbacks receive one complete command.
 com_dzen2_popup() (

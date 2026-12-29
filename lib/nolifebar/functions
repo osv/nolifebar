@@ -31,10 +31,14 @@ com_backend_load() {
     [[ ! -f $MODULE_CORE_DIR/$CFG_BACKEND.functions ]] || source "$MODULE_CORE_DIR/$CFG_BACKEND.functions"
 }
 
-# Make outside text safe to print; a backend with markup replaces this.
+# com_util_escape_markup VAR
+# Make outside text safe to print. It takes the NAME of a variable and changes
+# it in place: com_util_escape_markup title, not "$title".
+# A backend with markup replaces this function, plain text needs no change.
 com_util_escape_markup() { :; }
 
-# Generate the color variables, e.g BOLD_INTENSE_GREEN
+# Set terminal colour variables for printf '%b', e.g. BOLD_INTENSE_GREEN and
+# RESET. functions calls it when it is sourced.
 com_util_generate_color_variables() {
     local _cv_i
     local _cv_color_names=("BLACK" "RED" "GREEN" "YELLOW" "BLUE" "MAGENTA" "CYAN" "WHITE")
@@ -52,12 +56,15 @@ com_util_generate_color_variables() {
 }
 com_util_generate_color_variables
 
-# Diagnostics go to stderr; stdout is the frame channel. The launcher renders
-# plain stderr lines as info and lines prefixed with [ERROR] as errors.
+# com_log_info TEXT...
+# Write to the log (stderr). stdout is the frame channel, never log there.
 com_log_info() { printf '%s\n' "$*" >&2; }
+# com_log_error TEXT...
+# Write to the log, marked [ERROR]; the launcher highlights such lines.
 com_log_error() { printf '%s\n' "[ERROR] $*" >&2; }
 
-
+# com_util_check_dependencies COMMAND...
+# Log the missing commands and stop the module.
 com_util_check_dependencies() {
     local _cd_dep
     local _cd_missing_dependencies=()
@@ -76,9 +83,42 @@ com_util_check_dependencies() {
     fi
 }
 
-# Load the backend, call mod_init_vars, ${MOD_NAME}_init_vars, mod_init_draw if exists
-# Set _com_module_draw_fn depending on CFG_BACKEND
-# call mod_loop
+# Module hooks, in the order com_module_run uses them. <NAME> is the module
+# file without "mod_", upper case: mod_disk_io uses MOD_DISK_IO_*. <backend> is
+# CFG_BACKEND. Missing hooks are skipped.
+#
+# 1. Settings (c_*):
+#      mod_init_vars, mod_init_<backend>_vars,
+#      MOD_<NAME>_init_vars, MOD_<NAME>_init_<backend>_vars
+# 2. Setup before drawing, after all settings, in the same order:
+#      mod_init_draw, mod_init_<backend>_draw,
+#      MOD_<NAME>_init_draw, MOD_<NAME>_init_<backend>_draw
+# 3. Renderer, the first one which exists:
+#      MOD_<NAME>_draw_<backend>, MOD_<NAME>_draw,
+#      mod_draw_<backend>, mod_draw_default
+#    CAVA modules also take frame renderers, see sc.functions.
+# 4. mod_loop: required, usually one com_event_run call. It does not return.
+#
+# Hooks of com_event_run. The module shell becomes the broker, so $$ is the
+# PID which takes clicks. Callbacks run in a separate worker process and the
+# collector in another one: they do not see each other's variables.
+# Before the start:
+#   mod_collectors_init  register more collectors (com_event_register_collector)
+# In the collector:
+#   mod_collect          runs once; its stdout is the data
+#   mod_collect_on_aux S  snapshot of an extra collector
+# In the worker:
+#   mod_on_data RECORD   a line or snapshot of the collector
+#   mod_on_action 1|2    a click: USR1 or USR2
+#   mod_on_tick          the timer of com_event_run or com_event_set_timer
+#   mod_render           print one frame; default: com_module_draw
+#
+# Settings of the event loop: c_deduplicate_data=0 delivers repeated records
+# too; c_source_control=1 lets a line collector take commands, see
+# com_event_send_source_control.
+
+# com_module_run
+# Run the module: call its hooks and the event loop. Call it once, at the end of the module.
 com_module_run() {
     com_backend_load
     local _mr_suffix _mr_prefix _mr_func_name
@@ -124,6 +164,8 @@ com_module_run() {
     fi
 }
 
+# com_module_draw [ARGUMENT...]
+# Call the selected renderer. Its stdout is the frame.
 com_module_draw() {
     "$_com_module_draw_fn" "$@"
 }
@@ -132,10 +174,15 @@ com_module_draw() {
 # Click handlers only request work; the module's main loop owns FIFO writes.
 _com_legacy_redraw_pending=0
 
+# com_legacy_request_redraw
+# Ask the main loop to redraw, safe in a trap. Only for old external modules.
 com_legacy_request_redraw() {
     _com_legacy_redraw_pending=1
 }
 
+# com_legacy_publish COMMAND...
+# Write the output of COMMAND to $FIFO_FILE, again if a redraw is requested
+# meanwhile. Only for old external modules, new ones use com_event_run.
 com_legacy_publish() {
     local _lp_status
     while true; do
@@ -148,8 +195,9 @@ com_legacy_publish() {
     done
 }
 
-# Keep the sampling deadline when clicks interrupt the wait. All arithmetic,
-# waiting and redraw dispatch use Bash builtins, without per-frame processes.
+# com_legacy_wait SECONDS COMMAND...
+# Sleep without a process and redraw with com_legacy_publish COMMAND on request.
+# Clicks do not move the deadline. Only for old external modules.
 com_legacy_wait() {
     local _lw_seconds="${1%%.*}" _lw_fraction=0
     if [[ "$1" == *.* ]]; then
@@ -170,8 +218,9 @@ com_legacy_wait() {
     done
 }
 
-# Read a streaming collector without losing partial lines on signals/timeouts.
-# Redraws use the last complete sample and never run inside the signal handler.
+# com_legacy_read_line VAR COMMAND...
+# Read one line from stdin and redraw on request meanwhile. Partial lines are
+# kept, returns 1 at end of input. Only for old external modules.
 com_legacy_read_line() {
     local -n _rl_result_ref="$1"
     shift
@@ -190,6 +239,9 @@ com_legacy_read_line() {
     done
 }
 
+# com_legacy_read_sleep [SECONDS]
+# Sleep without a subprocess, forever without SECONDS. Only for old external
+# modules.
 # https://blog.dhampir.no/content/sleeping-without-a-subprocess-in-bash-and-how-to-sleep-forever
 com_legacy_read_sleep() {
     local IFS _rs_reply
@@ -197,13 +249,17 @@ com_legacy_read_sleep() {
     read ${1:+-t "$1"} -u $_com_legacy_snore_fd _rs_reply || :
 }
 
+# com_legacy_sleep_forever
+# Sleep forever and never return. Only for old external modules.
 com_legacy_sleep_forever() {
     while true; do
         com_legacy_read_sleep 9999
     done
 }
 
-# Save CFG_REPLACE_TXT to a file for use in the main app.
+# com_util_build_replace_file
+# Write CFG_REPLACE_TXT, the backend and default theme to $CFG_REPLACER_FILE
+# for nolifebar-replacer.
 com_util_build_replace_file() {
     echo "" > "$CFG_REPLACER_FILE"
     if [[ -n "$CFG_BACKEND_REPLACE_TXT$CFG_REPLACE_TXT" ]]; then
@@ -214,6 +270,8 @@ com_util_build_replace_file() {
 
 }
 
+# com_util_is_array NAME
+# True if NAME is an indexed array.
 com_util_is_array() {
     local _ia_var_name=$1
     local _ia_var_decl
@@ -221,6 +279,8 @@ com_util_is_array() {
     [[ $_ia_var_decl =~ "declare -a" ]]
 }
 
+# com_util_is_array_not_empty NAME
+# True if the variable NAME has an element (a set string counts too).
 com_util_is_array_not_empty() {
     local _ne_array_name="$1"
     declare -n _ne_ref="$_ne_array_name"
@@ -232,6 +292,9 @@ com_util_is_array_not_empty() {
     fi
 }
 
+# com_util_apply_dictionary_value_format TARGET SOURCE FORMATS
+# TARGET[key] = SOURCE[key] printed with the printf format FORMATS[key], or as
+# is without one. All three are names of dictionaries.
 com_util_apply_dictionary_value_format() {
     local _df_key
     local -n _df_target_kv_ref="$1"
@@ -249,6 +312,9 @@ com_util_apply_dictionary_value_format() {
     done
 }
 
+# com_util_update_threshold RESULT VALUES THRESHOLDS
+# RESULT[key] = ON if VALUES[key] is a whole number above THRESHOLDS[key], else
+# OFF, for each key of THRESHOLDS. All three are names of dictionaries.
 com_util_update_threshold() {
     local _ut_key
     local -n _ut_result_kv_ref="$1"
@@ -266,7 +332,8 @@ com_util_update_threshold() {
     done
 }
 
-# Function to extract the value of a given parameter
+# com_util_extract_param_value VAR NAME WORD...
+# VAR = the word after NAME in the list, empty if NAME is not there.
 com_util_extract_param_value() {
     local _xp_i
     local _xp_ref_var="$1"
@@ -286,8 +353,9 @@ com_util_extract_param_value() {
     printf -v "$_xp_ref_var" '%s' "$_xp_param_value"
 }
 
-# Function to create a logarithmic scale of at least 2 points, min above 0
-# com_util_create_log_scale result_ref min max points
+# com_util_create_log_scale ARRAY MIN MAX POINTS
+# Fill ARRAY with POINTS whole numbers from MIN to MAX on a logarithmic scale.
+# MIN is above 0, POINTS at least 2. Runs awk.
 com_util_create_log_scale() {
     mapfile -t "$1" < <(LC_ALL=C awk -v min="$2" -v max="$3" -v points="$4" 'BEGIN {
         for (i = 0; i < points; i++)
@@ -295,9 +363,9 @@ com_util_create_log_scale() {
     }')
 }
 
-# Function to determine the scale point
-# com_util_find_scale_point result_ref scale_points_ref value
-function com_util_find_scale_point() {
+# com_util_find_scale_point VAR SCALE VALUE
+# VAR = how many points of the array SCALE are not above VALUE.
+com_util_find_scale_point() {
     local _sp_i
     local -n _sp_res_ref="$1"
     local -n _sp_scale_points_ref="$2"
@@ -312,6 +380,8 @@ function com_util_find_scale_point() {
     _sp_res_ref=$((${#_sp_scale_points_ref[@]}))
 }
 
+# com_util_ceil_division VAR DIVIDEND DIVISOR
+# VAR = the quotient of two positive integers, rounded up.
 com_util_ceil_division() {
     local -n _div_result_ref="$1"
     local _div_numerator=$2
@@ -322,7 +392,8 @@ com_util_ceil_division() {
     fi
 }
 
-# Function to convert bytes to gigabytes with rounding
+# com_util_bytes_to_gigabytes_rounded VAR BYTES
+# VAR = BYTES in GiB with one decimal, e.g. "1.5"; "0" for zero.
 com_util_bytes_to_gigabytes_rounded() {
     local -n _gb_result_ref=$1  # Reference to the variable passed as the second argument
     local _gb_bytes=$2
@@ -337,8 +408,9 @@ com_util_bytes_to_gigabytes_rounded() {
     _gb_result_ref="$((_gb_gigabytes / 10)).$((_gb_gigabytes % 10))"
 }
 
-# Seconds since boot in hundredths. Monotonic, counts the time in suspend.
-# com_util_get_uptime result_ref [file]
+# com_util_get_uptime VAR [FILE]
+# VAR = time since boot in hundredths of a second (FILE: /proc/uptime). It never
+# goes back and counts the suspend.
 com_util_get_uptime() {
     local -n _gu_ref=$1
     local _gu_seconds _gu_rest
@@ -346,8 +418,9 @@ com_util_get_uptime() {
     _gu_ref=$((10#${_gu_seconds/./}))
 }
 
-# Mouse position and, if asked for, the screen size, from one xdotool call.
-# com_x11_get_mouse_position x_ref y_ref [screen_width_ref screen_height_ref]
+# com_x11_get_mouse_position X Y [WIDTH HEIGHT]
+# Set the variables to the mouse position and, if named, the screen size, in
+# pixels. One xdotool call. Returns 1 when xdotool fails.
 com_x11_get_mouse_position() {
     local _mp_key _mp_value _mp_output
     local -n _mp_x=$1 _mp_y=$2
@@ -375,8 +448,9 @@ com_x11_get_mouse_position() {
     done <<< "$_mp_output"
 }
 
-# Get tooltip position by using width, height and padding. Padding is equal to CFG_HEIGHT by default.
-# Usage: com_x11_get_good_tooltip_position x_res y_res width height [padding]
+# com_x11_get_good_tooltip_position X Y WIDTH HEIGHT [PADDING]
+# Position for a window of WIDTH x HEIGHT pixels at the mouse, kept on the
+# screen. PADDING from the edges is CFG_HEIGHT by default.
 com_x11_get_good_tooltip_position() {
     local -n _tp_x_res_ref="$1"
     local -n _tp_y_res_ref="$2"

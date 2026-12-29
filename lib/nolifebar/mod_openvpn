@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# State of openvpn systemd services. Set c_services, otherwise the module stops.
+#
+# Data, read by renderers (they are not called before the first sample):
+#   g_openvpn_services_status  service name from c_services: ON if active, else OFF
+#   g_openvpn_blink_steps      blink steps left after a change; odd: highlight the label
+# Clicks: none.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -9,10 +15,10 @@ declare -A c_services_name_map
 declare -A g_openvpn_services_status
 
 mod_init_vars() {
-    c_service_prefix="openvpn-" # systemd openvpn prefix
-    c_services=() # openvpn systemd services
-    c_services_name_map=()
-    c_additional_render_params=() # com_dzen2_draw_flags
+    c_service_prefix="openvpn-" # A unit is <prefix><name>.service
+    c_services=()               # Names of the services to show, without prefix
+    c_services_name_map=()      # Service name -> label; default: the name
+    c_additional_render_params=() # Options of com_dzen2_draw_flags
 }
 
 # Render cached service state; animation belongs to the worker timer.

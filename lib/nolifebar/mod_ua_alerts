@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
+# A label; a click shows the last picture of a Telegram channel with air raid
+# alerts in Ukraine. The popup needs curl and ImageMagick (convert).
+#
+# Data: none, renderers get no arguments.
+# Clicks: USR1 opens the popup.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 mod_init_vars() {
-    c_text="A"                    # Text to draw
-    c_popup_telegram_url="https://t.me/s/povitryanatrivogaaa"
-    c_popup_delay=4
-    c_popup_height=400
-    c_popup_width=600
+    c_text="A"                    # Text of the module
+    c_popup_telegram_url="https://t.me/s/povitryanatrivogaaa" # Public web page of the channel
+    c_popup_delay=4               # Seconds before the popup closes
+    c_popup_height=400            # Largest picture height, pixels
+    c_popup_width=600             # Popup width, pixels
 }
 
 mod_draw_dzen2() {

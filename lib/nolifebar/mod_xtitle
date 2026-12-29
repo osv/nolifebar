@@ -1,12 +1,22 @@
 #!/usr/bin/env bash
+# Title of the focused window.
+#
+# Data, read by renderers (they are not called before the first title):
+#   g_xtitle_title  the title, shortened and escaped for the backend; for dzen2
+#                   it also has ^fn() font switches
+# Arguments of a renderer:
+#   $1  the same title
+# Clicks: none.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 com_util_check_dependencies nolifebar-xtitle
 
 mod_init_vars() {
-    c_ellipsis="…"
+    c_ellipsis="…"              # Added to a shortened title
+    # A longer title is cut to c_max_length-1 characters and gets c_ellipsis
     c_max_length="70"
+    # Fonts of dzen2, a glyph is taken from the first font which has it
     c_dzen2_fonts=("Noto Sans" "Noto Sans CJK JP" "Noto Color Emoji")
 }
 

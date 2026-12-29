@@ -54,5 +54,5 @@ nolifebar_xworkspaces_LDADD = $(X11_LIBS) $(XFT_LIBS) $(XCB_EWMH_LIBS) $(XCB_ICC
 nolifebar_xworkspaces_CFLAGS = $(X11_CFLAGS) $(XFT_CFLAGS) $(XCB_EWMH_CFLAGS) $(XCB_ICCCM_CFLAGS)
 endif
 
-bin_SCRIPTS = nolifebar-start
+bin_SCRIPTS = nolifebar-start nolifebar-help
 EXTRA_DIST = $(bin_SCRIPTS)

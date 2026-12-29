@@ -14,7 +14,7 @@ CFG_BACKEND_REPLACE_TXT='
 declare -p CFG_LEMONBAR_FONTS &>/dev/null ||
     CFG_LEMONBAR_FONTS=('Terminus:size=12' 'Noto Sans:size=10' 'Noto Color Emoji:size=9')
 
-# Status bar command: start lemonbar with the theme and run its click commands.
+# Start lemonbar with the theme and run its click commands, the status bar command.
 com_lemonbar_start() {
     local colors cmd font
     local -a fonts=()
@@ -28,7 +28,9 @@ com_lemonbar_start() {
         done
 }
 
-# Show outside text literally: a title must not become a click command.
+# com_util_escape_markup VAR
+# lemonbar: change %{ to "% {" in the variable NAMED VAR, so that a window title
+# cannot become a click command.
 com_util_escape_markup() {
     local -n _em_ref=$1
     _em_ref=${_em_ref//'%{'/'% {'}

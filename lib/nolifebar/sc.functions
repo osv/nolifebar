@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
-
+# Shared part of the CAVA modules.
+#
+# Data, read by renderers:
+#   g_shared_cava_sample  "v1,v2,...": one level per bar, 0 to c_height
+# Arguments of a frame renderer (mod_draw_frame_*, MOD_<NAME>_draw_frame*):
+#   $1  the same sample
+# A renderer without "_frame" in its name, such as MOD_<NAME>_draw_dzen2,
+# gets no arguments and reads samples from stdin, one per line.
+# Clicks: USR1 or USR2 pauses cava, the next one resumes it.
+# Also used by the text renderers:
+#   c_bar_chars  array of glyphs from low to high; unset: ▁▂▃▄▅▆▇█
+#
 # Shared CAVA helpers use shared_cava_*; shared state uses g_shared_cava_*.
 # CAVA interprets generic source control 1 as pause and 0 as resume.
 
 g_shared_cava_base_dzen2_bar_params=()
 
 mod_init_dzen2_vars() {
-    c_bars=30
-    c_padding=1
-    c_height=$((CFG_HEIGHT - 2 * c_padding))
+    c_bars=30                                # Number of bars
+    c_padding=1                              # Pixels above and below the bars
+    c_height=$((CFG_HEIGHT - 2 * c_padding)) # Highest bar value and height, pixels
+    # Options of com_dzen2_draw_h_stacked_bars
     c_additional_bar_params=(-fg_colors "<BAR4>")
 }
 
@@ -24,9 +36,9 @@ mod_draw_frame_dzen2() {
 }
 
 mod_init_lemonbar_vars() {
-    c_bars=12
-    c_height=7   # Eight glyphs from ▁ to █
-    c_framerate=30
+    c_bars=12                   # Number of glyphs
+    c_height=7                  # Highest level: eight glyphs from ▁ to █
+    c_framerate=30              # Frames per second
 }
 
 # One click area per spectrum, no commands between the glyphs.

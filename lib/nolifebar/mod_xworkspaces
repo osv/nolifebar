@@ -1,4 +1,14 @@
 #!/usr/bin/env bash
+# Workspaces of the window manager (EWMH).
+#
+# Data, read by renderers: arrays with one element per workspace, in order.
+#   g_xworkspaces_indexes  number, from 1
+#   g_xworkspaces_actives  A for the current one, else -
+#   g_xworkspaces_urgents  U with an urgent window, else -
+#   g_xworkspaces_names    name, already escaped for the backend
+#   g_xworkspaces_counts   number of windows
+# Arguments: none.
+# Clicks: none for the module, the renderers run c_print_action_cmd*.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -12,46 +22,50 @@ g_xworkspaces_names=()
 g_xworkspaces_counts=()
 
 mod_init_vars() {
-    c_show_index=1                # Show workspace number
-    c_show_name=1                 # Show workspace name
-    c_show_empty=1                # Show workspaces without windows
+    c_show_index=1                # 1: show the workspace number, 0: hide it
+    c_show_name=1                 # 1: show the workspace name, 0: hide it
+    c_show_empty=1                # 1: show workspaces without windows, 0: hide them
 
-    c_print_action_cmd=""
-    c_print_action_cmd_prev=""
-    c_print_action_cmd_next=""
-    c_print_no_windows=" %s "
-    c_print_with_windows=" %s "
-    c_print_current_wrapped="[%s]"
-    c_print_current_no_windows="%s"
-    c_print_current_with_windows="%s"
-    c_print_urgent="%s!"
-    c_print_wrapped="%s"
+    # printf formats of the click areas: %i is the desktop number from 0, %s the
+    # text inside. Empty: no action.
+    c_print_action_cmd=""         # Around one workspace, e.g. to select it
+    c_print_action_cmd_prev=""    # Around all of them, gets the previous desktop
+    c_print_action_cmd_next=""    # Around all of them, gets the next desktop
+    # printf formats of one workspace, %s is its number and name
+    c_print_no_windows=" %s "     # Not current, no windows
+    c_print_with_windows=" %s "   # Not current, with windows
+    c_print_current_wrapped="[%s]" # Around the current one, also when urgent; empty: nothing
+    c_print_current_no_windows="%s" # Current, no windows
+    c_print_current_with_windows="%s" # Current, with windows
+    c_print_urgent="%s!"          # With an urgent window
+    c_print_wrapped="%s"          # Around the whole module
 }
 
 mod_init_dzen2_vars() {
-    c_print_action_cmd="^ca(1, xdotool set_desktop %i)%s^ca()"      # optional, how to select workspace
-    c_print_action_cmd_prev="^ca(4, xdotool set_desktop %i)%s^ca()" # optional, wheel up action
-    c_print_action_cmd_next="^ca(5, xdotool set_desktop %i)%s^ca()" # optional, wheel down action
-    c_print_no_windows="<DZEN_WS_NO_WIN> %s "                       # optional, no windows, if blank do not draw empty workspaces
-    c_print_with_windows="<DZEN_WS_WITH_WIN> %s "                   # not active workspace with windows
-    c_print_current_wrapped="^p(0;-3)%s^p()"                        # optional, current workspace, including urgent
-    c_print_current_no_windows="<DZEN_WS_CUR_NO_WIN> %s "           # current workspace, if not urgent
-    c_print_current_with_windows="<DZEN_WS_CUR_WITH_WIN> %s "       # current workspace, if not urgent
-    c_print_urgent="<DZEN_WS_URGENT> %s "                           # workspace with urgent hint
-    c_print_wrapped="%s^fg()^bg()"                                  # final wrapper
+    # The same formats with dzen2 markup, see mod_init_vars
+    c_print_action_cmd="^ca(1, xdotool set_desktop %i)%s^ca()"      # Left click selects
+    c_print_action_cmd_prev="^ca(4, xdotool set_desktop %i)%s^ca()" # Wheel up
+    c_print_action_cmd_next="^ca(5, xdotool set_desktop %i)%s^ca()" # Wheel down
+    c_print_no_windows="<DZEN_WS_NO_WIN> %s "                       # Not current, no windows; empty: not drawn
+    c_print_with_windows="<DZEN_WS_WITH_WIN> %s "                   # Not current, with windows
+    c_print_current_wrapped="^p(0;-3)%s^p()"                        # Around the current one
+    c_print_current_no_windows="<DZEN_WS_CUR_NO_WIN> %s "           # Current, no windows
+    c_print_current_with_windows="<DZEN_WS_CUR_WITH_WIN> %s "       # Current, with windows
+    c_print_urgent="<DZEN_WS_URGENT> %s "                           # With an urgent window
+    c_print_wrapped="%s^fg()^bg()"                                  # Around the whole module
 }
 
 mod_init_lemonbar_vars() {
-    c_show_empty=0
-    c_print_action_cmd='%%{A1:xdotool set_desktop %i:}%s%%{A}'
-    c_print_action_cmd_prev='%%{A4:xdotool set_desktop %i:}%s%%{A}'
-    c_print_action_cmd_next='%%{A5:xdotool set_desktop %i:}%s%%{A}'
-    c_print_no_windows=' %s '
-    c_print_with_windows=' %s '
-    c_print_current_no_windows=' %s '
-    c_print_current_with_windows=' %s '
-    c_print_urgent=' %s '
-    c_print_wrapped='%s'
+    c_show_empty=0              # 1: show workspaces without windows
+    c_print_action_cmd='%%{A1:xdotool set_desktop %i:}%s%%{A}'      # Left click selects
+    c_print_action_cmd_prev='%%{A4:xdotool set_desktop %i:}%s%%{A}' # Wheel up
+    c_print_action_cmd_next='%%{A5:xdotool set_desktop %i:}%s%%{A}' # Wheel down
+    c_print_no_windows=' %s '            # Not current, no windows
+    c_print_with_windows=' %s '          # Not current, with windows
+    c_print_current_no_windows=' %s '    # Current, no windows
+    c_print_current_with_windows=' %s '  # Current, with windows
+    c_print_urgent=' %s '                # With an urgent window
+    c_print_wrapped='%s'                 # Around the whole module
 }
 
 mod_draw_default() {

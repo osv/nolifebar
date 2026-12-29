@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # xmonad state published as _XMONAD_LOG_* root window properties.
-# Renderers take no arguments and read g_xmonad_state; an empty value means
-# "nothing to show":
-#   layout      "tall", "Mirror Tall"   description of the current layout
-#   position    "2/7"                   focused window / number of windows
-#   hidden      "3"                     windows the layout does not show
-#   float       "1"                     the focused window is floating
-#   key_prefix  "M-x"                   key prefix waiting for the next key
+#
+# Data, read by renderers (they are not called before the first sample), an empty
+# value means "nothing to show":
+#   g_xmonad_state  layout      "tall", "Mirror Tall": description of the layout
+#                   position    "2/7": focused window / number of windows
+#                   hidden      "3": windows the layout does not show
+#                   float       "1": the focused window is floating
+#                   key_prefix  "M-x": key prefix waiting for the next key
+# Arguments: none.
+# Clicks: none for the module, the renderers run the commands below.
 #
 # xmonad has to publish these properties and accept the xmonadctl commands used
 # for clicks. Minimal working config: share/nolifebar/examples/xmonad.hs
@@ -19,7 +22,7 @@ declare -gA c_layout_icons
 declare -gA g_xmonad_state
 
 mod_init_vars() {
-    c_icons_dir="$MODULE_CORE_DIR/../../share/nolifebar/xmonad"
+    c_icons_dir="$MODULE_CORE_DIR/../../share/nolifebar/xmonad" # Directory of the default icons
     # Layout description -> dzen2 markup: ^i(icon) or a font glyph.
     # A layout without an icon is shown by name.
     c_layout_icons=(
@@ -38,12 +41,12 @@ mod_init_vars() {
         ["Mirror Tall"]="^i($c_icons_dir/mirror_tall.xbm)"
         ["Full"]="^i($c_icons_dir/monocle.xbm)"
     )
-    c_float_label="float"
-    # Mouse commands on the layout icon, run by dzen2; empty disables an action.
+    c_float_label="float"       # Text shown for a floating window
+    # Mouse commands on the layout name or icon; empty disables an action.
     # A command must not contain ")".
-    c_layout_click_cmd="xmonadctl default-layout"
-    c_layout_wheel_up_cmd="xmonadctl next-layout"
-    c_layout_wheel_down_cmd="xmonadctl prev-layout"
+    c_layout_click_cmd="xmonadctl default-layout"   # Left click
+    c_layout_wheel_up_cmd="xmonadctl next-layout"   # Wheel up
+    c_layout_wheel_down_cmd="xmonadctl prev-layout" # Wheel down
 }
 
 # Build the clickable area once, after the config overrides.
