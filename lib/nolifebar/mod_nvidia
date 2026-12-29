@@ -72,25 +72,9 @@ nvidia_popup_render() {
     nvidia-smi | sed -E 's/([|+=-]+)/^fg(<POPUP_BAR3>)\1^fg()/g'
 }
 
+# nvidia_draw_flags RESULT
 nvidia_draw_flags() {
-    local -n result_ref="$1"
-    local selected_metrics
-    if (( g_nvidia_dzen2_show_short_metric == 1 )); then
-        selected_metrics=c_visible_metrics_short
-    else
-        selected_metrics=c_visible_metrics_long
-    fi
-    com_dzen2_draw_flags result_ref \
-        g_nvidia_metric_formatted \
-        g_nvidia_metric_alerts \
-        "${selected_metrics}" \
-        -label "GPU" \
-        "${CFG_DEFAULT_DRAW_FLAG_PARAMS[@]}" \
-        -name_size 60 \
-        -flag_align _LEFT \
-        -flag_x_padding 3 \
-        "${additional_render_params[@]}" \
-        "${c_additional_render_params[@]}"
+    com_dzen2_draw_metrics "$1" g_nvidia_metric g_nvidia_dzen2_show_short_metric show -label "GPU"
 }
 
 mod_draw_default() {

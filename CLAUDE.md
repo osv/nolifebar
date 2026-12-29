@@ -98,6 +98,7 @@ make install
   `lemonbar.functions` (bar command, `<LB_*>` replacements, metrics). Both define
   `com_util_escape_markup`. `com_dzen2_popup` sources the dzen2 file in its own process.
   - dzen2 drawing functions: `com_dzen2_draw_stacked_bar`, `com_dzen2_draw_h_stacked_bars`, `com_dzen2_draw_centered_bars`, `com_dzen2_draw_flags`, `com_dzen2_draw_log_history`
+  - Shared renderers: `com_dzen2_draw_metrics` (short/long metric flags: disk_io, network, nvidia) and `com_dzen2_draw_io` (flags and rx/tx history: disk_io, network)
 
 ### Module System
 
@@ -397,7 +398,7 @@ com_dzen2_draw_centered_bars result_var upper_values_array lower_values_array [o
 
 **Example usage:**
 ```bash
-# From mod_network - network I/O history
+# Network I/O history
 com_dzen2_draw_centered_bars output \
     scaled_rx \
     scaled_tx \
@@ -436,7 +437,7 @@ com_dzen2_draw_flags result_var short_names_dict status_dict keys_array [options
 
 **Example usage:**
 ```bash
-# From mod_network - network status flags
+# Network status flags
 com_dzen2_draw_flags metrics \
     g_network_metric_formatted \
     g_network_metric_alerts \
@@ -447,6 +448,28 @@ com_dzen2_draw_flags metrics \
     -flag_align _LEFT \
     -flag_x_padding 3
 ```
+
+### `com_dzen2_draw_metrics` and `com_dzen2_draw_io`
+
+```bash
+com_dzen2_draw_metrics result_var prefix short_var hide|show [com_dzen2_draw_flags options]
+com_dzen2_draw_io prefix chart_text label
+```
+
+`com_dzen2_draw_metrics` draws flags from `prefix_formatted` and `prefix_alerts`
+with the keys of `c_visible_metrics_short` when the variable `short_var` is 1,
+else of `c_visible_metrics_long`. `hide` returns nothing for an empty list,
+`show` keeps the label. `CFG_DEFAULT_DRAW_FLAG_PARAMS` override the given
+options; `c_additional_render_params` of the module (and the old
+`additional_render_params`) override both. `-name_size`, `-flag_align` and
+`-flag_x_padding` are fixed by the function: given options and
+`CFG_DEFAULT_DRAW_FLAG_PARAMS` do not change them, only the last two arrays do.
+
+`com_dzen2_draw_io` prints a clickable frame from `prefix_{rx,tx}_history_values`,
+`prefix_{rx,tx}_scales`, `prefix_log_scale_max_value`, `prefix_show_short_metric`
+and the `prefix_metric_*` dictionaries. The chart also reads `c_chart_height`,
+`c_chart_stack_padding` and `c_additional_chart_params`, so set them.
+Example: `mod_draw_dzen2() { com_dzen2_draw_io g_disk_io "Disk" "SSD"; }`
 
 ### Color Theming
 

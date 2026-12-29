@@ -1152,6 +1152,33 @@ SCRIPT
     done
 }
 
+# disk_io and network draw flags of their own state and the history chart.
+test_history_modules_draw_flags_and_chart() {
+    export CFG_BACKEND=dzen2 CFG_HEIGHT=24
+    local module label chart
+    for module in disk_io:SSD:Disk network:NET:NetIO; do
+        IFS=: read -r module label chart <<<"$module"
+        export TEST_MODULE=$module
+        run_module "$module" <<'SCRIPT'
+mod_init_vars
+mod_init_dzen2_draw
+m=g_$TEST_MODULE
+declare -n formatted=${m}_metric_formatted rx=${m}_rx_history_values
+formatted=([iops_read]=SHORT [ping]=SHORT [read]=LONG [rx_60]=LONG) rx=(5000)
+declare -n short=${m}_show_short_metric
+short=1; mod_draw_dzen2
+short=0; mod_draw_dzen2
+c_visible_metrics_long=(); mod_draw_dzen2
+SCRIPT
+        local -a frames=()
+        mapfile -t frames <<<"$output"
+        assert_has "${frames[0]}" "$label"; assert_has "${frames[0]}" "$chart"
+        assert_has "${frames[0]}" SHORT; assert_lacks "${frames[0]}" LONG
+        assert_has "${frames[1]}" LONG
+        assert_lacks "${frames[2]}" "$label"; assert_has "${frames[2]}" "$chart"
+    done
+}
+
 test_cpu_bars_counts_guest_time_once() {
     run_module cpu_bars <<'SCRIPT'
 g_cpu_bars_previous_stats=('cpu 0 0 0 0 0 0 0 0 0 0')

@@ -11,6 +11,12 @@ declare -A g_network_counters # last byte counter of each interface file
 g_network_uptime_file=/proc/uptime
 g_network_wireless_file=/proc/net/wireless
 
+# Arrays the collector publishes to the renderer
+g_network_snapshot_arrays=(g_network_metric_values
+    g_network_metric_formatted g_network_metric_alerts
+    g_network_rx_history_values g_network_tx_history_values
+    g_network_rx_history_60 g_network_tx_history_60)
+
 mod_init_vars() {
     c_interval=2                # delay for rx/tx check
     c_interface="[ew]*"         # Interface, e.g wlp7s0, by default all ethernet + wifi.
@@ -109,39 +115,7 @@ mod_init_dzen2_draw() {
     com_util_create_log_scale g_network_tx_scales "$c_tx_min_log_scale" "$c_tx_max_log_scale" "$g_network_log_scale_max_value"
 }
 
-mod_draw_dzen2() {
-    local selected_metrics history_bar
-    com_dzen2_draw_log_history history_bar \
-        g_network_rx_history_values g_network_rx_scales \
-        g_network_tx_history_values g_network_tx_scales \
-        "${CFG_DEFAULT_CENTERED_BARS_PARAMS[@]}" \
-        -text "NetIO" \
-        "${c_additional_chart_params[@]}" \
-        -height "$c_chart_height" \
-        -max_value "$g_network_log_scale_max_value" \
-        -stack_padding "$c_chart_stack_padding"
-
-    local metrics=""
-    if (( g_network_show_short_metric == 1 )); then
-        selected_metrics=c_visible_metrics_short
-    else
-        selected_metrics=c_visible_metrics_long
-    fi
-    if com_util_is_array_not_empty "$selected_metrics"; then
-        com_dzen2_draw_flags metrics \
-            g_network_metric_formatted \
-            g_network_metric_alerts \
-            "${selected_metrics}" \
-            -label "NET" \
-            "${CFG_DEFAULT_DRAW_FLAG_PARAMS[@]}" \
-            -name_size 60 \
-            -flag_align _LEFT \
-            -flag_x_padding 3 \
-            "${additional_render_params[@]}" \
-            "${c_additional_render_params[@]}"
-    fi
-    printf "^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)%s%s^ca()^ca()\n" "$metrics" "$history_bar"
-}
+mod_draw_dzen2() { com_dzen2_draw_io g_network "NetIO" "NET"; }
 
 mod_draw_default() {
     local rx=${g_network_metric_values[rx]} tx=${g_network_metric_values[tx]} ping=${g_network_metric_values[ping]}
@@ -378,13 +352,13 @@ mod_collect() {
         com_util_update_threshold g_network_metric_alerts g_network_metric_values c_metric_alert_treshold
         com_util_apply_dictionary_value_format g_network_metric_formatted g_network_metric_values c_metric_fmt
 
-        com_snapshot_emit g_network_metric_values g_network_metric_formatted g_network_metric_alerts g_network_rx_history_values g_network_tx_history_values g_network_rx_history_60 g_network_tx_history_60
+        com_snapshot_emit "${g_network_snapshot_arrays[@]}"
         com_event_collect_wait "$c_interval"
     done
 }
 
 mod_on_data() {
-    com_snapshot_read "$1" g_network_metric_values g_network_metric_formatted g_network_metric_alerts g_network_rx_history_values g_network_tx_history_values g_network_rx_history_60 g_network_tx_history_60 || return 1
+    com_snapshot_read "$1" "${g_network_snapshot_arrays[@]}" || return 1
     # Renderers print the formatted values, so escape the outside text here.
     local key
     for key in wifi_ssid wifi_active_interface; do
