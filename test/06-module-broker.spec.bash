@@ -348,6 +348,76 @@ mod_loop
 SCRIPT
     expect_frame $'gpu:24:1\n'; signal USR1; expect_frame $'gpu:24:0\n'
 }
+# Start the CAVA collector alone; the test writes commands to its control channel
+# and signals it as the broker does.
+start_cava_collector() {
+    stub cava <<'SCRIPT'
+echo "$BASHPID" >> "$TMP_DIR/cava-pids"
+exec sleep 30
+SCRIPT
+    mkfifo "$TMP_DIR/control"
+    exec {control_fd}<>"$TMP_DIR/control"
+    {
+        cat <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+source "$MODULE_CORE_DIR/sc.functions"
+g_shared_cava_frame_mode=1
+g_shared_cava_config_file=$TMP_DIR/cava.conf
+write_config() { : > "$1"; }
+c_fn_create_file=write_config
+exec {_com_event_wait_fd}<>"$TMP_DIR/control"
+SCRIPT
+        cat
+        printf 'mod_collect\n'
+    } > "$TMP_DIR/collector.bash"
+    start_shell < "$TMP_DIR/collector.bash"
+}
+running_cavas() {
+    local id count=0
+    while read -r id; do ! process_running "$id" || count=$((count+1)); done < "$TMP_DIR/cava-pids"
+    [[ $count == "$1" ]]
+}
+# The pause command and its signal arrive right before the wait.
+test_cava_command_before_wait_is_not_lost() {
+    start_cava_collector <<'SCRIPT'
+wait() {
+    if [[ -z ${sending:-} && $1 == "$g_shared_cava_pid" ]]; then
+        sending=1
+        until [[ -s $TMP_DIR/cava-pids ]]; do sleep .01; done
+        printf 1 >&$_com_event_wait_fd
+        kill -USR2 $BASHPID
+        : > "$TMP_DIR/sent" # the handler has run by now
+    fi
+    builtin wait "$@"
+}
+SCRIPT
+    await test -e "$TMP_DIR/sent"
+    await running_cavas 0
+    printf 0 >&$control_fd; signal USR2
+    await file_line_count "$TMP_DIR/cava-pids" 2
+    alive; stop
+    await running_cavas 0
+}
+# The count passes through the expected value while commands are still queued,
+# so also require an empty channel. Commands alternate: before the last one is
+# applied the count differs.
+cava_settled() { ! read -r -t 0 -u "$control_fd" && running_cavas "$1"; }
+test_cava_survives_rapid_pause_and_resume() {
+    start_cava_collector <<< ''
+    await test -s "$TMP_DIR/cava-pids"
+    local batch i value paused=0
+    for ((batch=0; batch<10; batch++)); do
+        # 25 or 26 commands, so batches end paused and running in turn.
+        for ((i=0; i<25+batch%2; i++)); do
+            paused=$((1-paused))
+            printf '%s' "$paused" >&$control_fd; signal USR2
+            ((i%3)) || pause "$((i%7))"
+        done
+        await cava_settled "$((1-paused))"; alive
+    done
+    stop
+    await running_cavas 0
+}
 test_invalid_collector_interval_stops_module() {
     local interval
     for interval in 2s '' 0; do

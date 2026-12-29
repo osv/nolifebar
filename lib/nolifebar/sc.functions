@@ -180,11 +180,36 @@ shared_cava_apply_control() {
     fi
 }
 
+# A command for the handler: it takes them only while CAVA runs.
+shared_cava_command_pending() {
+    [[ -n $g_shared_cava_pid ]] && IFS= read -r -t 0 -u "$g_shared_cava_control_fd"
+}
+
+# USR2 handler while CAVA runs. It acts at once: stopping CAVA here makes wait
+# return even when the signal came before it, which a flag would not. It never
+# starts CAVA: a resume stays in the channel for the loop's blocking read.
+shared_cava_read_commands() {
+    local _shared_cava_read_commands_command
+    # A signal during a command re-enters the handler; the outer call reads on.
+    ((g_shared_cava_reading)) && return 0 # a bare return would keep wait's status
+    while shared_cava_command_pending; do
+        g_shared_cava_reading=1
+        # Ask again: a nested call may have run before the guard was set.
+        while shared_cava_command_pending; do
+            _shared_cava_read_commands_command=''
+            IFS= read -r -N 1 -u "$g_shared_cava_control_fd" _shared_cava_read_commands_command || :
+            [[ -n $_shared_cava_read_commands_command ]] || exit 1 # channel closed
+            shared_cava_apply_control "$_shared_cava_read_commands_command" || exit $?
+        done
+        g_shared_cava_reading=0
+    done
+}
+
 mod_collect() {
-    # Control bytes survive a notification arriving just before a wait. Signals
-    # only interrupt wait; the desired state is read from the persistent pipe.
+    # Commands stay in the pipe; the broker writes one before sending USR2.
     g_shared_cava_event_source=1
     g_shared_cava_control_fd=$_com_event_wait_fd
+    g_shared_cava_reading=0
     trap 'shared_cava_stop_cava' EXIT
     trap 'exit 0' TERM INT
     trap ':' USR2
@@ -192,19 +217,19 @@ mod_collect() {
     local _shared_cava_collect_observed_pid _shared_cava_collect_status _shared_cava_collect_command
     while true; do
         if [[ -n $g_shared_cava_pid ]]; then
+            trap shared_cava_read_commands USR2
+            shared_cava_read_commands # those signalled before the trap was set
             _shared_cava_collect_observed_pid=$g_shared_cava_pid
+            [[ -n $_shared_cava_collect_observed_pid ]] || continue
             _shared_cava_collect_status=0
             wait "$_shared_cava_collect_observed_pid" || _shared_cava_collect_status=$?
-            while IFS= read -r -t 0 -u "$g_shared_cava_control_fd"; do
-                _shared_cava_collect_command=''
-                IFS= read -r -N 1 -u "$g_shared_cava_control_fd" _shared_cava_collect_command || :
-                [[ -z $_shared_cava_collect_command ]] || shared_cava_apply_control "$_shared_cava_collect_command" || return $?
-            done
             if [[ $g_shared_cava_pid == "$_shared_cava_collect_observed_pid" ]] && ! kill -0 "$_shared_cava_collect_observed_pid" 2>/dev/null; then
                 com_log_error "CAVA worker exited ($_shared_cava_collect_status); no restart"
                 return 1
             fi
         else
+            # Paused: the read below takes the byte, the handler must not.
+            trap ':' USR2
             _shared_cava_collect_command=''
             IFS= read -r -N 1 -u "$g_shared_cava_control_fd" _shared_cava_collect_command || :
             [[ -z $_shared_cava_collect_command ]] || shared_cava_apply_control "$_shared_cava_collect_command" || return $?
