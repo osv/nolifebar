@@ -121,6 +121,31 @@ test_public_api() (
     done
 )
 
+# One xdotool call gives the mouse and the screen; the window stays on screen.
+test_tooltip_position() {
+    stub xdotool <<'SCRIPT'
+[[ $LC_ALL == C ]] || exit 1
+printf '%s\n' "$*" >> "$TMP_DIR/calls"
+printf 'X=%s\nY=%s\nSCREEN=0\nWINDOW=1\nWIDTH=1920\nHEIGHT=1080\n' "$MOUSE_X" "$MOUSE_Y"
+SCRIPT
+    local x y
+    local -x LC_ALL=C.UTF-8
+    CFG_HEIGHT=30
+    export MOUSE_X=960 MOUSE_Y=500
+    com_x11_get_good_tooltip_position x y 300 200
+    assert_eq "$x $y" '810 500'
+    MOUSE_X=1919 MOUSE_Y=1079
+    com_x11_get_good_tooltip_position x y 300 200
+    assert_eq "$x $y" '1590 850'
+    MOUSE_X=0 MOUSE_Y=0
+    com_x11_get_good_tooltip_position x y 300 200
+    assert_eq "$x $y" '30 30'
+    assert_eq "$(sort -u "$TMP_DIR/calls")" 'getmouselocation --shell getdisplaygeometry --shell'
+    assert_eq "$(grep -c . "$TMP_DIR/calls")" 3
+    stub xdotool <<< 'exit 1'
+    assert_fails com_x11_get_good_tooltip_position x y 300 200 2> "$TMP_DIR/error"
+}
+
 # Use caller names that used to collide with helper locals and loop indices.
 test_helper_scope() (
     CFG_BACKEND=dzen2 com_backend_load

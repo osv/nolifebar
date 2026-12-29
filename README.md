@@ -84,7 +84,7 @@ and the log names it in `Missing executables`.
 | Disk | `awk` |
 | XMonad layout | `xprop`; `xmonadctl` for its clicks |
 | NVIDIA GPU | `nvidia-smi` |
-| Popups | `dzen2`, `xdotool`, `xdpyinfo` |
+| Popups | `dzen2`, `xdotool` |
 
 The panel uses Terminus at size 12 and truncates live window titles to 35
 characters including the ellipsis. Network rates appear as `12↓ 12↑` followed

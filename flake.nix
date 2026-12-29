@@ -49,7 +49,6 @@
                 xkb-switch
                 xdotool
                 xorg.xprop
-                xorg.xdpyinfo
               ]
               ++ lib.optional actualOptions.useOSVDzen2Fork (myDzen2Fork pkgs)
               ++ lib.optionals actualOptions.useLemonbar [ (lemonbarXft pkgs) coreutils ]
@@ -218,7 +217,6 @@
             (lemonbarXft pkgs)
             pulseaudio # pactl
             wirelesstools # iwgetid, iwevent
-            xorg.xdpyinfo.out   # for dzen2 popup
             xorg.xprop          # xmonad plugin
             iputils             # ping
             procps              # ps
