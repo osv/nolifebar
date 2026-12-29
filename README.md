@@ -130,46 +130,34 @@ state updates and rendering functions; the runtime handles waiting, signals,
 FIFO writes and child-process cleanup. Start with the timer example below, or
 use the streaming example when another program supplies the data.
 
+## Reference: nolifebar-help
+
+The reference lives in the source comments, `nolifebar-help` prints it. It is
+installed beside `nolifebar-start`; in a checkout it is `bin/nolifebar-help`.
+
+```bash
+nolifebar-help network                # data, arguments, clicks and all settings
+nolifebar-help network ~/my-bar.rc    # also what your config changes
+nolifebar-help hooks                  # module hooks and their order
+nolifebar-help com_                   # list of the library functions
+nolifebar-help com_dzen2_draw_flags   # options of a library function
+nolifebar-help --check                # every setting and function is described
+```
+
+Without a config nothing is run. With a config the help runs it, its hooks and
+the `mod_init*_vars` of the module, as the panel would, so pass only your own
+config. Only `c_*` settings changed by the config hooks are listed, not what
+`CFG_*` changes in the defaults. A module beside your config is found too, so describe your own settings the same way: a `#` comment on the line of a `c_*`
+setting or above it, and a header which starts on the second line.
+
 ## Naming conventions
 
 Modules call `com_*` functions and implement `mod_*` hooks. Module-specific
 helpers use the filename without `mod_`, for example `nvidia_show_popup` and
-`network_get_network_data`. Configuration hooks use `MOD_<NAME>_*`.
-Shared CAVA helpers use `shared_cava_*` in `sc.functions`, which supports both
-frame and stream renderers.
-
-| Functions | Purpose |
-| --- | --- |
-| `com_module_run`, `com_module_draw` | Run the lifecycle and invoke the selected renderer |
-| `com_backend_load` | Source `dzen2.functions` or `lemonbar.functions`; `com_module_run` calls it |
-| `com_util_escape_markup` | Make outside text safe for the current backend |
-| `com_event_run`, `com_event_set_timer`, `com_event_send_source_control`, `com_event_collect_wait`, `com_event_register_collector` | Event loop, timers and collectors |
-| `com_snapshot_emit`, `com_snapshot_read` | Transfer complete arrays and dictionaries |
-| `com_util_str_split`, `com_util_str_split_fields` | Split strings without I/O |
-| `com_util_check_dependencies`, `com_util_generate_color_variables`, `com_util_build_replace_file` | Dependency checks, terminal colors and replacement configuration |
-| `com_util_is_array`, `com_util_is_array_not_empty` | Inspect arrays |
-| `com_util_apply_dictionary_value_format`, `com_util_update_threshold`, `com_util_extract_param_value` | Format metrics, evaluate thresholds and extract options |
-| `com_util_create_log_scale`, `com_util_find_scale_point`, `com_util_ceil_division`, `com_util_bytes_to_gigabytes_rounded`, `com_util_cpu_get_adaptive_bar_params` | Numeric and chart helpers |
-| `com_dzen2_*` | dzen2 drawing (`dzen2.functions`) and popups |
-| `com_lemonbar_*` | lemonbar command and metrics (`lemonbar.functions`) |
-| `com_x11_*` | X11 helpers |
-| `com_log_info`, `com_log_error` | Diagnostics to stderr; `com_log_error` prefixes `[ERROR] ` for launcher highlighting |
-| `shared_cava_*` | Shared CAVA configuration, process control and renderer selection |
-| `com_legacy_publish`, `com_legacy_wait`, `com_legacy_read_line`, `com_legacy_request_redraw`, `com_legacy_read_sleep`, `com_legacy_sleep_forever` | Legacy external-module transport helpers; use the event API for new modules |
-
-| Variables | Purpose / examples |
-| --- | --- |
-| `CFG_*` | Bar-wide configuration, such as `CFG_BACKEND` and `CFG_HEIGHT` |
-| `c_*` | Module settings, such as `c_interval`, `c_visible_metrics_short` and `c_fn_create_file` |
-| `g_<module>_*` | Module state, such as `g_nvidia_metric_values`, `g_cpu_bars_draw_args`, `g_mem_stats`, `g_battery_info` and `g_xkbd_metrics` |
-| `g_network_*`, `g_disk_io_*` | Metric dictionaries, history arrays, chart scales and current view state |
-| `g_shared_cava_*` | Shared CAVA samples, renderer mode, process IDs and control descriptors |
-| `_com_<subsystem>_*` | Private library state, such as `_com_module_draw_fn` and `_com_event_wait_fd` |
-
-Network/disk `c_dzen2_show_short_metric` configures the initial view;
-clicks update `g_network_show_short_metric` / `g_disk_io_show_short_metric`.
-Keyboard labels belong to `c_metrics_formatted`; the current keyboard snapshot
-belongs to `g_xkbd_metrics`.
+`network_get_traffic`. Configuration hooks use `MOD_<NAME>_*`. Bar-wide
+settings are `CFG_*`, module settings `c_*`, module state `g_<module>_*`.
+Shared CAVA helpers use `shared_cava_*` and `g_shared_cava_*` in
+`sc.functions`.
 
 Declare scratch variables with `local` and descriptive `snake_case` names.
 Use `_ref` for namerefs, `_fd` for descriptors and `_pid` for process IDs.
@@ -186,6 +174,24 @@ any error: with `f() { local out=done; printf -v "$1" %s "$out"; }`, after
 `out=''; f out` the caller's `out` is still empty. Intentional scope sharing,
 such as popup descriptors, belongs within the owning operation.
 
+## Outside text
+
+A window title, SSID, device name or command output is not markup. Escape it
+before printing it in a dzen2 or lemonbar renderer, or it may change the panel
+or add a click command:
+
+```bash
+mod_draw_dzen2() {
+    local title=$g_sensor_sample
+    com_util_escape_markup title    # the variable name, not "$title"
+    printf '^fg(<FG>)%s^fg()\n' "$title"
+}
+```
+
+The function changes the variable in place with the rules of the current
+backend; with plain text it does nothing. Popups are always dzen2: there double
+each `^` with `${title//^/^^}`.
+
 ## Module popups
 
 See [popup](lib/nolifebar/popup) for the popup API, examples, click routing and
@@ -198,10 +204,11 @@ with `chmod +x mod_clock`:
 
 ```bash
 #!/usr/bin/env bash
+# A clock. Data: none, renderers get no arguments.
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 mod_init_vars() {
-    c_format='%(%H:%M)T'
+    c_format='%(%H:%M)T'    # Format of bash printf '%(...)T'
 }
 
 mod_draw_default() {
@@ -269,7 +276,8 @@ MOD_CLOCK_draw_dzen2() {
 }
 ```
 
-For `CFG_BACKEND=dzen2`, the first defined renderer wins:
+For `CFG_BACKEND=dzen2`, the first defined renderer wins (CAVA also has frame
+renderers, see below):
 
 | Priority | Function               | Defined in              |
 |----------|------------------------|-------------------------|
@@ -336,10 +344,13 @@ or override `c_source` in `MOD_SENSOR_init_vars`.
 
 ```bash
 #!/usr/bin/env bash
+# The last line of a program.
+# Data, read by renderers:
+#   g_sensor_sample  the line; "waiting" before the first one
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
 mod_init_vars() {
-    c_source=(sensor-program --stream)
+    c_source=(sensor-program --stream)    # Command which prints one record per line
     g_sensor_sample=waiting
 }
 
@@ -352,7 +363,9 @@ mod_on_data() {
 }
 
 mod_draw_default() {
-    printf '%s\n' "$g_sensor_sample"
+    local text=$g_sensor_sample
+    com_util_escape_markup text    # outside text, see "Outside text"
+    printf '%s\n' "$text"
 }
 
 mod_loop() {
@@ -383,22 +396,14 @@ For periodic file-based collection and structured snapshots, see
 [mod_network](lib/nolifebar/mod_network). They use `com_event_run 0 snapshot`,
 `com_snapshot_emit` and `com_snapshot_read` to transfer arrays and dictionaries
 without `eval`. Declare destination arrays in shared module state before the
-collector starts. Dictionary keys use letters, digits, underscores and dots;
-array indices are decimal numbers. Encoding and decoding use Bash builtins
+collector starts. Dictionary keys may be any non-empty string; array indices
+are decimal numbers. Encoding and decoding use Bash builtins
 without per-frame pipes or temporary files.
 
-## Callback reference and output rules
+## Callbacks and output rules
 
-| Function                                            | When / purpose                                                                       |
-|-----------------------------------------------------|--------------------------------------------------------------------------------------|
-| `mod_init_vars`                                     | Optional module defaults, before config overrides.                                   |
-| `mod_loop`                                          | Required entry point; usually calls `com_event_run`.                                    |
-| `mod_collect`                                       | Required for `line`/`snapshot` modes; runs once in a child. Its stdout carries data. |
-| `mod_on_data "$record"`                             | Required for a source; updates worker state from a complete record.                  |
-| `mod_on_action 1\|2`                                | Optional action handler; defaults to doing nothing.                                  |
-| `mod_on_tick`                                       | Optional timer handler; defaults to doing nothing.                                   |
-| `mod_render`                                        | Prints the frame; defaults to `com_module_draw`. Keep it short and use cached state.        |
-| `com_event_run [milliseconds] [line\|snapshot\|timer\|idle]` | Defaults: `0 line`. `timer` requires a positive interval; `0 idle` has neither a collector nor periodic wakeups.       |
+`nolifebar-help hooks` lists the hooks, `nolifebar-help com_event_run` the modes
+of the event loop.
 
 `com_event_set_timer milliseconds` changes/rearms the worker timer from `mod_on_data`,
 `mod_on_action` or `mod_on_tick`; `0` disables it. Use it for animations and
@@ -477,14 +482,6 @@ clears its display and stops its children, without automatically restarting it.
 Check required executables before entering the loop; never add a crash-retry
 loop to compensate for a missing dependency.
 
-Initialization hooks run in this order, omitting undefined functions (shown for
-`clock` with the dzen2 backend):
-
-| Phase         | Hook order                                                                                    |
-|---------------|-----------------------------------------------------------------------------------------------|
-| Variables     | `mod_init_vars` → `mod_init_dzen2_vars` → `MOD_CLOCK_init_vars` → `MOD_CLOCK_init_dzen2_vars` |
-| Drawing setup | `mod_init_draw` → `mod_init_dzen2_draw` → `MOD_CLOCK_init_draw` → `MOD_CLOCK_init_dzen2_draw` |
-
 ## Runtime and performance
 
 The flow is collector → C broker → Bash worker → C broker → module FIFO →
@@ -556,8 +553,8 @@ duplications and closes after startup. Bash still checks descriptor flags during
 transport and snapshot codec, not hardware acquisition or arbitrary renderers.
 CPU, memory, disk, battery and network must read changing kernel files; those
 opens/redirections are source I/O. Network initialization builds logarithmic
-scales; SSID queries run `iwgetid` on connection changes; OpenVPN queries systemd
-at startup. External streams and the Xft title formatter remain persistent.
+scales; SSID queries run `iwgetid` at startup and on connection changes; OpenVPN runs
+`systemctl` for each service at startup and on every journal line of them. External streams and the Xft title formatter remain persistent.
 Popups, volume commands and explicit CAVA start/stop are user actions with their
 own process/I/O costs. Legacy helpers also retain their old costs.
 
@@ -584,15 +581,7 @@ let the broker own all writes to `$FIFO_FILE`.
 
 XMonad renderers take no arguments and read cached `g_xmonad_state`. `mod_xmonad`
 follows the `_XMONAD_LOG_*` root window properties with one persistent
-`xprop -spy`; an empty value means there is nothing to show:
-
-| Key | Property | Example |
-| --- | --- | --- |
-| `layout` | `_XMONAD_LOG_LAYOUT` | `tall`, `Mirror Tall` |
-| `position` | `_XMONAD_LOG_POSITION` | `2/7`: focused window / number of windows |
-| `hidden` | `_XMONAD_LOG_HIDDEN` | `3`: windows the layout does not show |
-| `float` | `_XMONAD_LOG_FLOAT` | `1`: the focused window is floating |
-| `key_prefix` | `_XMONAD_LOG_KEY_PREFIX` | `M-x`: prefix waiting for the next key |
+`xprop -spy`; `nolifebar-help xmonad` lists the keys.
 
 xmonad must publish these properties as UTF-8 strings from its log hook, for example with
 `xmonadPropLog'` from `XMonad.Hooks.StatusBar`. A minimal
@@ -610,13 +599,8 @@ MOD_XMONAD_init_vars() {
 With dzen2 the window counters are drawn in two rows in `<FN_2_ROWS>`: position
 above, hidden windows below. The layout icon accepts mouse actions, sent through `xmonadctl` to the
 `XMonad.Hooks.ServerMode` hook from the example. Set a command to an empty
-string to disable it; without `xmonadctl` the state is shown but not clickable:
-
-| Action | Setting | Default |
-| --- | --- | --- |
-| Left click | `c_layout_click_cmd` | `xmonadctl default-layout` |
-| Wheel up | `c_layout_wheel_up_cmd` | `xmonadctl next-layout` |
-| Wheel down | `c_layout_wheel_down_cmd` | `xmonadctl prev-layout` |
+string to disable it; without `xmonadctl` the state is shown but not clickable.
+The settings are `c_layout_click_cmd` and `c_layout_wheel_{up,down}_cmd`.
 
 dzen2 renderers of metric modules can use `com_dzen2_draw_metrics` for flags
 with a short and a long view, and `com_dzen2_draw_io` for flags with an rx/tx
