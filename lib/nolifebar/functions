@@ -346,11 +346,16 @@ com_util_get_uptime() {
     _gu_ref=$((10#${_gu_seconds/./}))
 }
 
-# Function to get the current mouse position using xdotool
+# Mouse position and, if asked for, the screen size, from one xdotool call.
+# com_x11_get_mouse_position x_ref y_ref [screen_width_ref screen_height_ref]
 com_x11_get_mouse_position() {
-    local _com_x11_get_mouse_position_key _com_x11_get_mouse_position_value
-    local -n _com_x11_get_mouse_position_x_ref="$1"
-    local -n _com_x11_get_mouse_position_y_ref="$2"
+    local _mp_key _mp_value _mp_output
+    local -n _mp_x=$1 _mp_y=$2
+    local -a _mp_query=(getmouselocation --shell)
+    if (($# > 2)); then
+        local -n _mp_width=$3 _mp_height=$4
+        _mp_query+=(getdisplaygeometry --shell)
+    fi
 
     # Ensure xdotool is installed
     if ! command -v xdotool &>/dev/null; then
@@ -358,13 +363,16 @@ com_x11_get_mouse_position() {
         return 1
     fi
 
+    _mp_output=$(LC_ALL=C xdotool "${_mp_query[@]}") || { com_log_error "xdotool failed"; return 1; }
     # Parse the output safely
-    while IFS='=' read -r _com_x11_get_mouse_position_key _com_x11_get_mouse_position_value; do
-        case "$_com_x11_get_mouse_position_key" in
-            X) _com_x11_get_mouse_position_x_ref="$_com_x11_get_mouse_position_value" ;;
-            Y) _com_x11_get_mouse_position_y_ref="$_com_x11_get_mouse_position_value" ;;
+    while IFS='=' read -r _mp_key _mp_value; do
+        case $_mp_key in
+            X) _mp_x=$_mp_value ;;
+            Y) _mp_y=$_mp_value ;;
+            WIDTH) _mp_width=$_mp_value ;;
+            HEIGHT) _mp_height=$_mp_value ;;
         esac
-    done <<< "$(xdotool getmouselocation --shell)"
+    done <<< "$_mp_output"
 }
 
 # Get tooltip position by using width, height and padding. Padding is equal to CFG_HEIGHT by default.
@@ -382,16 +390,10 @@ com_x11_get_good_tooltip_position() {
 
     local _com_x11_get_good_tooltip_position_xpos
     local _com_x11_get_good_tooltip_position_ypos
-    com_x11_get_mouse_position _com_x11_get_good_tooltip_position_xpos _com_x11_get_good_tooltip_position_ypos
-    if ! command -v xdpyinfo &>/dev/null; then
-        com_log_error "xdpyinfo is not installed."
-        return 1
-    fi
-
     local _com_x11_get_good_tooltip_position_screen_width
     local _com_x11_get_good_tooltip_position_screen_height
-    _com_x11_get_good_tooltip_position_screen_width=$(LC_ALL=C xdpyinfo | awk -F'[ x]+' '/dimensions:/{print $3}')
-    _com_x11_get_good_tooltip_position_screen_height=$(LC_ALL=C xdpyinfo | awk -F'[ x]+' '/dimensions:/{print $4}')
+    com_x11_get_mouse_position _com_x11_get_good_tooltip_position_xpos _com_x11_get_good_tooltip_position_ypos \
+        _com_x11_get_good_tooltip_position_screen_width _com_x11_get_good_tooltip_position_screen_height || return 1
     _com_x11_get_good_tooltip_position_xpos=$((_com_x11_get_good_tooltip_position_xpos - _com_x11_get_good_tooltip_position_width / 2))
     if (( _com_x11_get_good_tooltip_position_xpos + _com_x11_get_good_tooltip_position_width + _com_x11_get_good_tooltip_position_padding > _com_x11_get_good_tooltip_position_screen_width )); then
         _com_x11_get_good_tooltip_position_xpos=$(( _com_x11_get_good_tooltip_position_screen_width - _com_x11_get_good_tooltip_position_width - _com_x11_get_good_tooltip_position_padding ))
