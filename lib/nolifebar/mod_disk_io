@@ -11,6 +11,8 @@ declare -A g_disk_io_metric_alerts # ON/OFF if value > treshold in c_metric_aler
 declare -A g_disk_io_metric_values # raw values of all metrics
 declare -A c_metric_fmt # how to format value
 declare -A g_disk_io_metric_formatted # Formatted metric values
+g_disk_io_stats_file=/proc/diskstats
+g_disk_io_uptime_file=/proc/uptime
 
 mod_init_vars() {
     # detect first disk, but you can hardcode, e.g nvme0n1
@@ -30,6 +32,7 @@ mod_init_vars() {
     )
 
     c_dzen2_show_short_metric=1 # use visible_metrics_short by default? RMB - toggle
+    c_additional_render_params=() # Extra options of com_dzen2_draw_flags
 
     c_visible_metrics_short=( iops_read iops_write )
 
@@ -62,9 +65,6 @@ mod_init_draw() {
         g_disk_io_rx_history_values+=(0)
         g_disk_io_tx_history_values+=(0)
     done
-
-    # Get hardware sector size (in bytes) from sysfs for the device
-    read -r g_disk_io_hw_sector_size < /sys/block/"$c_device"/queue/hw_sector_size
     com_log_info "Using disk for TX RX: $c_device"
 }
 
@@ -114,7 +114,8 @@ mod_draw_dzen2() {
             -name_size 60 \
             -flag_align _LEFT \
             -flag_x_padding 3 \
-            "${additional_render_params[@]}"
+            "${additional_render_params[@]}" \
+            "${c_additional_render_params[@]}"
     fi
     printf "^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)%s%s^ca()^ca()\n" "$metrics" "$history_bar"
 }
@@ -138,9 +139,16 @@ disk_io_toggle_short_metric() {
 
 trap disk_io_toggle_short_metric SIGUSR1 SIGUSR2
 
+# Seconds since boot in hundredths. Monotonic, counts the time in suspend.
+disk_io_get_uptime() {
+    local -n uptime_ref="$1"
+    local seconds rest
+    IFS=' ' read -r seconds rest < "$g_disk_io_uptime_file"
+    uptime_ref=$((10#${seconds/./}))
+}
+
 mod_collect() {
-    local line
-    local first=1
+    local line now last='' found
     local prev_read=0
     local prev_write=0
     local prev_ops_read=0
@@ -148,47 +156,55 @@ mod_collect() {
 
     while true; do
         local curr_ops_read curr_read curr_ops_write curr_write
+        found=0
         # Read /proc/diskstats line-by-line
         while IFS= read -r line; do
             local fields
             com_util_str_split_fields fields "$line"
+            # No disk at start: take the first one which appears.
+            if [[ -z $c_device && ${fields[2]} =~ ^(sd[a-z]|nvme[0-9]+n[0-9]+)$ ]]; then
+                c_device=${fields[2]}
+            fi
             # Check if this line corresponds to our device (third field)
             if [ "${fields[2]}" = "$c_device" ]; then
                 curr_ops_read="${fields[3]}"
                 curr_read="${fields[5]}"
                 curr_ops_write="${fields[7]}"
                 curr_write="${fields[9]}"
+                found=1
                 break
             fi
-        done < /proc/diskstats
+        done < "$g_disk_io_stats_file"
+        disk_io_get_uptime now
 
-        if [ $first -eq 1 ]; then
-            # Save initial values
+        if ((!found)); then
+            # No device: publish no values and take a new base when it is back.
+            last=''
+            g_disk_io_metric_values=([missing]=1)
+            g_disk_io_metric_formatted=()
+            g_disk_io_metric_alerts=()
+        elif [[ -z $last ]] || ((curr_read < prev_read || curr_write < prev_write ||
+                                 curr_ops_read < prev_ops_read || curr_ops_write < prev_ops_write)); then
+            # Save initial values, also when the counters start again.
             prev_read=$curr_read
             prev_write=$curr_write
             prev_ops_read=$curr_ops_read
             prev_ops_write=$curr_ops_write
-            first=0
-        else
-            local delta_read delta_write delta_ops_read delta_ops_write
-            delta_read=$(( curr_read - prev_read ))
-            delta_write=$(( curr_write - prev_write ))
-            delta_ops_read=$(( curr_ops_read - prev_ops_read ))
-            delta_ops_write=$(( curr_ops_write - prev_ops_write ))
+            last=$now
+            unset 'g_disk_io_metric_values[missing]'
+        elif ((now > last)); then
+            local elapsed=$((now - last))
+            last=$now
+            # Sectors in diskstats are always 512 bytes. elapsed is in
+            # hundredths of a second, the results are rounded.
+            local read_kb=$((((curr_read - prev_read) * 50 + elapsed / 2) / elapsed))
+            local write_kb=$((((curr_write - prev_write) * 50 + elapsed / 2) / elapsed))
+            local iops_read=$((((curr_ops_read - prev_ops_read) * 100 + elapsed / 2) / elapsed))
+            local iops_write=$((((curr_ops_write - prev_ops_write) * 100 + elapsed / 2) / elapsed))
             prev_read=$curr_read
             prev_write=$curr_write
             prev_ops_read=$curr_ops_read
             prev_ops_write=$curr_ops_write
-
-            # Conversion to KB/s (multiplying by 1000 to preserve three decimal places)
-            local read_thousandths write_thousandths
-            read_thousandths=$(( delta_read * g_disk_io_hw_sector_size * 1000 / (1024 * c_interval) ))
-            write_thousandths=$(( delta_write * g_disk_io_hw_sector_size * 1000 / (1024 * c_interval) ))
-
-            local read_kb=$(( read_thousandths / 1000 ))
-            local write_kb=$(( write_thousandths / 1000 ))
-            local iops_read=$(( delta_ops_read / c_interval ))
-            local iops_write=$(( delta_ops_write / c_interval ))
 
             g_disk_io_metric_values[read]="$read_kb"
             g_disk_io_metric_values[write]="$write_kb"
@@ -203,8 +219,10 @@ mod_collect() {
             g_disk_io_tx_history_values=("${g_disk_io_tx_history_values[@]:1}")
         fi
 
-        com_util_update_threshold g_disk_io_metric_alerts g_disk_io_metric_values c_metric_alert_treshold
-        com_util_apply_dictionary_value_format g_disk_io_metric_formatted g_disk_io_metric_values c_metric_fmt
+        if ((found)); then
+            com_util_update_threshold g_disk_io_metric_alerts g_disk_io_metric_values c_metric_alert_treshold
+            com_util_apply_dictionary_value_format g_disk_io_metric_formatted g_disk_io_metric_values c_metric_fmt
+        fi
 
         com_snapshot_emit g_disk_io_metric_values g_disk_io_metric_formatted g_disk_io_metric_alerts g_disk_io_rx_history_values g_disk_io_tx_history_values
         com_event_collect_wait "$c_interval"
@@ -215,6 +233,10 @@ mod_on_data() {
     com_snapshot_read "$1" g_disk_io_metric_values g_disk_io_metric_formatted g_disk_io_metric_alerts g_disk_io_rx_history_values g_disk_io_tx_history_values
 }
 mod_on_action() { disk_io_toggle_short_metric; }
+# A missing device gives an empty frame.
+mod_render() {
+    if [[ ${g_disk_io_metric_values[missing]} == 1 ]]; then printf '\n'; else com_module_draw; fi
+}
 mod_loop() {
     g_disk_io_show_short_metric=$c_dzen2_show_short_metric
     com_event_run 0 snapshot

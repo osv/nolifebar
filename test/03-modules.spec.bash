@@ -912,4 +912,74 @@ SCRIPT
     export PATH=$saved
 }
 
+# Disk statistics and uptime are files, each wait moves them one step forward.
+test_disk_io_counts_512_byte_sectors_over_elapsed_time() {
+    run_module disk_io <<'SCRIPT'
+g_disk_io_stats_file=$TMP_DIR/diskstats
+g_disk_io_uptime_file=$TMP_DIR/uptime
+# uptime in hundredths, sectors read, reads (- is no device); written
+# sectors are three times the read ones, writes twice the reads
+steps=('100000 1000 10'
+       '100050 1100 20'   # 50 KiB and 10 reads in 0.5 s
+       '100050 1200 30'   # no time passed: the sample is skipped
+       '100250 1500 30'   # 200 KiB and 10 reads in 2 s
+       '100300 - -'       # the device is gone
+       '100400 - -'
+       '100500 90000 500' # back: only a new base
+       '100600 90200 505'
+       '100700 100 5'     # the counters started again: a new base
+       '100800 300 15')
+step=0
+apply() {
+    local uptime sectors reads
+    IFS=' ' read -r uptime sectors reads <<< "${steps[step]}"
+    printf '%d.%02d 0.00\n' $((uptime / 100)) $((uptime % 100)) > "$TMP_DIR/uptime"
+    printf ' 8 1 sda1 7 0 7 0 7 0 7 0 0 0 0\n' > "$TMP_DIR/diskstats"
+    [[ $sectors == - ]] || printf ' 8 0 sda %s 0 %s 0 %s 0 %s 0 0 0 0\n' "$reads" "$sectors" $((reads * 2)) $((sectors * 3)) >> "$TMP_DIR/diskstats"
+}
+mod_init_vars
+c_device=sda
+# /proc/uptime must be split also with another IFS from a config.
+IFS=,
+c_interval=.5
+g_disk_io_rx_history_values=(0 0 0) g_disk_io_tx_history_values=(0 0 0)
+_com_module_draw_fn=mod_draw_default
+com_snapshot_emit() {
+    local frame
+    local shape=frame
+    frame=$(mod_render; printf x)
+    [[ $frame != $'\nx' ]] || shape=empty
+    [[ $frame != x ]] || shape=nothing
+    local -n v=g_disk_io_metric_values
+    printf '%s %s|%s %s|%s\n' "${v[read]-none}" "${v[write]-none}" "${v[iops_read]-none}" "${v[iops_write]-none}" "$shape"
+}
+com_event_collect_wait() {
+    [[ $1 == .5 ]] || exit 11
+    step=$((step + 1))
+    ((step < ${#steps[@]})) || exit 0
+    apply
+}
+apply
+mod_collect
+SCRIPT
+    local none='none none|none none' last='100 300|5 10|frame'
+    assert_eq "$output" "$none|frame"$'\n100 300|20 40|frame\n100 300|20 40|frame\n100 300|5 10|frame\n'"$none|empty"$'\n'"$none|empty"$'\n'"$none|frame"$'\n'"$last"$'\n'"$last"$'\n100 300|10 20|frame\n'
+}
+
+test_disk_io_finds_a_disk_which_appears_later() {
+    run_module disk_io <<'SCRIPT'
+g_disk_io_stats_file=$TMP_DIR/diskstats
+printf ' 253 0 vda 1 0 1 0 1 0 1 0 0 0 0\n' > "$g_disk_io_stats_file"
+mod_init_vars
+c_device=
+com_snapshot_emit() { printf '%s|%s\n' "$c_device" "${g_disk_io_metric_values[missing]-0}"; }
+com_event_collect_wait() {
+    ((++waits < 2)) || exit 0
+    printf ' 8 0 sda 1 0 1 0 1 0 1 0 0 0 0\n' >> "$g_disk_io_stats_file"
+}
+mod_collect
+SCRIPT
+    assert_eq "$output" $'|1\nsda|0\n'
+}
+
 run_tests
