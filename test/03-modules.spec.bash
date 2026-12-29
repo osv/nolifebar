@@ -870,90 +870,6 @@ SCRIPT
     assert_has "$output" "^ca(1, kill -SIGUSR1 $shell_pid)^ca(3, kill -SIGUSR2 $shell_pid)"
 }
 
-# Shipped modules use the event API. An external module with the old header and
-# signal traps still redraws with com_legacy_*.
-legacy_module() {
-    {
-        cat <<'MODULE'
-source "$MODULE_CORE_DIR/functions"
-source "$RESOURCE_FILE"
-g_view=1
-toggle_view() {
-    g_view=$((g_view ? 0 : 1))
-    com_log_info "view=$g_view"
-    com_legacy_request_redraw
-}
-trap toggle_view SIGUSR1 SIGUSR2
-com_log_info ready
-MODULE
-        cat
-    } > "$TMP_DIR/legacy.bash"
-    start_shell < "$TMP_DIR/legacy.bash"
-}
-run_legacy_module() {
-    legacy_module
-    expect_exit 0
-    drain "$proc.out"; output=$reply
-}
-
-test_legacy_clicks_keep_process_alive() {
-    legacy_module <<'SCRIPT'
-render() { printf 'view-%s\n' "$g_view"; }
-render
-while :; do com_legacy_wait .05 render; done
-SCRIPT
-    expect_line "$proc.err" $'ready\n'
-    expect_line "$proc.out" $'view-1\n'
-    local action mode
-    for action in USR1 USR2 USR2; do
-        case $action:$mode in USR1:*) mode=0;; USR2:0) mode=1;; *) mode=0;; esac
-        signal "$action"
-        expect_line "$proc.err" "view=$mode"$'\n'
-        expect_file "$FIFO_FILE" "view-$mode"
-        alive
-    done
-}
-
-test_click_during_large_frame_is_redrawn_by_main_process() {
-    mkfifo "$FIFO_FILE"; open_fifo output "$FIFO_FILE"
-    legacy_module <<'SCRIPT'
-calls=0
-render() {
-    local mode="$g_view"
-    calls=$((calls + 1))
-    printf '%s:%s:' "$BASHPID" "$mode"
-    printf '%05000d' 0
-    if ((calls == 1)); then kill -USR1 "$$"; fi
-    printf ':%s\n' "$mode"
-}
-com_legacy_publish render
-printf 'WRITER %s CALLS %s\n' "$$" "$calls"
-SCRIPT
-    expect_exit 0
-    drain "$proc.out"; local report=$reply writer zeros
-    [[ $report =~ WRITER\ ([0-9]+)\ CALLS\ 2 ]]
-    writer=${BASH_REMATCH[1]}; repeat 0 5000 zeros
-    expect_frame "$writer:1:$zeros:1"$'\n'
-    expect_frame "$writer:0:$zeros:0"$'\n'
-    assert_eq "$frames" "$writer:1:$zeros:1"$'\n'"$writer:0:$zeros:0"$'\n'
-    assert_absent "$FIFO_FILE.lock"
-}
-
-test_wait_handles_click_without_advancing_sampling_deadline() {
-    run_legacy_module <<'SCRIPT'
-render() { printf '%s\n' "$g_view"; }
-# An already pending click must be serviced even before entering read.
-kill -USR1 "$$"
-start=${EPOCHREALTIME/./}
-com_legacy_wait .1 render
-elapsed=$(( ${EPOCHREALTIME/./} - start ))
-[[ "$elapsed" -ge 90000 && "$elapsed" -lt 1000000 ]] || exit 11
-[[ "$_com_legacy_redraw_pending" == 0 ]] || exit 12
-cat "$FIFO_FILE"
-SCRIPT
-    [[ $output == *$'0\n' ]]
-}
-
 # Snapshots carry numbers only, so the renderer stays out of the collector.
 test_cpu_collector_emits_data_without_markup() {
     export CFG_BACKEND=dzen2 CFG_HEIGHT=24
@@ -1002,33 +918,6 @@ mod_on_action 1
 mod_render
 SCRIPT
     [[ $output == *$'10 0\n10 1\n' ]]
-}
-
-test_stream_read_preserves_partial_lines_across_clicks_and_timeouts() {
-    legacy_module <<'SCRIPT'
-sample=initial
-render() { printf '%s|%s\n' "$sample" "$g_view"; }
-while com_legacy_read_line record render; do
-    sample="$record"
-    com_legacy_publish render
-done
-printf 'EOF\n'
-SCRIPT
-    expect_line "$proc.err" $'ready\n'
-    input $'complete\n'; expect_file_eq "$FIFO_FILE" $'complete|1\n'
-    input part; pause 50; signal USR1
-    expect_file_eq "$FIFO_FILE" $'complete|0\n'
-    pause 300; input $'ial\n'; expect_file_eq "$FIFO_FILE" $'partial|0\n'
-    close_channel "$proc.in"; expect_exit 0
-    drain "$proc.out"; assert_eq "$reply" $'EOF\n'
-}
-
-test_legacy_click_handlers_only_request_redraw() {
-    run_legacy_module <<'SCRIPT'
-render() { exit 90; }
-kill -USR1 "$$"
-[[ "$_com_legacy_redraw_pending" == 1 && ! -e "$FIFO_FILE" ]] || exit 92
-SCRIPT
 }
 
 test_nvidia_idle_click_keeps_collector_and_latest_sample() {

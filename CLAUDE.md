@@ -199,11 +199,10 @@ caller's `out` is still empty. `test/01-functions.spec.bash` checks the prefixes
 | `com_backend_load`, `com_dzen2_*`, `com_lemonbar_*` | Backend file and its functions |
 | `com_log_info`, `com_log_error` | Module diagnostics to stderr; `[ERROR]`-prefixed lines are highlighted by the launcher |
 | `shared_cava_*` | Shared CAVA helpers, including frame and stream renderer selection |
-| `com_legacy_*` | Legacy external-module transport helpers |
 | `c_interval`, `c_visible_metrics_short`, `c_fn_create_file` | Module settings |
 | `g_nvidia_metric_values`, `g_cpu_bars_draw_args`, `g_xkbd_metrics` | Module state |
 | `g_shared_cava_*` | Shared CAVA state |
-| `_com_module_draw_fn`, `_com_event_*`, `_com_snapshot_*`, `_com_legacy_*` | Private library implementation |
+| `_com_module_draw_fn`, `_com_event_*`, `_com_snapshot_*` | Private library implementation |
 
 See the [naming conventions](README.md#naming-conventions) for details. Preserve
 CAVA stream renderer support.
@@ -294,8 +293,7 @@ checkouts for changes to the transport. It reports ptrace restrictions explicitl
 See README for the 2026-09-24 comparison with `22f148c`: the new steady transport
 has no process creation, temporary pipes/files, opens, dup or close operations.
 Bash `read` still uses `fcntl`, and supervision uses `wait4`; kernel source reads,
-SSID queries, initialization and user-triggered popups are separate costs. Legacy
-external-module helpers retain their old costs and are not the event API.
+SSID queries, initialization and user-triggered popups are separate costs.
 
 ### Build System
 
