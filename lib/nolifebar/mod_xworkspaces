@@ -100,8 +100,8 @@ mod_draw_default() {
             name="$tmp"
         fi
 
+        [[ "${g_xworkspaces_actives[$i]}" != "A" ]] || current_desktop="$i"
         if [[ "${g_xworkspaces_actives[$i]}" == "A" && -n "$c_print_current_wrapped" ]]; then
-            current_desktop="$i"
             printf -v tmp "$c_print_current_wrapped" "$name"
             name="$tmp"
         fi
@@ -199,6 +199,14 @@ mod_collect() {
 }
 
 mod_on_data() { com_snapshot_read "$1" g_xworkspaces_indexes g_xworkspaces_actives g_xworkspaces_urgents g_xworkspaces_names g_xworkspaces_counts; }
+# Desktop names are outside text. Every renderer, also from a config, gets an
+# escaped copy; recorded snapshots keep the raw names.
+mod_render() {
+    local i
+    local -a g_xworkspaces_names=("${g_xworkspaces_names[@]}")
+    for i in "${!g_xworkspaces_names[@]}"; do com_util_escape_markup "g_xworkspaces_names[i]"; done
+    com_module_draw
+}
 mod_loop() {
     # Renderers from a config bring their own actions.
     if [[ $_com_module_draw_fn == mod_draw_* &&

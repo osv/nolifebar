@@ -1077,4 +1077,35 @@ SCRIPT
     stop
 }
 
+test_xworkspaces_names_are_not_markup() {
+    export CFG_BACKEND=dzen2
+    run_module xworkspaces <<'SCRIPT'
+mod_init_vars
+data=$(
+    g_xworkspaces_indexes=(1) g_xworkspaces_actives=(A) g_xworkspaces_urgents=(-) g_xworkspaces_names=('^ca(1,x)a') g_xworkspaces_counts=(1)
+    com_snapshot_emit g_xworkspaces_indexes g_xworkspaces_actives g_xworkspaces_urgents g_xworkspaces_names g_xworkspaces_counts |
+        { IFS= read -r -d '' record; printf '%s' "$record"; }
+)
+mod_on_data "$data" || exit 11
+_com_module_draw_fn=mod_draw_default
+mod_render
+# The stored names, which a snapshot recording saves, stay raw.
+printf '%s\n' "${g_xworkspaces_names[0]}"
+SCRIPT
+    assert_has "$output" '1:^^ca(1,x)a'
+    assert_has "$output" $'\n^ca(1,x)a\n'
+}
+
+test_xworkspaces_wheel_without_current_wrapper() {
+    run_module xworkspaces <<'SCRIPT'
+mod_init_vars
+c_print_current_wrapped=
+c_print_action_cmd_prev='prev=%s %s' c_print_action_cmd_next='next=%s %s'
+g_xworkspaces_indexes=(1 2 3 4) g_xworkspaces_names=(a b c d) g_xworkspaces_counts=(1 1 1 1)
+g_xworkspaces_urgents=(- - - -) g_xworkspaces_actives=(- - A -)
+mod_draw_default
+SCRIPT
+    [[ $output == 'next=3 prev=1 '* ]] || fail "wheel targets: $output"
+}
+
 run_tests
