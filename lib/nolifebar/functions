@@ -337,6 +337,15 @@ com_util_bytes_to_gigabytes_rounded() {
     _com_util_bytes_to_gigabytes_rounded_result_ref="$((_com_util_bytes_to_gigabytes_rounded_gigabytes / 10)).$((_com_util_bytes_to_gigabytes_rounded_gigabytes % 10))"
 }
 
+# Seconds since boot in hundredths. Monotonic, counts the time in suspend.
+# com_util_get_uptime result_ref [file]
+com_util_get_uptime() {
+    local -n _gu_ref=$1
+    local _gu_seconds _gu_rest
+    IFS=' ' read -r _gu_seconds _gu_rest < "${2:-/proc/uptime}"
+    _gu_ref=$((10#${_gu_seconds/./}))
+}
+
 # Function to get the current mouse position using xdotool
 com_x11_get_mouse_position() {
     local _com_x11_get_mouse_position_key _com_x11_get_mouse_position_value

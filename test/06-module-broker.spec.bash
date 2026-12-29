@@ -318,7 +318,7 @@ mod_init_draw
 counter=0
 # 10 and 20 KB in every second
 network_get_traffic() { local -n r=$1 t=$2; r=10240 t=20480; }
-network_get_uptime() { local -n u=$1; counter=$((counter+100)); u=$counter; }
+com_util_get_uptime() { local -n u=$1; counter=$((counter+100)); u=$counter; }
 network_get_wireless_interface_and_signal() { return 0; }
 com_event_collect_wait() { IFS= read -r -t .01 -u "$delay_fd" unused || :; }
 exec {delay_fd}<> <(:)
