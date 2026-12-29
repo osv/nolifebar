@@ -1,4 +1,14 @@
 #!/usr/bin/env bash
+# Charge and state of one battery from sysfs.
+#
+# Data, read by renderers (they are not called before the first sample or
+# without a battery):
+#   g_battery_info  capacity  charge, %
+#                   status    Charging, Discharging, Full, "Not charging" or Unknown
+#                   missing   1 when there is no battery, then the other keys are absent
+#                 The values are raw text from sysfs, not escaped.
+# Clicks: USR1 opens a popup with all batteries (dzen2 binds the right button,
+# lemonbar the left one).
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -6,22 +16,23 @@ source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 declare -A g_battery_info
 
 mod_init_vars() {
-    c_interval=5                          # Update every 5 seconds
-    c_battery_device=""                   # Battery device name, empty - the first BAT*
-    c_low_battery_threshold=50            # Alert threshold
-    c_critical_battery_threshold=15       # Critical threshold
-    c_battery_path="/sys/class/power_supply"
-    c_show_no_battery=0                   # 0=hide if no battery, 1=show message
-    c_popup_delay=6                       # Popup display time in seconds
-    c_popup_line_height="${CFG_POPUP_LINE_HEIGHT:-22}"
-
+    c_interval=5                          # Seconds between samples; 30 without a battery
+    c_battery_device=""                   # Directory name such as BAT0; empty: the first BAT*
+    c_low_battery_threshold=50            # While discharging, dzen2 and lemonbar turn red below this %
+    c_critical_battery_threshold=15       # %, same colour as the low one for now
+    c_battery_path="/sys/class/power_supply" # Directory with the batteries
+    c_show_no_battery=0                   # Without a battery: 1 prints "No Battery", 0 an empty frame
+    c_popup_delay=6                       # Seconds before the popup closes
+    c_popup_line_height="${CFG_POPUP_LINE_HEIGHT:-22}" # Popup row height, pixels
 }
 
 # Icons from empty to full, spread evenly over 0-100%. An array may have any
 # length and hold icons or font glyphs: c_battery_charging_chars=("󰢟" "󰂅").
 mod_init_dzen2_vars() {
     local icons="$MODULE_CORE_DIR/../../share/nolifebar/battery" level
-    c_battery_discharging_chars=() c_battery_charging_chars=()
+    # dzen2 markup for the charge levels, empty to full: ^i(icon) or a font glyph
+    c_battery_discharging_chars=()
+    c_battery_charging_chars=()           # The same while charging or full
     for level in {0..8}; do
         c_battery_discharging_chars+=("^i($icons/off/battery_off_$level.xpm)")
         c_battery_charging_chars+=("^i($icons/on/battery_on_$level.xpm)")

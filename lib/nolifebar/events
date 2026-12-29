@@ -119,6 +119,15 @@ _com_event_dispatch() {
     done
 }
 
+# com_event_run [INTERVAL_MS] [line|snapshot|timer|idle]
+# Run the event loop of a module; default arguments: 0 line. It replaces the
+# shell with the broker and does not return.
+#   line      mod_collect prints one record per line
+#   snapshot  mod_collect prints com_snapshot_emit records and waits with
+#             com_event_collect_wait
+#   timer     no collector, INTERVAL_MS above 0 is required
+#   idle      no collector, only clicks
+# INTERVAL_MS above 0 calls mod_on_tick with this period.
 com_event_run() {
     com_util_check_dependencies nolifebar-module-broker
     local _er_interval=${1:-0} _er_mode=${2:-line}
@@ -203,22 +212,28 @@ mod_render() { com_module_draw; }
 mod_on_tick() { :; }
 mod_on_action() { :; }
 
-# Set/rearm a worker timer; callbacks call this before rendering. Zero disables.
+# com_event_set_timer MS
+# Set the timer of the module: call mod_on_tick every MS milliseconds from now,
+# 0 stops it. Use it in mod_on_data, mod_on_action or mod_on_tick.
 com_event_set_timer() {
     [[ $1 =~ ^[0-9]{1,10}$ ]] && ((10#$1 <= 2147483647)) || return 2
     printf '%s%d\0' "$WORKER_COMMAND_TIMER" "$((10#$1))"
 }
 
-# Send one user value to a line collector with c_source_control=1.
+# com_event_send_source_control 0|1
+# Send a command, 0 or 1, to the collector and wake it with USR2. Use it in a
+# callback of a line collector started with c_source_control=1; the collector
+# defines the meaning.
 com_event_send_source_control() {
     [[ $# == 1 && ( $1 == "$SOURCE_CONTROL_USER_VALUE_0" ||
                     $1 == "$SOURCE_CONTROL_USER_VALUE_1" ) ]] || return 2
     printf '%s%s\0' "$WORKER_COMMAND_SOURCE_CONTROL" "$1"
 }
 
-# Snapshot collectors alone use this private control record. Their stdout must
-# contain only com_snapshot_emit / com_event_collect_wait records.
-# A bad interval ends the collector: it would otherwise loop without a pause.
+# com_event_collect_wait SECONDS
+# Pause a collector between samples for SECONDS, such as 2 or 0.5. Only for a
+# snapshot collector, its stdout takes only snapshot records. A bad interval ends
+# the collector, it would otherwise loop without a pause.
 com_event_collect_wait() {
     local _cw_seconds=${1%%.*} _cw_fraction=0 _cw_notice
     local _cw_ms=0
@@ -249,9 +264,10 @@ com_event_collect_wait() {
     done
 }
 
-# Register an independent snapshot collector before the primary collector starts.
-# Each receives its own wait channel; auxiliary snapshots reach the primary
-# collector before its next wait completes, through mod_collect_on_aux.
+# com_event_register_collector FUNCTION
+# Add one more snapshot collector which runs FUNCTION, up to 8. Call it in
+# mod_collectors_init; its snapshots reach mod_collect_on_aux in the primary
+# collector.
 com_event_register_collector() {
     local _rc_read_fd _rc_write_fd _rc_aux_fn=$1 _rc_aux_fd
     ((${#_er_aux_fds[@]} < 16)) || return 2
@@ -271,9 +287,8 @@ com_event_register_collector() {
     _er_options+=(--aux-source "$_rc_read_fd,$_rc_write_fd")
 }
 
-# Split a literal separator without I/O, expansion, or loss of empty fields.
-# IFS does that for one character. Whitespace in IFS merges empty fields, so it
-# takes the loop, as longer separators do.
+# com_util_str_split ARRAY TEXT SEPARATOR
+# Split at a literal separator, empty fields are kept. No forks, no globbing.
 com_util_str_split() {
     [[ -n $3 ]] || return 2
     local -n _spl_ref=$1
@@ -293,7 +308,8 @@ com_util_str_split() {
     _spl_ref+=("$_spl_text")
 }
 
-# Whitespace fields (like read -a), without globbing or a here-string.
+# com_util_str_split_fields ARRAY TEXT
+# Split at whitespace like read -a, without globbing or a here-string.
 com_util_str_split_fields() {
     local -n _flds_ref=$1
     local _flds_text=${2//[$'\r\v\f']/ } IFS=$' \t\n' -
@@ -316,6 +332,14 @@ _com_snapshot_check_names() {
     done
 }
 
+# com_snapshot_emit ARRAY...
+# Print the named arrays and dictionaries as one record, to pass data from a
+# collector, 64 KiB at most. Names with a leading "_" are reserved.
+#
+# Record: "name flag count length... name flag count length...:data". Flag "-"
+# marks a dense array, its values have no keys; flag "k" sends the key length
+# before each value length. All lengths are bytes, so the C locale is scoped to
+# the codec; callbacks keep their original locale.
 com_snapshot_emit() {
     local LC_ALL=C _emit_name _emit_key _emit_value _emit_head='' _emit_data='' _emit_i _emit_j
     local _emit_size=0 _emit_flags _emit_assoc -
@@ -362,7 +386,9 @@ com_snapshot_emit() {
     printf '%s:%s\0' "$_emit_head" "$_emit_data"
 }
 
-# The destinations must be the arrays of the record, in any order.
+# com_snapshot_read RECORD ARRAY...
+# Fill the arrays from a record of com_snapshot_emit, usually in mod_on_data.
+# Name the same arrays, in any order. Nothing changes if the record is invalid.
 com_snapshot_read() {
     local LC_ALL=C IFS=' ' _read_record=$1 _read_head=${1%%:*} _read_data _read_name _read_key
     local _read_i=0 _read_o=0 _read_end _read_step _read_len _read_count=0 _read_flags _read_assoc -

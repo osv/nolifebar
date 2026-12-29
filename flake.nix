@@ -83,9 +83,11 @@
             '';
 
             postInstall = ''
-              wrapProgram $out/bin/nolifebar-start \
-                --prefix PATH : ${lib.makeBinPath runtimeDeps} \
-                --suffix PATH : ${lib.makeBinPath [ pkgs.iputils ]} # the system ping may have extra privileges
+              for program in nolifebar-start nolifebar-help; do
+                wrapProgram $out/bin/$program \
+                  --prefix PATH : ${lib.makeBinPath runtimeDeps} \
+                  --suffix PATH : ${lib.makeBinPath [ pkgs.iputils ]} # the system ping may have extra privileges
+              done
             '';
 
             meta = with pkgs.lib; {

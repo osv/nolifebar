@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Audio spectrum of the default microphone, drawn from the output of cava.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -12,17 +13,17 @@ g_cava_in_config_file="$TMP_DIR/cava_in.cfg"
 g_shared_cava_base_dzen2_bar_params=(-text "Mic")
 
 mod_init_vars() {
-    c_sensitivity=4400
-    c_framerate=15
-    c_bars=30
-    c_height=$((CFG_HEIGHT - 2)) # Raw sample range, also needed by other backends.
-    c_fn_create_file="cava_in_default_create_config"
+    c_sensitivity=4400          # cava sensitivity, % (cava does not adjust it itself)
+    c_framerate=15              # Frames per second
+    c_bars=30                   # Number of bars
+    c_height=$((CFG_HEIGHT - 2)) # Highest bar value in a sample
+    c_fn_create_file="cava_in_default_create_config" # Function which writes the cava config to file $1
 }
 
 mod_init_lemonbar_vars() {
-    c_bars=6
-    c_height=7
-    c_framerate=20
+    c_bars=6                    # Number of glyphs
+    c_height=7                  # Highest level, the glyphs are 0 to this
+    c_framerate=20              # Frames per second
 }
 
 cava_in_default_create_config() {

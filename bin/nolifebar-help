@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# nolifebar-help MODULE [CONFIG] | com_FUNCTION | com_ | hooks | --check [MODULE...]
+# Prints comments and defaults from the source. Without CONFIG nothing is run.
+# With CONFIG also shows what it changes: this runs trusted code of the config
+# and the module, as nolifebar-start does, so pass only your own config.
+# Functions are written "name() {", closed by "}" in the first column.
+
+: "${MODULE_CORE_DIR:=$(realpath "$(dirname "$(realpath "$0")")/../lib/nolifebar")}"
+export MODULE_CORE_DIR
+# Names start with _help_: the config runs in this shell.
+_help_die() { printf '%s\n' "$*" >&2; exit 1; }
+# The leading comment of a file, without "# ".
+_help_header() { awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$1"; }
+
+# Set the module (beside the config wins, as in the launcher) and sc.functions.
+_help_find_module() {
+    _help_file=$MODULE_CORE_DIR/mod_$1 _help_shared=''
+    [[ -z ${2-} || ! -f ${2%/*}/mod_$1 ]] || _help_file=${2%/*}/mod_$1
+    [[ -f $_help_file ]] || _help_die "No module $1"
+    ! grep -q 'sc\.functions"' "$_help_file" || _help_shared=$MODULE_CORE_DIR/sc.functions
+}
+
+# mod_init*_vars of the module and the shared ones it does not replace. Only
+# they reach eval, so an unclear layout is an error.
+_help_init_text() {
+    awk '
+        FNR == 1 && open { exit }
+        !open && /^(function[ \t]+)?mod_init_([a-z0-9_]+_)?vars([ \t(]|$)/ {
+            if ($0 !~ /^[a-z0-9_]+\(\) \{([ \t]+#.*)?$/) { open = 1; exit }
+            open = 1; skip = FILENAME != ARGV[1] && ($1 in own)
+            if (FILENAME == ARGV[1]) own[$1] = 1
+        }
+        open {
+            if (!skip) text[FILENAME] = text[FILENAME] $0 "\n"
+            if (/^}([ \t]+#.*)?$/) open = 0
+            else if (/^[^ \t]/ && !/^[a-z0-9_]+\(\) \{/) exit
+        }
+        END {
+            if (open) {
+                print FILENAME ": write mod_init*_vars as \"name() {\", indented lines, \"}\"" > "/dev/stderr"
+                exit 1
+            }
+            printf "%s", text[ARGV[1]]
+            if (ARGV[2] in text) printf "# From sc.functions:\n%s", text[ARGV[2]]
+        }
+    ' "$_help_file" ${_help_shared:+"$_help_shared"}
+}
+
+_help_run() { ! declare -F "$1" >/dev/null || "$1"; }
+# Run the config, init functions and config hooks, print the changed settings.
+_help_effective() (
+    export MOD_NAME=MOD_${1^^} RESOURCE_FILE=$2
+    export TMP_DIR=/tmp/nolifebar--${2##*/} # as the launcher, nothing is created
+    export FIFO_FILE=$TMP_DIR/out_$1
+    PATH=$(dirname "$(realpath "$0")"):$PATH # as the launcher
+    command_not_found_handle() { printf '%s: not found, the settings below may be incomplete\n' "$1" >&2; return 127; }
+    set -eo pipefail # load as the launcher does, a failure ends here
+    source "$MODULE_CORE_DIR/functions"
+    source "$RESOURCE_FILE"
+    com_backend_load
+    set +eo pipefail # status of hooks does not matter
+    # Settings which are dictionaries are declared outside of the functions.
+    eval "$(grep -hoE '^declare -g?A c_[a-z0-9_]+' "$_help_file" | sed 's/-g*A/-gA/')"
+    _help_text=$(_help_init_text) || exit 1
+    eval "$_help_text" || exit 1
+    _help_run mod_init_vars
+    _help_run "mod_init_${CFG_BACKEND}_vars"
+    declare -A _help_before=() _help_names=()
+    for _help_name in "${!c_@}"; do _help_before[$_help_name]=$(declare -p "$_help_name" 2>/dev/null); done
+    _help_run "${MOD_NAME}_init_vars"
+    _help_run "${MOD_NAME}_init_${CFG_BACKEND}_vars"
+    printf '\nSettings (c_*) changed by the hooks of %s (backend %s):\n' "$2" "$CFG_BACKEND"
+    _help_changed=0 # a hook may also unset a setting
+    for _help_name in "${!_help_before[@]}" "${!c_@}"; do _help_names[$_help_name]=1; done
+    for _help_name in "${!_help_names[@]}"; do
+        _help_now=$(declare -p "$_help_name" 2>/dev/null)
+        [[ $_help_now == "${_help_before[$_help_name]-}" ]] && continue
+        _help_changed=1
+        if [[ -n $_help_now ]]; then printf '    %s\n' "${_help_now#declare -* }"
+        else printf '    unset %s\n' "$_help_name"; fi
+    done
+    ((_help_changed)) || echo '    no settings'
+    _help_renderers=$(declare -F | sed -n "s/^declare -f \(${MOD_NAME}_draw.*\)/\1/p" | paste -sd' ')
+    [[ -z $_help_renderers ]] || printf '\nRenderers of the config: %s\n' "$_help_renderers"
+)
+
+_help_module() {
+    local _help_config=''
+    [[ -z ${2-} ]] || { _help_config=$(realpath "$2") && [[ -f $_help_config ]]; } || _help_die "No config $2"
+    _help_find_module "$1" "$_help_config"
+    _help_header "$_help_file"
+    [[ -z $_help_shared ]] || { echo; _help_header "$_help_shared"; }
+    printf '\nRenderers: %s\n' "$(sed -nE 's/^(mod_draw_[a-z0-9_]+)\(\).*/\1/p' "$_help_file" ${_help_shared:+"$_help_shared"} | sort -u | paste -sd' ')"
+    printf '\nDefaults, override them in MOD_%s_init_vars. mod_init_<backend>_vars run\nafter mod_init_vars and win.\n' "${1^^}"
+    _help_init_text || exit 1
+    [[ -n $_help_config ]] || return 0
+    _help_effective "$1" "$_help_config" # not before "||": it would disable set -e
+    (($? == 0)) || _help_die "Cannot tell what $_help_config changes"
+}
+# Public functions with the first sentence of their comments.
+_help_list() {
+    awk '
+        /^#/ { if (!/^#!|^# com_/) { line = $0; sub(/^# ?/, "", line); text = text line " " }; next }
+        /^com_[a-z0-9_]+\(\)/ {
+            sub(/\(.*/, ""); if (match(text, /[^.][^.][.] /)) text = substr(text, 1, RSTART + 1)
+            if (!seen[$0]++) print $0 ": " text
+        }
+        { text = "" }
+    ' "$MODULE_CORE_DIR"/{functions,events,popup,*.functions} | sort
+}
+# Comment above a function of the library.
+_help_function() {
+    awk -v f="$1" '
+        /^#/ { line = $0; sub(/^# ?/, "", line); c = c line "\n"; next }
+        index($0, f "()") == 1 { printf "%s", c; found = 1 }
+        { c = "" }
+        END { exit !found }
+    ' "$MODULE_CORE_DIR"/{functions,events,popup,*.functions} || _help_die "No function $1"
+}
+
+# Every setting has a comment: on its line or directly above. An assignment
+# must start its line, or it would not be checked.
+_help_check_module() {
+    local _help_text; _help_find_module "$1"
+    _help_text=$(_help_init_text) || return 1
+    awk -v m="$1" '
+        /^mod_init/ { split("", seen) } # each function describes its settings
+        /^[[:space:]]*#/ { if (/[^#[:space:]]/) c = 1; next }
+        {
+            code = $0; sub(/[[:space:]]#([[:space:]].*)?$/, "", code)
+            if (match(code, /^[[:space:]]*c_[a-z0-9_]+/)) {
+                n = substr(code, RSTART, RLENGTH); sub(/^[[:space:]]*/, "", n)
+                code = substr(code, RLENGTH + 1)
+                if (!seen[n]++ && $0 !~ /[[:space:]]#[[:space:]]+[^[:space:]]/ && !c) { print m ": no comment: " n; bad = 1 }
+            }
+            if (match(code, /(^|[[:space:];{&|(])c_[a-z0-9_]+(\[[^]]*\])?[+]?=/)) {
+                n = substr(code, RSTART, RLENGTH); sub(/^[^c]*/, "", n); sub(/[[+=].*/, "", n)
+                print m ": put on its own line: " n; bad = 1
+            }
+            c = 0
+        }
+        END { exit bad }' <<< "$_help_text"
+}
+
+# Every public function of the library has a comment.
+_help_check_functions() {
+    awk '
+        FNR == 1 { c = 0 }
+        /^com_[a-z0-9_]+\(\)/ && !c { sub(/\(.*/, ""); print "no comment: " $0; bad = 1 }
+        /^#/ { if (/[^#[:space:]]/) c = 1; next }
+        { c = 0 }
+        END { exit bad }
+    ' "$MODULE_CORE_DIR"/{functions,events,popup,*.functions}
+}
+
+_help_check() {
+    local _help_module _help_bad=0
+    if (($# == 0)); then
+        _help_check_functions || _help_bad=1
+        for _help_module in "$MODULE_CORE_DIR"/mod_*; do # names have no dot, backups do
+            [[ ${_help_module##*/} == *.* ]] || set -- "$@" "${_help_module##*/mod_}"
+        done
+    fi
+    for _help_module; do _help_check_module "$_help_module" || _help_bad=1; done
+    return "$_help_bad"
+}
+
+case ${1-} in
+    --check) shift; _help_check "$@" ;;
+    com_) _help_list ;;
+    com_*|shared_*) _help_function "$1" ;;
+    hooks) awk '/^# Module hooks/ { p = 1 } !/^#/ { p = 0 } p { sub(/^# ?/, ""); print }' "$MODULE_CORE_DIR/functions" ;;
+    ''|-*) _help_header "$0" ;;
+    *) _help_module "$@" ;;
+esac

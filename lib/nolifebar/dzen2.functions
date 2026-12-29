@@ -9,7 +9,7 @@ declare -p CFG_DEFAULT_STACK_BAR_PARAMS &>/dev/null ||
 declare -p CFG_DEFAULT_CENTERED_BARS_PARAMS &>/dev/null ||
     CFG_DEFAULT_CENTERED_BARS_PARAMS=(-bg '<WIDGET_BG>' -bar_padding 1 -stack_padding 1)
 
-# Bar-wide font and colours, for MAIN_format_template. dzen2 needs a pause
+# Print the bar-wide font and colours, for MAIN_format_template. dzen2 needs a pause
 # after each of these commands.
 com_dzen2_init_bar() {
     local _ib_command
@@ -19,7 +19,8 @@ com_dzen2_init_bar() {
     done
 }
 
-# Show outside text literally.
+# com_util_escape_markup VAR
+# dzen2: double each ^ in the variable NAMED VAR, so the text is shown literally.
 com_util_escape_markup() {
     local -n _em_ref=$1
     _em_ref=${_em_ref//^/^^}
@@ -31,6 +32,16 @@ _com_dzen2_missing_value() {
     exit 1
 }
 
+# com_dzen2_draw_stacked_bar VAR [options]
+# Draw one horizontal bar of segments as dzen2 markup in VAR. Sizes are pixels.
+#   -width N         100
+#   -height N        4
+#   -max_value N     100, the value of a full bar
+#   -values "v,..."  one segment per value, whole numbers
+#   -fg_colors "c,..."  CFG_DEFAULT_STACK_COLORS
+#   -padding N       1, between segments
+#   -bg COLOR        <WIDGET_BG>
+#   -draw_outline    outline instead of a background; takes no value
 com_dzen2_draw_stacked_bar() {
     local _sb_i _sb_offset
     local _sb_ref_var="$1"
@@ -134,6 +145,23 @@ _com_dzen2_draw_h_single_bars() {
     _hs_fragments=("$_hsb_out^p($((_hsb_skip + 4)))^ib()^p()")
 }
 
+# com_dzen2_draw_h_stacked_bars VAR [options]
+# Draw a row of vertical bars, each may have stacks, e.g. CPU cores. Sizes are pixels.
+#   -bar_width N       4
+#   -bar_params "w,p ..."  width and left padding of each bar instead
+#   -height N          CFG_HEIGHT - 2
+#   -bottom_margin N   1
+#   -max_value N       100, the value of a full bar
+#   -stacks N          1, values per bar
+#   -values "v,..."    all values of the first bar, then of the next
+#   -fg_colors "c,..."  one per stack; CFG_DEFAULT_STACK_COLORS
+#   -bar_padding N     1
+#   -stack_padding N   1
+#   -bg COLOR          <WIDGET_BG>
+#   -border_fg COLOR   <WIDGET_BORDER>
+#   -text STRING       over the bars; empty
+#   -text_fg COLOR     <WIDGET_TEXT_FG>
+#   -text_fn FONT      <WIDGET_TEXT_FN>
 com_dzen2_draw_h_stacked_bars() {
     local _hs_i _hs_s
     local _hs_ref_var="$1"
@@ -295,17 +323,24 @@ com_dzen2_draw_h_stacked_bars() {
     printf -v "$_hs_ref_var" "%s" "${_hs_fragments[@]}"
 }
 
-# 2 values, render stacked 2 bars low and high, Y-centered
+# com_dzen2_draw_centered_bars VAR UPPER LOWER [options]
+# Draw bars growing up and down from the middle. UPPER and LOWER are names of arrays
+# with whole numbers, one per bar. Sizes are pixels.
+#   -bar_width N       2
+#   -height N          CFG_HEIGHT - 2
+#   -max_value N       100, the value of a full half
+#   -fg_colors "lower,upper"  CFG_DEFAULT_STACK_COLORS
+#   -bar_padding N     1
+#   -stack_padding N   1, between the halves
+#   -bg COLOR          <WIDGET_BG>
+#   -border_fg COLOR   <WIDGET_BORDER>
+#   -text STRING       over the bars; empty
+#   -text_fg COLOR     <WIDGET_TEXT_FG>
+#   -text_fn FONT      <WIDGET_TEXT_FN>
+#
 # Example:
-# local a=(0 1 2 3 4 5 6 7 8 9 10 10 9 8 7 6 5 4 3 2 1 0)
-# local b=(10 9 8 7 6 5 4 3 2 1 0 0 1 2 3 4 5 6 7 8 9 10)
-# local output
-# com_dzen2_draw_centered_bars output \
-#   a \
-#   b \
-#   -height 26 \
-#   -stack_padding 2\
-#   -max_value 10
+#   local upper=(0 5 10) lower=(10 5 0) out
+#   com_dzen2_draw_centered_bars out upper lower -height 26 -max_value 10
 com_dzen2_draw_centered_bars() {
     local _cb_i
     local -n _cb_ref_var_ref="$1"
@@ -401,6 +436,24 @@ com_dzen2_draw_centered_bars() {
     _cb_ref_var_ref="$_cb_res"
 }
 
+# com_dzen2_draw_flags VAR SHORT_NAMES STATES KEYS [options]
+# Draw ON/OFF flags in two rows. SHORT_NAMES, STATES and KEYS are names: a dictionary
+# key -> text of a flag (the key if empty), a dictionary key -> ON or OFF and an
+# array of the keys to draw. Sizes are pixels.
+#   -label TEXT          in front of the flags; empty
+#   -label_size N        45, width of the label
+#   -label_highlight 0|1  0; 1: fill the label when a flag is ON
+#   -color_on COLOR      <WIDGET_ACTIVE>, when any flag is ON
+#   -color_all_off COLOR  <WIDGET_INACTIVE>
+#   -color_bg COLOR      <WIDGET_FLAG_BG>
+#   -color_fg COLOR      text; default: color_bg when ON, border colour when OFF
+#   -name_size N         50, width of a flag
+#   -y_padding N         2
+#   -fn_main FONT        <FN_MAIN>
+#   -fn_2rows FONT       <FN_2_ROWS>
+#   -fn_2rows_y_offset N  0
+#   -flag_align _LEFT|_CENTER|_RIGHT  _CENTER
+#   -flag_x_padding N    1
 com_dzen2_draw_flags() {
     local _fl_key
     local _fl_ref_var="$1"
@@ -522,7 +575,7 @@ com_dzen2_draw_flags() {
     printf -v "$_fl_ref_var" '%s' "$_fl_res"
 }
 
-# History of two values on a logarithmic scale, drawn as centered bars.
+# Draw the history of two values on a logarithmic scale as centered bars.
 # com_dzen2_draw_log_history result_var rx_values rx_scale tx_values tx_scale [options]
 # The options are those of com_dzen2_draw_centered_bars.
 com_dzen2_draw_log_history() {
@@ -540,7 +593,7 @@ com_dzen2_draw_log_history() {
     com_dzen2_draw_centered_bars "$1" _lh_rx _lh_tx "${@:6}"
 }
 
-# Metric flags in their short or long view.
+# Draw metric flags in their short or long view.
 # com_dzen2_draw_metrics RESULT PREFIX SHORT_VAR EMPTY [com_dzen2_draw_flags options]
 # Reads PREFIX_formatted, PREFIX_alerts and c_visible_metrics_short (the variable
 # SHORT_VAR is 1) or c_visible_metrics_long. For an empty list EMPTY=hide gives
@@ -562,8 +615,8 @@ com_dzen2_draw_metrics() {
         "${additional_render_params[@]}" "${c_additional_render_params[@]}"
 }
 
-# Frame of a module with rx/tx history: metric flags and a chart, clickable.
 # com_dzen2_draw_io PREFIX CHART_TEXT LABEL
+# Print the clickable frame of a module with rx/tx history: flags and a chart.
 # Reads PREFIX_{rx,tx}_history_values, PREFIX_{rx,tx}_scales,
 # PREFIX_log_scale_max_value and what com_dzen2_draw_metrics reads for
 # PREFIX_metric and PREFIX_show_short_metric. The chart also takes
@@ -580,7 +633,7 @@ com_dzen2_draw_io() {
         "$$" "$$" "$_dio_flags" "$_dio_chart"
 }
 
-# Generate CPU core bar widths and paddings based on P-core/E-core topology
+# Generate CPU core bar widths and paddings based on P-core/E-core topology.
 # Reads lscpu -e to detect core types by max frequency
 # Returns space-separated "width,padding" pairs for each CPU
 #

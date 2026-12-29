@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# Clock with a popup of world times.
+#
+# Data, read by renderers:
+#   g_time_show_short  0: hours and minutes (at start), 1: date and seconds
+# Arguments of a renderer:
+#   $1  format for bash printf, e.g. "%(%H:%M)T"; print it with printf "$1" -1
+# Clicks: USR1 switches the format, USR2 opens the popup.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -6,7 +13,7 @@ declare -A c_popup_cities=()
 g_time_show_short=0
 
 mod_init_vars() {
-    # Cities for popup
+    # Popup rows "Label : Time/Zone", one city per line
     c_popup_cities="Los Angeles : America/Los_Angeles
         New York        : America/New_York
         Buenos Aires    : America/Argentina/Buenos_Aires
@@ -17,11 +24,11 @@ mod_init_vars() {
         Tokyo           : Asia/Tokyo"
 
     # strftime formats of bash printf '%(...)T': %:z and %N of date are not supported,
-    # round brackets in a format must be balanced.
-    c_popup_format_date="%H:%M"
-    c_popup_format_date_addon="%Y-%m-%d %Z (%z)"
-    c_popup_delay=4              # delay before hide popup
-    c_popup_line_height="$CFG_POPUP_LINE_HEIGHT"
+    # round brackets in a format must be balanced. An empty format is not shown.
+    c_popup_format_date="%H:%M"  # Time of a city, big font
+    c_popup_format_date_addon="%Y-%m-%d %Z (%z)" # Text after the time
+    c_popup_delay=4              # Seconds before the popup closes
+    c_popup_line_height="$CFG_POPUP_LINE_HEIGHT" # Popup row height, pixels; width is 21 rows
 }
 
 mod_draw_dzen2() {
