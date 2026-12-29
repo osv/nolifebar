@@ -17,7 +17,7 @@ declare -gA g_xkbd_metrics
 
 mod_init_vars() {
     c_visible_metrics=('capslock' 'numlock') # Flags of dzen2: capslock, numlock
-    # Label of each flag
+    # Label of each flag of dzen2
     c_metrics_formatted=(
         ["capslock"]="Capslock"   # Caps Lock flag
         ["numlock"]="Numlock"     # Num Lock flag

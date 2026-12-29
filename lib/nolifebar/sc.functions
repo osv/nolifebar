@@ -19,7 +19,8 @@ g_shared_cava_base_dzen2_bar_params=()
 mod_init_dzen2_vars() {
     c_bars=30                                # Number of bars
     c_padding=1                              # Pixels above and below the bars
-    c_height=$((CFG_HEIGHT - 2 * c_padding)) # Highest bar value and height, pixels
+    # Highest bar value and height, pixels; set it too when you change c_padding
+    c_height=$((CFG_HEIGHT - 2 * c_padding))
     # Options of com_dzen2_draw_h_stacked_bars
     c_additional_bar_params=(-fg_colors "<BAR4>")
 }

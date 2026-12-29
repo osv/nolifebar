@@ -34,7 +34,8 @@ mod_init_vars() {
 
     c_additional_render_params=() # Options of com_dzen2_draw_flags
 
-    # Highlight a metric when its value is a whole number above this one
+    # Highlight a metric when its value is a whole number above this one;
+    # lemonbar shows only utilization.gpu and temperature.gpu
     c_gpu_metrics_alert_treshold=(
         ["fan.speed"]=10        # %, I want to know when fan is on
         ["power.draw"]=30       # W, power draw is important for me
@@ -46,9 +47,9 @@ mod_init_vars() {
         ["clocks.current.memory"]=1000   # MHz
     )
 
-    g_nvidia_dzen2_show_short_metric=1 # View at start: 1 short, 0 long
+    g_nvidia_dzen2_show_short_metric=1 # View of dzen2 at start: 1 short, 0 long
 
-    # Keys of g_nvidia_metric_values shown in the short view
+    # Keys of g_nvidia_metric_values shown in the short view of dzen2
     c_visible_metrics_short=('power.draw' 'utilization.gpu'
                            'utilization.decoder' 'utilization.encoder'
                           )
@@ -61,7 +62,7 @@ mod_init_vars() {
                           'utilization.decoder' 'utilization.encoder'
                          )
 
-    # printf format of each metric; keep the width fixed, or the bar will jump
+    # printf format of each metric in dzen2; keep the width fixed, or the bar will jump
     c_gpu_metrics_fmt=(
         ["name"]="%s"
         ["fan.speed"]="Fan %3i%%"  # %
