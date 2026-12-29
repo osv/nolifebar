@@ -53,7 +53,7 @@ test_ceil_division() {
 }
 test_bytes_to_gigabytes_rounded() {
     local pair result
-    for pair in 1234567890:1.1 1073741824:1.0 536870912:0.5 1610612736:1.5 0:0; do
+    for pair in 1153433600:1.1 1127428916:1.1 1127428915:1.0 1234567890:1.1 1073741824:1.0 536870912:0.5 1610612736:1.5 0:0; do
         com_util_bytes_to_gigabytes_rounded result "${pair%:*}"
         assert_eq "$result" "${pair#*:}"
     done

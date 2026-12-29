@@ -332,8 +332,8 @@ com_util_bytes_to_gigabytes_rounded() {
         return
     fi
 
-    # Correct rounding by adding 5 scaled to 1 decimal place
-    local _com_util_bytes_to_gigabytes_rounded_gigabytes=$(( (_com_util_bytes_to_gigabytes_rounded_bytes * 10 + 5) / (1024 * 1024 * 1024) ))
+    # Tenths of a gigabyte, rounded half up
+    local _com_util_bytes_to_gigabytes_rounded_gigabytes=$(( (_com_util_bytes_to_gigabytes_rounded_bytes * 10 + 512 * 1024 * 1024) / (1024 * 1024 * 1024) ))
     _com_util_bytes_to_gigabytes_rounded_result_ref="$((_com_util_bytes_to_gigabytes_rounded_gigabytes / 10)).$((_com_util_bytes_to_gigabytes_rounded_gigabytes % 10))"
 }
 
