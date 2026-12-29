@@ -177,10 +177,18 @@ not use them for their variables. The snapshot codec refuses `_emit_*` and
 Settings use `c_*`, module state `g_<module>_*`, and shared CAVA state
 `g_shared_cava_*`. Private library state/functions use `_com_*`. Declare scratch
 variables `local`; use `_ref`, `_fd` and `_pid` suffixes for namerefs, descriptors
-and process IDs. Library locals must use unique
-`_com_<subsystem>_<operation>_*` names; CAVA locals use
-`_shared_cava_<operation>_*` to avoid dynamic-scope collisions. Keep `CFG_*`,
-launcher exports, Bash special variables, metric keys and units unchanged.
+and process IDs. Keep `CFG_*`, launcher exports, Bash special variables, metric
+keys and units unchanged.
+
+A local of a library function gets a short prefix `_<2-4 letters>_`, unique to
+that function: `_hsb_width` in `_com_dzen2_draw_h_single_bars`. The prefix is
+required when the function takes a variable name (nameref, `printf -v`,
+`declare -n`) or touches module variables, which includes calling module code;
+otherwise plain names are fine if it calls no such function. Bash scope is
+dynamic, so a local hides a variable of the same name from the function and all
+it calls, and the result is lost without any error: with
+`f() { local out=done; printf -v "$1" %s "$out"; }`, after `out=''; f out` the
+caller's `out` is still empty. `test/01-functions.spec.bash` checks the prefixes.
 
 | Functions / variables | Purpose |
 | --- | --- |

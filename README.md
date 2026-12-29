@@ -173,11 +173,18 @@ belongs to `g_xkbd_metrics`.
 
 Declare scratch variables with `local` and descriptive `snake_case` names.
 Use `_ref` for namerefs, `_fd` for descriptors and `_pid` for process IDs.
-Library locals use `_com_<subsystem>_<operation>_*`; CAVA locals use
-`_shared_cava_<operation>_*`. These reserved namespaces prevent Bash dynamic-scope
-and nameref collisions; callers must not use them as output variables.
-Private library functions use `_com_*`. Intentional scope sharing, such as the
-snapshot decoder cursor or popup descriptors, belongs within the owning operation.
+Names with a leading `_` are reserved for the library; do not use them for
+module or config variables. Private library functions use `_com_*`.
+
+A local of a library function gets a short prefix `_<2-4 letters>_`, unique to
+that function, such as `_hsb_width`. The prefix is required when the function
+takes a variable name (nameref, `printf -v`, `declare -n`) or touches module
+variables, which includes calling module code; otherwise plain names are fine if
+it calls no such function. Bash scope is dynamic, so a local hides a variable of
+the same name from the function and all it calls, and the result is lost without
+any error: with `f() { local out=done; printf -v "$1" %s "$out"; }`, after
+`out=''; f out` the caller's `out` is still empty. Intentional scope sharing,
+such as popup descriptors, belongs within the owning operation.
 
 ## Module popups
 

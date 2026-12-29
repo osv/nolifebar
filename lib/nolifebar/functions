@@ -36,17 +36,17 @@ com_util_escape_markup() { :; }
 
 # Generate the color variables, e.g BOLD_INTENSE_GREEN
 com_util_generate_color_variables() {
-    local _com_util_generate_color_variables_i
-    local _com_util_generate_color_variables_color_names=("BLACK" "RED" "GREEN" "YELLOW" "BLUE" "MAGENTA" "CYAN" "WHITE")
-    local _com_util_generate_color_variables_color_codes=(30 31 32 33 34 35 36 37)
-    for _com_util_generate_color_variables_i in "${!_com_util_generate_color_variables_color_names[@]}"; do
-        eval "${_com_util_generate_color_variables_color_names[$_com_util_generate_color_variables_i]}=\"\x1b[${_com_util_generate_color_variables_color_codes[$_com_util_generate_color_variables_i]}m\""
-        eval "BOLD_${_com_util_generate_color_variables_color_names[$_com_util_generate_color_variables_i]}=\"\x1b[1;${_com_util_generate_color_variables_color_codes[$_com_util_generate_color_variables_i]}m\""
-        eval "UNDERLINE_${_com_util_generate_color_variables_color_names[$_com_util_generate_color_variables_i]}=\"\x1b[4;${_com_util_generate_color_variables_color_codes[$_com_util_generate_color_variables_i]}m\""
-        eval "BACKGROUND_${_com_util_generate_color_variables_color_names[$_com_util_generate_color_variables_i]}=\"\x1b[$((40 + _com_util_generate_color_variables_i))m\""
-        eval "INTENSE_${_com_util_generate_color_variables_color_names[$_com_util_generate_color_variables_i]}=\"\x1b[$((90 + _com_util_generate_color_variables_i))m\""
-        eval "BOLD_INTENSE_${_com_util_generate_color_variables_color_names[$_com_util_generate_color_variables_i]}=\"\x1b[1;$((90 + _com_util_generate_color_variables_i))m\""
-        eval "BACKGROUND_INTENSE_${_com_util_generate_color_variables_color_names[$_com_util_generate_color_variables_i]}=\"\x1b[0;$((100 + _com_util_generate_color_variables_i))m\""
+    local _cv_i
+    local _cv_color_names=("BLACK" "RED" "GREEN" "YELLOW" "BLUE" "MAGENTA" "CYAN" "WHITE")
+    local _cv_color_codes=(30 31 32 33 34 35 36 37)
+    for _cv_i in "${!_cv_color_names[@]}"; do
+        eval "${_cv_color_names[$_cv_i]}=\"\x1b[${_cv_color_codes[$_cv_i]}m\""
+        eval "BOLD_${_cv_color_names[$_cv_i]}=\"\x1b[1;${_cv_color_codes[$_cv_i]}m\""
+        eval "UNDERLINE_${_cv_color_names[$_cv_i]}=\"\x1b[4;${_cv_color_codes[$_cv_i]}m\""
+        eval "BACKGROUND_${_cv_color_names[$_cv_i]}=\"\x1b[$((40 + _cv_i))m\""
+        eval "INTENSE_${_cv_color_names[$_cv_i]}=\"\x1b[$((90 + _cv_i))m\""
+        eval "BOLD_INTENSE_${_cv_color_names[$_cv_i]}=\"\x1b[1;$((90 + _cv_i))m\""
+        eval "BACKGROUND_INTENSE_${_cv_color_names[$_cv_i]}=\"\x1b[0;$((100 + _cv_i))m\""
     done
     RESET="\x1b[0m"
 }
@@ -59,19 +59,19 @@ com_log_error() { printf '%s\n' "[ERROR] $*" >&2; }
 
 
 com_util_check_dependencies() {
-    local _com_util_check_dependencies_dep
-    local _com_util_check_dependencies_missing_dependencies=()
+    local _cd_dep
+    local _cd_missing_dependencies=()
 
     # Check for each dependency
-    for _com_util_check_dependencies_dep in "$@"; do
-        if ! type "$_com_util_check_dependencies_dep" &>/dev/null; then
-            _com_util_check_dependencies_missing_dependencies+=("$_com_util_check_dependencies_dep")
+    for _cd_dep in "$@"; do
+        if ! type "$_cd_dep" &>/dev/null; then
+            _cd_missing_dependencies+=("$_cd_dep")
         fi
     done
 
     # If there are missing dependencies, print them and exit
-    if [ ${#_com_util_check_dependencies_missing_dependencies[@]} -ne 0 ]; then
-        com_log_error "Missing executables: ${_com_util_check_dependencies_missing_dependencies[*]}"
+    if [ ${#_cd_missing_dependencies[@]} -ne 0 ]; then
+        com_log_error "Missing executables: ${_cd_missing_dependencies[*]}"
         exit 1
     fi
 }
@@ -81,9 +81,9 @@ com_util_check_dependencies() {
 # call mod_loop
 com_module_run() {
     com_backend_load
-    local _com_module_run_suffix _com_module_run_prefix _com_module_run_func_name
-    local _com_module_run_suffixes=("vars" "draw")
-    local _com_module_run_prefixes=(
+    local _mr_suffix _mr_prefix _mr_func_name
+    local _mr_suffixes=("vars" "draw")
+    local _mr_prefixes=(
         "mod_init"
         "mod_init_${CFG_BACKEND}"
         "${MOD_NAME}_init"
@@ -91,11 +91,11 @@ com_module_run() {
     )
 
     # Iterate over each suffix and prefix to call the functions if they exist
-    for _com_module_run_suffix in "${_com_module_run_suffixes[@]}"; do
-        for _com_module_run_prefix in "${_com_module_run_prefixes[@]}"; do
-            _com_module_run_func_name="${_com_module_run_prefix}_${_com_module_run_suffix}"
-            if declare -f "$_com_module_run_func_name" > /dev/null; then
-                "$_com_module_run_func_name"
+    for _mr_suffix in "${_mr_suffixes[@]}"; do
+        for _mr_prefix in "${_mr_prefixes[@]}"; do
+            _mr_func_name="${_mr_prefix}_${_mr_suffix}"
+            if declare -f "$_mr_func_name" > /dev/null; then
+                "$_mr_func_name"
             fi
         done
     done
@@ -137,12 +137,12 @@ com_legacy_request_redraw() {
 }
 
 com_legacy_publish() {
-    local _com_legacy_publish_publish_status
+    local _lp_status
     while true; do
         _com_legacy_redraw_pending=0
         "$@" > "$FIFO_FILE"
-        _com_legacy_publish_publish_status=$?
-        if ((_com_legacy_publish_publish_status != 0)); then return "$_com_legacy_publish_publish_status"; fi
+        _lp_status=$?
+        if ((_lp_status != 0)); then return "$_lp_status"; fi
         # A click during rendering is serviced after the current frame ends.
         if (( ! _com_legacy_redraw_pending )); then break; fi
     done
@@ -151,50 +151,50 @@ com_legacy_publish() {
 # Keep the sampling deadline when clicks interrupt the wait. All arithmetic,
 # waiting and redraw dispatch use Bash builtins, without per-frame processes.
 com_legacy_wait() {
-    local _com_legacy_wait_seconds="${1%%.*}" _com_legacy_wait_fraction=0
+    local _lw_seconds="${1%%.*}" _lw_fraction=0
     if [[ "$1" == *.* ]]; then
-        _com_legacy_wait_fraction="${1#*.}000000"
-        _com_legacy_wait_fraction="${_com_legacy_wait_fraction:0:6}"
+        _lw_fraction="${1#*.}000000"
+        _lw_fraction="${_lw_fraction:0:6}"
     fi
     shift
-    local _com_legacy_wait_deadline=$(( ${EPOCHREALTIME/./} + 10#${_com_legacy_wait_seconds:-0} * 1000000 + 10#$_com_legacy_wait_fraction ))
-    local _com_legacy_wait_remaining _com_legacy_wait_timeout
+    local _lw_deadline=$(( ${EPOCHREALTIME/./} + 10#${_lw_seconds:-0} * 1000000 + 10#$_lw_fraction ))
+    local _lw_remaining _lw_timeout
     while true; do
         if (( _com_legacy_redraw_pending )); then com_legacy_publish "$@"; fi
-        _com_legacy_wait_remaining=$((_com_legacy_wait_deadline - ${EPOCHREALTIME/./}))
-        if ((_com_legacy_wait_remaining <= 0)); then break; fi
+        _lw_remaining=$((_lw_deadline - ${EPOCHREALTIME/./}))
+        if ((_lw_remaining <= 0)); then break; fi
         # Bound the check/read race if a signal arrives just before read starts.
-        if ((_com_legacy_wait_remaining > 250000)); then _com_legacy_wait_remaining=250000; fi
-        printf -v _com_legacy_wait_timeout '0.%06d' "$_com_legacy_wait_remaining"
-        com_legacy_read_sleep "$_com_legacy_wait_timeout"
+        if ((_lw_remaining > 250000)); then _lw_remaining=250000; fi
+        printf -v _lw_timeout '0.%06d' "$_lw_remaining"
+        com_legacy_read_sleep "$_lw_timeout"
     done
 }
 
 # Read a streaming collector without losing partial lines on signals/timeouts.
 # Redraws use the last complete sample and never run inside the signal handler.
 com_legacy_read_line() {
-    local -n _com_legacy_read_line_mod_line_result_ref="$1"
+    local -n _rl_result_ref="$1"
     shift
-    local _com_legacy_read_line_mod_buffer="" _com_legacy_read_line_mod_chunk _com_legacy_read_line_mod_status
+    local _rl_buffer="" _rl_chunk _rl_status
     while true; do
         if (( _com_legacy_redraw_pending )); then com_legacy_publish "$@"; fi
-        _com_legacy_read_line_mod_chunk=""
-        if IFS= read -r -t 0.25 _com_legacy_read_line_mod_chunk; then
-            _com_legacy_read_line_mod_line_result_ref="$_com_legacy_read_line_mod_buffer$_com_legacy_read_line_mod_chunk"
+        _rl_chunk=""
+        if IFS= read -r -t 0.25 _rl_chunk; then
+            _rl_result_ref="$_rl_buffer$_rl_chunk"
             return 0
         else
-            _com_legacy_read_line_mod_status=$?
+            _rl_status=$?
         fi
-        _com_legacy_read_line_mod_buffer+="$_com_legacy_read_line_mod_chunk"
-        if ((_com_legacy_read_line_mod_status <= 128)); then return 1; fi
+        _rl_buffer+="$_rl_chunk"
+        if ((_rl_status <= 128)); then return 1; fi
     done
 }
 
 # https://blog.dhampir.no/content/sleeping-without-a-subprocess-in-bash-and-how-to-sleep-forever
 com_legacy_read_sleep() {
-    local IFS _com_legacy_read_sleep_reply
+    local IFS _rs_reply
     [[ -n "${_com_legacy_snore_fd:-}" ]] || exec {_com_legacy_snore_fd}<> <(:)
-    read ${1:+-t "$1"} -u $_com_legacy_snore_fd _com_legacy_read_sleep_reply || :
+    read ${1:+-t "$1"} -u $_com_legacy_snore_fd _rs_reply || :
 }
 
 com_legacy_sleep_forever() {
@@ -215,17 +215,17 @@ com_util_build_replace_file() {
 }
 
 com_util_is_array() {
-    local _com_util_is_array_var_name=$1
-    local _com_util_is_array_var_decl
-    _com_util_is_array_var_decl=$(eval "declare -p $_com_util_is_array_var_name" 2>/dev/null)
-    [[ $_com_util_is_array_var_decl =~ "declare -a" ]]
+    local _ia_var_name=$1
+    local _ia_var_decl
+    _ia_var_decl=$(eval "declare -p $_ia_var_name" 2>/dev/null)
+    [[ $_ia_var_decl =~ "declare -a" ]]
 }
 
 com_util_is_array_not_empty() {
-    local _com_util_is_array_not_empty_array_name="$1"
-    declare -n _com_util_is_array_not_empty_ref="$_com_util_is_array_not_empty_array_name"
+    local _ne_array_name="$1"
+    declare -n _ne_ref="$_ne_array_name"
 
-    if [ ${#_com_util_is_array_not_empty_ref[@]} -gt 0 ]; then
+    if [ ${#_ne_ref[@]} -gt 0 ]; then
         return 0  # Not empty
     else
         return 1  # Empty
@@ -233,57 +233,57 @@ com_util_is_array_not_empty() {
 }
 
 com_util_apply_dictionary_value_format() {
-    local _com_util_apply_dictionary_value_format_key
-    local -n _com_util_apply_dictionary_value_format_target_kv_ref="$1"
-    local -n _com_util_apply_dictionary_value_format_source_kv_ref="$2"
-    local -n _com_util_apply_dictionary_value_format_format_kv_ref="$3"
+    local _df_key
+    local -n _df_target_kv_ref="$1"
+    local -n _df_source_kv_ref="$2"
+    local -n _df_format_kv_ref="$3"
 
-    for _com_util_apply_dictionary_value_format_key in "${!_com_util_apply_dictionary_value_format_source_kv_ref[@]}"; do
-        local _com_util_apply_dictionary_value_format_value="${_com_util_apply_dictionary_value_format_source_kv_ref[$_com_util_apply_dictionary_value_format_key]}"
-        local _com_util_apply_dictionary_value_format_fmt="${_com_util_apply_dictionary_value_format_format_kv_ref[$_com_util_apply_dictionary_value_format_key]}"
-        if [ -n "$_com_util_apply_dictionary_value_format_fmt" ]; then
-            printf -v _com_util_apply_dictionary_value_format_target_kv_ref["$_com_util_apply_dictionary_value_format_key"] "$_com_util_apply_dictionary_value_format_fmt" "$_com_util_apply_dictionary_value_format_value"
+    for _df_key in "${!_df_source_kv_ref[@]}"; do
+        local _df_value="${_df_source_kv_ref[$_df_key]}"
+        local _df_fmt="${_df_format_kv_ref[$_df_key]}"
+        if [ -n "$_df_fmt" ]; then
+            printf -v _df_target_kv_ref["$_df_key"] "$_df_fmt" "$_df_value"
         else
-            _com_util_apply_dictionary_value_format_target_kv_ref["$_com_util_apply_dictionary_value_format_key"]="$_com_util_apply_dictionary_value_format_value"
+            _df_target_kv_ref["$_df_key"]="$_df_value"
         fi
     done
 }
 
 com_util_update_threshold() {
-    local _com_util_update_threshold_key
-    local -n _com_util_update_threshold_result_kv_ref="$1"
-    local -n _com_util_update_threshold_data_kv_ref="$2"
-    local -n _com_util_update_threshold_threshold_kv_ref="$3"
+    local _ut_key
+    local -n _ut_result_kv_ref="$1"
+    local -n _ut_data_kv_ref="$2"
+    local -n _ut_threshold_kv_ref="$3"
 
-    for _com_util_update_threshold_key in "${!_com_util_update_threshold_threshold_kv_ref[@]}"; do
-        local _com_util_update_threshold_threshold="${_com_util_update_threshold_threshold_kv_ref[$_com_util_update_threshold_key]}"
-        local _com_util_update_threshold_value="${_com_util_update_threshold_data_kv_ref[$_com_util_update_threshold_key]}"
-        if [[ -n "$_com_util_update_threshold_threshold" && "$_com_util_update_threshold_value" =~ ^-?[0-9]+$ && "$_com_util_update_threshold_value" -gt "$_com_util_update_threshold_threshold" ]]; then
-            _com_util_update_threshold_result_kv_ref["$_com_util_update_threshold_key"]="ON"
+    for _ut_key in "${!_ut_threshold_kv_ref[@]}"; do
+        local _ut_threshold="${_ut_threshold_kv_ref[$_ut_key]}"
+        local _ut_value="${_ut_data_kv_ref[$_ut_key]}"
+        if [[ -n "$_ut_threshold" && "$_ut_value" =~ ^-?[0-9]+$ && "$_ut_value" -gt "$_ut_threshold" ]]; then
+            _ut_result_kv_ref["$_ut_key"]="ON"
         else
-            _com_util_update_threshold_result_kv_ref["$_com_util_update_threshold_key"]="OFF"
+            _ut_result_kv_ref["$_ut_key"]="OFF"
         fi
     done
 }
 
 # Function to extract the value of a given parameter
 com_util_extract_param_value() {
-    local _com_util_extract_param_value_i
-    local _com_util_extract_param_value_ref_var="$1"
+    local _xp_i
+    local _xp_ref_var="$1"
     shift
-    local _com_util_extract_param_value_param_name="$1"
+    local _xp_param_name="$1"
     shift
-    local _com_util_extract_param_value_params=("$@")
-    local _com_util_extract_param_value_param_value=""
+    local _xp_params=("$@")
+    local _xp_param_value=""
 
-    for (( _com_util_extract_param_value_i=0; _com_util_extract_param_value_i<${#_com_util_extract_param_value_params[@]}; _com_util_extract_param_value_i++ )); do
-        if [[ "${_com_util_extract_param_value_params[_com_util_extract_param_value_i]}" == "$_com_util_extract_param_value_param_name" ]]; then
+    for (( _xp_i=0; _xp_i<${#_xp_params[@]}; _xp_i++ )); do
+        if [[ "${_xp_params[_xp_i]}" == "$_xp_param_name" ]]; then
             # Assuming the next item is the value
-            _com_util_extract_param_value_param_value="${_com_util_extract_param_value_params[_com_util_extract_param_value_i+1]}"
+            _xp_param_value="${_xp_params[_xp_i+1]}"
             break
         fi
     done
-    printf -v "$_com_util_extract_param_value_ref_var" '%s' "$_com_util_extract_param_value_param_value"
+    printf -v "$_xp_ref_var" '%s' "$_xp_param_value"
 }
 
 # Function to create a logarithmic scale of at least 2 points, min above 0
@@ -298,43 +298,43 @@ com_util_create_log_scale() {
 # Function to determine the scale point
 # com_util_find_scale_point result_ref scale_points_ref value
 function com_util_find_scale_point() {
-    local _com_util_find_scale_point_i
-    local -n _com_util_find_scale_point_res_ref="$1"
-    local -n _com_util_find_scale_point_scale_points_ref="$2"
-    local _com_util_find_scale_point_value="$3"
+    local _sp_i
+    local -n _sp_res_ref="$1"
+    local -n _sp_scale_points_ref="$2"
+    local _sp_value="$3"
 
-    for ((_com_util_find_scale_point_i=0; _com_util_find_scale_point_i<${#_com_util_find_scale_point_scale_points_ref[@]}; _com_util_find_scale_point_i++)); do
-        if (( _com_util_find_scale_point_value < _com_util_find_scale_point_scale_points_ref[$_com_util_find_scale_point_i] )); then
-            _com_util_find_scale_point_res_ref="$_com_util_find_scale_point_i"
+    for ((_sp_i=0; _sp_i<${#_sp_scale_points_ref[@]}; _sp_i++)); do
+        if (( _sp_value < _sp_scale_points_ref[$_sp_i] )); then
+            _sp_res_ref="$_sp_i"
             return
         fi
     done
-    _com_util_find_scale_point_res_ref=$((${#_com_util_find_scale_point_scale_points_ref[@]}))
+    _sp_res_ref=$((${#_sp_scale_points_ref[@]}))
 }
 
 com_util_ceil_division() {
-    local -n _com_util_ceil_division_result_ref="$1"
-    local _com_util_ceil_division_numerator=$2
-    local _com_util_ceil_division_denominator=$3
-    _com_util_ceil_division_result_ref=$((_com_util_ceil_division_numerator / _com_util_ceil_division_denominator))
-    if ((_com_util_ceil_division_numerator % _com_util_ceil_division_denominator != 0)); then
-        _com_util_ceil_division_result_ref=$((_com_util_ceil_division_result_ref + 1))
+    local -n _div_result_ref="$1"
+    local _div_numerator=$2
+    local _div_denominator=$3
+    _div_result_ref=$((_div_numerator / _div_denominator))
+    if ((_div_numerator % _div_denominator != 0)); then
+        _div_result_ref=$((_div_result_ref + 1))
     fi
 }
 
 # Function to convert bytes to gigabytes with rounding
 com_util_bytes_to_gigabytes_rounded() {
-    local -n _com_util_bytes_to_gigabytes_rounded_result_ref=$1  # Reference to the variable passed as the second argument
-    local _com_util_bytes_to_gigabytes_rounded_bytes=$2
+    local -n _gb_result_ref=$1  # Reference to the variable passed as the second argument
+    local _gb_bytes=$2
 
-    if [[ "$_com_util_bytes_to_gigabytes_rounded_bytes" -eq 0 ]]; then
-        _com_util_bytes_to_gigabytes_rounded_result_ref="0"
+    if [[ "$_gb_bytes" -eq 0 ]]; then
+        _gb_result_ref="0"
         return
     fi
 
     # Tenths of a gigabyte, rounded half up
-    local _com_util_bytes_to_gigabytes_rounded_gigabytes=$(( (_com_util_bytes_to_gigabytes_rounded_bytes * 10 + 512 * 1024 * 1024) / (1024 * 1024 * 1024) ))
-    _com_util_bytes_to_gigabytes_rounded_result_ref="$((_com_util_bytes_to_gigabytes_rounded_gigabytes / 10)).$((_com_util_bytes_to_gigabytes_rounded_gigabytes % 10))"
+    local _gb_gigabytes=$(( (_gb_bytes * 10 + 512 * 1024 * 1024) / (1024 * 1024 * 1024) ))
+    _gb_result_ref="$((_gb_gigabytes / 10)).$((_gb_gigabytes % 10))"
 }
 
 # Seconds since boot in hundredths. Monotonic, counts the time in suspend.
@@ -378,34 +378,34 @@ com_x11_get_mouse_position() {
 # Get tooltip position by using width, height and padding. Padding is equal to CFG_HEIGHT by default.
 # Usage: com_x11_get_good_tooltip_position x_res y_res width height [padding]
 com_x11_get_good_tooltip_position() {
-    local -n _com_x11_get_good_tooltip_position_x_res_ref="$1"
-    local -n _com_x11_get_good_tooltip_position_y_res_ref="$2"
-    local _com_x11_get_good_tooltip_position_width="$3"
-    local _com_x11_get_good_tooltip_position_height="$4"
-    local _com_x11_get_good_tooltip_position_padding="$5"
+    local -n _tp_x_res_ref="$1"
+    local -n _tp_y_res_ref="$2"
+    local _tp_width="$3"
+    local _tp_height="$4"
+    local _tp_padding="$5"
 
-    if [[ -z "$_com_x11_get_good_tooltip_position_padding" ]]; then
-        _com_x11_get_good_tooltip_position_padding="$CFG_HEIGHT"
+    if [[ -z "$_tp_padding" ]]; then
+        _tp_padding="$CFG_HEIGHT"
     fi
 
-    local _com_x11_get_good_tooltip_position_xpos
-    local _com_x11_get_good_tooltip_position_ypos
-    local _com_x11_get_good_tooltip_position_screen_width
-    local _com_x11_get_good_tooltip_position_screen_height
-    com_x11_get_mouse_position _com_x11_get_good_tooltip_position_xpos _com_x11_get_good_tooltip_position_ypos \
-        _com_x11_get_good_tooltip_position_screen_width _com_x11_get_good_tooltip_position_screen_height || return 1
-    _com_x11_get_good_tooltip_position_xpos=$((_com_x11_get_good_tooltip_position_xpos - _com_x11_get_good_tooltip_position_width / 2))
-    if (( _com_x11_get_good_tooltip_position_xpos + _com_x11_get_good_tooltip_position_width + _com_x11_get_good_tooltip_position_padding > _com_x11_get_good_tooltip_position_screen_width )); then
-        _com_x11_get_good_tooltip_position_xpos=$(( _com_x11_get_good_tooltip_position_screen_width - _com_x11_get_good_tooltip_position_width - _com_x11_get_good_tooltip_position_padding ))
+    local _tp_xpos
+    local _tp_ypos
+    local _tp_screen_width
+    local _tp_screen_height
+    com_x11_get_mouse_position _tp_xpos _tp_ypos \
+        _tp_screen_width _tp_screen_height || return 1
+    _tp_xpos=$((_tp_xpos - _tp_width / 2))
+    if (( _tp_xpos + _tp_width + _tp_padding > _tp_screen_width )); then
+        _tp_xpos=$(( _tp_screen_width - _tp_width - _tp_padding ))
     fi
-    if (( _com_x11_get_good_tooltip_position_ypos + _com_x11_get_good_tooltip_position_height + _com_x11_get_good_tooltip_position_padding > _com_x11_get_good_tooltip_position_screen_height )); then
-        _com_x11_get_good_tooltip_position_ypos=$(( _com_x11_get_good_tooltip_position_screen_height - _com_x11_get_good_tooltip_position_height - _com_x11_get_good_tooltip_position_padding))
+    if (( _tp_ypos + _tp_height + _tp_padding > _tp_screen_height )); then
+        _tp_ypos=$(( _tp_screen_height - _tp_height - _tp_padding))
     fi
-    if (( _com_x11_get_good_tooltip_position_xpos < _com_x11_get_good_tooltip_position_padding )); then _com_x11_get_good_tooltip_position_xpos="$_com_x11_get_good_tooltip_position_padding"; fi
-    if (( _com_x11_get_good_tooltip_position_ypos < _com_x11_get_good_tooltip_position_padding )); then _com_x11_get_good_tooltip_position_ypos="$_com_x11_get_good_tooltip_position_padding"; fi
+    if (( _tp_xpos < _tp_padding )); then _tp_xpos="$_tp_padding"; fi
+    if (( _tp_ypos < _tp_padding )); then _tp_ypos="$_tp_padding"; fi
 
-    _com_x11_get_good_tooltip_position_x_res_ref="$_com_x11_get_good_tooltip_position_xpos"
-    _com_x11_get_good_tooltip_position_y_res_ref="$_com_x11_get_good_tooltip_position_ypos"
+    _tp_x_res_ref="$_tp_xpos"
+    _tp_y_res_ref="$_tp_ypos"
 }
 
 # Shared event transport; legacy module helpers above remain available.

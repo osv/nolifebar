@@ -30,8 +30,8 @@ com_lemonbar_start() {
 
 # Show outside text literally: a title must not become a click command.
 com_util_escape_markup() {
-    local -n _com_util_escape_markup_ref=$1
-    _com_util_escape_markup_ref=${_com_util_escape_markup_ref//'%{'/'% {'}
+    local -n _em_ref=$1
+    _em_ref=${_em_ref//'%{'/'% {'}
 }
 
 # com_lemonbar_metric value alert width unit [previous_alert]

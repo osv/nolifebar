@@ -14,13 +14,13 @@ mod_init_dzen2_vars() {
 
 # Frame renderers receive a normalized comma-separated sample.
 mod_draw_frame_dzen2() {
-    local _shared_cava_draw_frame_dzen2_line=$1 _shared_cava_draw_frame_dzen2_out=''
-    com_dzen2_draw_h_stacked_bars _shared_cava_draw_frame_dzen2_out \
+    local _cfd_line=$1 _cfd_out=''
+    com_dzen2_draw_h_stacked_bars _cfd_out \
         "${CFG_DEFAULT_STACK_BAR_PARAMS[@]}" \
         -bar_width 1 -bar_padding 1 -bottom_margin "$c_padding" \
         "${g_shared_cava_base_dzen2_bar_params[@]}" "${c_additional_bar_params[@]}" \
-        -stacks 1 -height "$c_height" -max_value "$c_height" -values "$_shared_cava_draw_frame_dzen2_line"
-    printf "^ca(3, kill -SIGUSR2 $$)^ca(1, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$_shared_cava_draw_frame_dzen2_out"
+        -stacks 1 -height "$c_height" -max_value "$c_height" -values "$_cfd_line"
+    printf "^ca(3, kill -SIGUSR2 $$)^ca(1, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$_cfd_out"
 }
 
 mod_init_lemonbar_vars() {
@@ -31,57 +31,57 @@ mod_init_lemonbar_vars() {
 
 # One click area per spectrum, no commands between the glyphs.
 mod_draw_frame_lemonbar() {
-    local _shared_cava_draw_frame_lemonbar_glyphs
+    local _cfl_glyphs
     if [[ -z ${1:-} ]]; then printf '\n'; return; fi
-    shared_cava_frame_text _shared_cava_draw_frame_lemonbar_glyphs "$1"
-    printf '%s\n' "%{A1:kill -USR2 $$:}$_shared_cava_draw_frame_lemonbar_glyphs%{A}"
+    shared_cava_frame_text _cfl_glyphs "$1"
+    printf '%s\n' "%{A1:kill -USR2 $$:}$_cfl_glyphs%{A}"
 }
 
 shared_cava_frame_text() {
-    local -n _shared_cava_frame_text_result_ref=$1
-    local -a _shared_cava_frame_text_values _shared_cava_frame_text_chars=("${c_bar_chars[@]}")
-    local _shared_cava_frame_text_value
-    local -i _shared_cava_frame_text_height=1 _shared_cava_frame_text_index
-    if ((${#_shared_cava_frame_text_chars[@]} == 0)); then
-        _shared_cava_frame_text_chars=(▁ ▂ ▃ ▄ ▅ ▆ ▇ █)
+    local -n _ft_result_ref=$1
+    local -a _ft_values _ft_chars=("${c_bar_chars[@]}")
+    local _ft_value
+    local -i _ft_height=1 _ft_index
+    if ((${#_ft_chars[@]} == 0)); then
+        _ft_chars=(▁ ▂ ▃ ▄ ▅ ▆ ▇ █)
     fi
-    local -i _shared_cava_frame_text_last="${#_shared_cava_frame_text_chars[@]} - 1"
+    local -i _ft_last="${#_ft_chars[@]} - 1"
     if [[ -n ${c_height:-} && $c_height != *[!0-9]* ]] && ((10#$c_height > 0)); then
-        _shared_cava_frame_text_height=10#$c_height
+        _ft_height=10#$c_height
     fi
 
-    com_util_str_split _shared_cava_frame_text_values "$2" ,
-    _shared_cava_frame_text_result_ref=''
-    for _shared_cava_frame_text_value in "${_shared_cava_frame_text_values[@]}"; do
-        _shared_cava_frame_text_index=0
-        if [[ -n $_shared_cava_frame_text_value && $_shared_cava_frame_text_value != *[!0-9]* ]]; then
+    com_util_str_split _ft_values "$2" ,
+    _ft_result_ref=''
+    for _ft_value in "${_ft_values[@]}"; do
+        _ft_index=0
+        if [[ -n $_ft_value && $_ft_value != *[!0-9]* ]]; then
             # Strip leading zeros before comparing lengths so oversized samples clamp before arithmetic.
-            _shared_cava_frame_text_value=${_shared_cava_frame_text_value#"${_shared_cava_frame_text_value%%[!0]*}"}
-            if ((${#_shared_cava_frame_text_value} <= ${#_shared_cava_frame_text_height} &&
-                 _shared_cava_frame_text_value < _shared_cava_frame_text_height)); then
-                _shared_cava_frame_text_index='(_shared_cava_frame_text_value * _shared_cava_frame_text_last +
-                    _shared_cava_frame_text_height / 2) / _shared_cava_frame_text_height'
+            _ft_value=${_ft_value#"${_ft_value%%[!0]*}"}
+            if ((${#_ft_value} <= ${#_ft_height} &&
+                 _ft_value < _ft_height)); then
+                _ft_index='(_ft_value * _ft_last +
+                    _ft_height / 2) / _ft_height'
             else
-                _shared_cava_frame_text_index=_shared_cava_frame_text_last
+                _ft_index=_ft_last
             fi
         fi
-        _shared_cava_frame_text_result_ref+=${_shared_cava_frame_text_chars[_shared_cava_frame_text_index]}
+        _ft_result_ref+=${_ft_chars[_ft_index]}
     done
 }
 
 shared_cava_draw_frame_text() {
-    local _shared_cava_draw_frame_text_out
-    shared_cava_frame_text _shared_cava_draw_frame_text_out "$1"
-    printf '%s\n' "$_shared_cava_draw_frame_text_out"
+    local _dt_out
+    shared_cava_frame_text _dt_out "$1"
+    printf '%s\n' "$_dt_out"
 }
 
 # Compatibility for existing callers and stream renderers in configuration.
 mod_draw_dzen2() {
-    local _shared_cava_draw_dzen2_line _shared_cava_draw_dzen2_last_line=''
-    while IFS= read -r _shared_cava_draw_dzen2_line; do
-        [[ $_shared_cava_draw_dzen2_line != "$_shared_cava_draw_dzen2_last_line" ]] || continue
-        _shared_cava_draw_dzen2_last_line=$_shared_cava_draw_dzen2_line
-        mod_draw_frame_dzen2 "$_shared_cava_draw_dzen2_line"
+    local _dd_line _dd_last_line=''
+    while IFS= read -r _dd_line; do
+        [[ $_dd_line != "$_dd_last_line" ]] || continue
+        _dd_last_line=$_dd_line
+        mod_draw_frame_dzen2 "$_dd_line"
     done
 }
 
@@ -106,29 +106,29 @@ shared_cava_start_cava() {
     fi
 
     # Track every stage, rather than only the last process in a pipeline.
-    local _shared_cava_start_cava_cava_fd _shared_cava_start_cava_filter_fd _shared_cava_start_cava_line
-    exec {_shared_cava_start_cava_cava_fd}< <(shared_cava_exec_cava)
+    local _sc_cava_fd _sc_filter_fd _sc_line
+    exec {_sc_cava_fd}< <(shared_cava_exec_cava)
     g_shared_cava_source_pid=$!
-    exec {_shared_cava_start_cava_filter_fd}< <(
-        while IFS= read -r _shared_cava_start_cava_line; do
-            _shared_cava_start_cava_line=${_shared_cava_start_cava_line%;}; printf '%s\n' "${_shared_cava_start_cava_line//;/,}"
-        done <&"$_shared_cava_start_cava_cava_fd"
+    exec {_sc_filter_fd}< <(
+        while IFS= read -r _sc_line; do
+            _sc_line=${_sc_line%;}; printf '%s\n' "${_sc_line//;/,}"
+        done <&"$_sc_cava_fd"
     )
     g_shared_cava_filter_pid=$!
-    com_module_draw <&"$_shared_cava_start_cava_filter_fd" &
+    com_module_draw <&"$_sc_filter_fd" &
     g_shared_cava_pid=$!
-    exec {_shared_cava_start_cava_cava_fd}<&-
-    exec {_shared_cava_start_cava_filter_fd}<&-
+    exec {_sc_cava_fd}<&-
+    exec {_sc_filter_fd}<&-
 }
 
 shared_cava_stop_cava() {
     if [[ -n "$g_shared_cava_pid" ]]; then
-        local _shared_cava_stop_cava_pid
-        for _shared_cava_stop_cava_pid in "$g_shared_cava_source_pid" "$g_shared_cava_filter_pid" "$g_shared_cava_pid"; do
-            [[ -z $_shared_cava_stop_cava_pid ]] || _com_event_stop_tree "$_shared_cava_stop_cava_pid"
+        local _sx_pid
+        for _sx_pid in "$g_shared_cava_source_pid" "$g_shared_cava_filter_pid" "$g_shared_cava_pid"; do
+            [[ -z $_sx_pid ]] || _com_event_stop_tree "$_sx_pid"
         done
-        for _shared_cava_stop_cava_pid in "$g_shared_cava_source_pid" "$g_shared_cava_filter_pid" "$g_shared_cava_pid"; do
-            [[ -z $_shared_cava_stop_cava_pid ]] || wait "$_shared_cava_stop_cava_pid" 2>/dev/null || true
+        for _sx_pid in "$g_shared_cava_source_pid" "$g_shared_cava_filter_pid" "$g_shared_cava_pid"; do
+            [[ -z $_sx_pid ]] || wait "$_sx_pid" 2>/dev/null || true
         done
         g_shared_cava_source_pid=""
         g_shared_cava_filter_pid=""
@@ -146,24 +146,24 @@ shared_cava_handle_sigusr2() {
 }
 
 shared_cava_select_renderer() {
-    local _shared_cava_select_renderer_prefix _shared_cava_select_renderer_candidate
+    local _sr_prefix _sr_candidate
     g_shared_cava_frame_mode=0
-    for _shared_cava_select_renderer_prefix in "$MOD_NAME" mod; do
-        for _shared_cava_select_renderer_candidate in "${_shared_cava_select_renderer_prefix}_draw_frame_${CFG_BACKEND}" "${_shared_cava_select_renderer_prefix}_draw_${CFG_BACKEND}" \
-                         "${_shared_cava_select_renderer_prefix}_draw_frame" "${_shared_cava_select_renderer_prefix}_draw"; do
-            [[ $_shared_cava_select_renderer_prefix != mod ||
-               $_shared_cava_select_renderer_candidate != "${_shared_cava_select_renderer_prefix}_draw" ]] || continue
-            if declare -F "$_shared_cava_select_renderer_candidate" >/dev/null; then
-                _com_module_draw_fn=$_shared_cava_select_renderer_candidate
-                [[ $_shared_cava_select_renderer_candidate != *'_frame' && $_shared_cava_select_renderer_candidate != *"_frame_${CFG_BACKEND}" ]] || g_shared_cava_frame_mode=1
+    for _sr_prefix in "$MOD_NAME" mod; do
+        for _sr_candidate in "${_sr_prefix}_draw_frame_${CFG_BACKEND}" "${_sr_prefix}_draw_${CFG_BACKEND}" \
+                         "${_sr_prefix}_draw_frame" "${_sr_prefix}_draw"; do
+            [[ $_sr_prefix != mod ||
+               $_sr_candidate != "${_sr_prefix}_draw" ]] || continue
+            if declare -F "$_sr_candidate" >/dev/null; then
+                _com_module_draw_fn=$_sr_candidate
+                [[ $_sr_candidate != *'_frame' && $_sr_candidate != *"_frame_${CFG_BACKEND}" ]] || g_shared_cava_frame_mode=1
                 return
             fi
         done
     done
-    for _shared_cava_select_renderer_candidate in mod_draw_frame_default mod_draw_default; do
-        if declare -F "$_shared_cava_select_renderer_candidate" >/dev/null; then
-            _com_module_draw_fn=$_shared_cava_select_renderer_candidate
-            [[ $_shared_cava_select_renderer_candidate != mod_draw_frame_default ]] || g_shared_cava_frame_mode=1
+    for _sr_candidate in mod_draw_frame_default mod_draw_default; do
+        if declare -F "$_sr_candidate" >/dev/null; then
+            _com_module_draw_fn=$_sr_candidate
+            [[ $_sr_candidate != mod_draw_frame_default ]] || g_shared_cava_frame_mode=1
             return
         fi
     done
@@ -189,17 +189,17 @@ shared_cava_command_pending() {
 # return even when the signal came before it, which a flag would not. It never
 # starts CAVA: a resume stays in the channel for the loop's blocking read.
 shared_cava_read_commands() {
-    local _shared_cava_read_commands_command
+    local _cmd_command
     # A signal during a command re-enters the handler; the outer call reads on.
     ((g_shared_cava_reading)) && return 0 # a bare return would keep wait's status
     while shared_cava_command_pending; do
         g_shared_cava_reading=1
         # Ask again: a nested call may have run before the guard was set.
         while shared_cava_command_pending; do
-            _shared_cava_read_commands_command=''
-            IFS= read -r -N 1 -u "$g_shared_cava_control_fd" _shared_cava_read_commands_command || :
-            [[ -n $_shared_cava_read_commands_command ]] || exit 1 # channel closed
-            shared_cava_apply_control "$_shared_cava_read_commands_command" || exit $?
+            _cmd_command=''
+            IFS= read -r -N 1 -u "$g_shared_cava_control_fd" _cmd_command || :
+            [[ -n $_cmd_command ]] || exit 1 # channel closed
+            shared_cava_apply_control "$_cmd_command" || exit $?
         done
         g_shared_cava_reading=0
     done
@@ -214,25 +214,25 @@ mod_collect() {
     trap 'exit 0' TERM INT
     trap ':' USR2
     shared_cava_start_cava || return $?
-    local _shared_cava_collect_observed_pid _shared_cava_collect_status _shared_cava_collect_command
+    local _col_observed_pid _col_status _col_command
     while true; do
         if [[ -n $g_shared_cava_pid ]]; then
             trap shared_cava_read_commands USR2
             shared_cava_read_commands # those signalled before the trap was set
-            _shared_cava_collect_observed_pid=$g_shared_cava_pid
-            [[ -n $_shared_cava_collect_observed_pid ]] || continue
-            _shared_cava_collect_status=0
-            wait "$_shared_cava_collect_observed_pid" || _shared_cava_collect_status=$?
-            if [[ $g_shared_cava_pid == "$_shared_cava_collect_observed_pid" ]] && ! kill -0 "$_shared_cava_collect_observed_pid" 2>/dev/null; then
-                com_log_error "CAVA worker exited ($_shared_cava_collect_status); no restart"
+            _col_observed_pid=$g_shared_cava_pid
+            [[ -n $_col_observed_pid ]] || continue
+            _col_status=0
+            wait "$_col_observed_pid" || _col_status=$?
+            if [[ $g_shared_cava_pid == "$_col_observed_pid" ]] && ! kill -0 "$_col_observed_pid" 2>/dev/null; then
+                com_log_error "CAVA worker exited ($_col_status); no restart"
                 return 1
             fi
         else
             # Paused: the read below takes the byte, the handler must not.
             trap ':' USR2
-            _shared_cava_collect_command=''
-            IFS= read -r -N 1 -u "$g_shared_cava_control_fd" _shared_cava_collect_command || :
-            [[ -z $_shared_cava_collect_command ]] || shared_cava_apply_control "$_shared_cava_collect_command" || return $?
+            _col_command=''
+            IFS= read -r -N 1 -u "$g_shared_cava_control_fd" _col_command || :
+            [[ -z $_col_command ]] || shared_cava_apply_control "$_col_command" || return $?
         fi
     done
 }
