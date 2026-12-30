@@ -5,6 +5,7 @@
 -- clicks on the layout icon. To extend your own config, take the parts marked
 -- (1), (2) and (3).
 
+import Data.List (intercalate)
 import qualified Data.Map as M
 import qualified Data.Set as S
 
@@ -24,12 +25,12 @@ main = xmonad $ docks $ def
   { modMask         = mod4Mask
   , layoutHook      = avoidStruts myLayouts
   , logHook         = statusLogHook
-  , startupHook     = setProp "KEY_PREFIX" ""
+  , startupHook     = clearKeyPrefix
   , handleEventHook = serverModeEventHookCmd' (return myCommands)
   } `additionalKeys`
-  [ ((mod4Mask, xK_x), withKeyPrefix "M-x" $ submap $ M.fromList
-      [ ((0, xK_t), spawn "xterm")
-      , ((0, xK_g), sendMessage (JumpToLayout "grid"))
+  [ ((mod4Mask, xK_x), prefixMap "M-x"
+      [ ("t", (0, xK_t), "Terminal",    spawn "xterm")
+      , ("g", (0, xK_g), "Grid layout", sendMessage (JumpToLayout "grid"))
       ])
   ]
 
@@ -60,9 +61,18 @@ statusLogHook = do
   setProp "FLOAT"    $ if isFloat then "1" else ""
 
 -- (2) The log hook does not run while a submap waits for a key, so the key
---     binding publishes its prefix itself.
-withKeyPrefix :: String -> X () -> X ()
-withKeyPrefix prefix action = setProp "KEY_PREFIX" prefix >> action >> setProp "KEY_PREFIX" ""
+--     binding publishes its prefix and the hints itself. Hints are lines of
+--     "key<TAB>description". They go first, so they are ready when the bar sees
+--     the prefix. Both are cleared before the action and after a cancelled submap.
+prefixMap :: String -> [(String, (KeyMask, KeySym), String, X ())] -> X ()
+prefixMap prefix bindings = do
+  setProp "KEY_HINTS" $ intercalate "\n" [ name ++ "\t" ++ desc | (name, _, desc, _) <- bindings ]
+  setProp "KEY_PREFIX" prefix
+  submap $ M.fromList [ (key, clearKeyPrefix >> action) | (_, key, _, action) <- bindings ]
+  clearKeyPrefix
+
+clearKeyPrefix :: X ()
+clearKeyPrefix = setProp "KEY_PREFIX" "" >> setProp "KEY_HINTS" ""
 
 -- (3) Commands for xmonadctl, sent by clicks on the layout icon.
 myCommands :: [(String, X ())]

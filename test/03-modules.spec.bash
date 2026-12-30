@@ -796,6 +796,51 @@ tall 2/7 +3 float M-x
     assert_eq "$output" "$expected"
 }
 
+test_xmonad_hints_settings_and_renderers() {
+    # The window is replaced by a file, so the exact text can be compared.
+    local setup='CFG_HEIGHT=30 MOD_NAME=MOD_XMONAD CFG_STATUS_BAR_CMD=(dzen2 -dock -p -e "button3=" -p 5 -h 30)
+xmonad_parse_property "_XMONAD_LOG_KEY_PREFIX = \"M-^\"" || exit 11
+xmonad_parse_property "_XMONAD_LOG_KEY_HINTS = \"t\\tTerm ^ca(1,x)\\n/\\t%{A1:x:} 5%\\nz\"" || exit 12
+save() { cat > "$TMP_DIR/hints"; }
+show() { mod_init_draw; g_xmonad_hints_header=""; c_hints_cmd=(save); xmonad_hints_update; xmonad_hints_close; wait; cat "$TMP_DIR/hints"; }
+'
+    stub nolifebar-replacer <<< 'exec cat'
+    stub dzen2 <<< 'exit 0'
+    export CFG_BACKEND=dzen2
+    run_module xmonad <<< "$setup"'com_backend_load; mod_init_vars; mod_init_dzen2_vars
+printf "%s\n" "${c_hints_cmd[*]}"
+show'
+    assert_eq "$output" 'dzen2 -e button3= -h 30
+^bg(<WIDGET_ACTIVE>)^fg(<WIDGET_FLAG_BG>) M-^^ ^fg()^bg()  ^fg(<BAR4>)t^fg() Term ^^ca(1,x) ^fg(<WIDGET_INACTIVE>)│^fg() ^fg(<BAR4>)/^fg() %{A1:x:} 5% ^fg(<WIDGET_INACTIVE>)│^fg() ^fg(<BAR4>)z^fg() 
+'
+    # Nothing is printed besides the formats and the data.
+    run_module xmonad <<< "$setup"'com_backend_load; mod_init_vars; mod_init_dzen2_vars
+c_hints_prefix_fmt="%s" c_hints_item_fmt="[%s%s]" c_hints_separator=""
+show'
+    assert_eq "$output" $'M-^^[tTerm ^^ca(1,x)][/%{A1:x:} 5%][z]\n'
+    run_module xmonad <<< "$setup"'com_backend_load; mod_init_vars
+MOD_XMONAD_draw_hints() { printf "any %s\n" "$1"; }
+show
+MOD_XMONAD_draw_hints_dzen2() { printf "dzen2 %s\n" "${g_xmonad_hint_keys[*]}"; }
+g_xmonad_hints_shown=""; show'
+    assert_eq "$output" $'any M-^^\ndzen2 t / z\n'
+    export CFG_BACKEND=lemonbar
+    run_module xmonad <<< "$setup"'com_backend_load; mod_init_vars; mod_init_lemonbar_vars; mod_init_lemonbar_draw
+printf "%s\n" "${c_hints_cmd[*]}"
+c_hints_separator=" / "
+show
+g_xmonad_state[key_hints]=""
+for i in {1..300}; do g_xmonad_state[key_hints]+="k$i"$'"'\\tОпис команди\\n'"'; done
+show > "$TMP_DIR/long"
+IFS= read -r line < "$TMP_DIR/long"
+line=${line//<+([A-Z0-9_])>/#123456}
+[[ $line == *"Опис команди …" ]] || exit 13
+LC_ALL=C; ((${#line} > 3000 && ${#line} < 4095)) || exit 14'
+    assert_eq "$output" 'com_lemonbar_start -d
+%{B<WIDGET_ACTIVE>}%{F<WIDGET_FLAG_BG>} M-^ %{F-}%{B-}  %{F<BAR4>}t%{F-} Term ^ca(1,x) / %{F<BAR4>}/%{F-} % {A1:x:} 5% / %{F<BAR4>}z%{F-} 
+'
+}
+
 test_xmonad_layout_mouse_actions() {
     local script='mod_init_vars
 c_layout_icons=([tall]=ICON)

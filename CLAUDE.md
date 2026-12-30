@@ -39,7 +39,7 @@ data. A config hook replaces `mod_collect`. The renderer, broker, multiplexer,
 replacer and dzen2 or lemonbar run on a private Xvfb. See `test/README.md`.
 
 Pictures use `<program>-<scenario>.png` with `dzen2` or `lemonbar` and
-`normal`, `alert` or `no-data`. Use `make test-visual SCENARIOS=lemonbar-alert`
+`normal`, `alert`, `hints` or `no-data`. Use `make test-visual SCENARIOS=lemonbar-alert`
 for one picture, `SCENARIOS=alert` for both programs or `SCENARIOS=lemonbar`
 to include `lemonbar-clicks`. That scenario checks a burst and real mouse
 events. It has no expected picture and is skipped on update.

@@ -8,11 +8,31 @@
 #                   hidden      "3": windows the layout does not show
 #                   float       "1": the focused window is floating
 #                   key_prefix  "M-x": key prefix waiting for the next key
+#                   key_hints   "t<TAB>Terminal<NEWLINE>g<TAB>Grid": keys after the prefix
 # Arguments: none.
 # Clicks: none for the module, the renderers run the commands below.
 #
-# xmonad has to publish these properties and accept the xmonadctl commands used
-# for clicks. Minimal working config: share/nolifebar/examples/xmonad.hs
+# What xmonad has to publish: root window properties of type UTF8_STRING. A
+# missing property is the same as an empty one, so publish only what you need.
+#   _XMONAD_LOG_LAYOUT      description of the current layout
+#   _XMONAD_LOG_POSITION    "2/7", empty on an empty workspace
+#   _XMONAD_LOG_HIDDEN      "3", empty when all windows are visible
+#   _XMONAD_LOG_FLOAT       "1", empty when the focused window is tiled
+#   _XMONAD_LOG_KEY_PREFIX  "M-x" while a submap waits for a key, else empty
+#   _XMONAD_LOG_KEY_HINTS   one line per key: key, tab, description; else empty
+# The first four come from the log hook. It does not run while a submap waits, so
+# the key binding publishes the last two itself: hints first, then the prefix.
+# Clear both when the submap ends and in the startup hook.
+#
+# While both are set, a window with the hints covers the bar (c_hints_*). Without
+# hints only the prefix is shown, after the layout.
+# Clicks need the xmonadctl commands below. Minimal working config:
+# share/nolifebar/examples/xmonad.hs
+#
+# Renderer of the hints, the first one which exists: MOD_XMONAD_draw_hints_<backend>,
+# MOD_XMONAD_draw_hints, xmonad_draw_hints. It gets the prefix as $1, reads
+# g_xmonad_hint_keys and g_xmonad_hint_descs and prints one line. The text is
+# already escaped for the backend.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -20,6 +40,7 @@ com_util_check_dependencies xprop
 
 declare -gA c_layout_icons
 declare -gA g_xmonad_state
+declare -ga g_xmonad_hint_keys g_xmonad_hint_descs
 
 mod_init_vars() {
     c_icons_dir="$MODULE_CORE_DIR/../../share/nolifebar/xmonad" # Directory of the default icons
@@ -47,11 +68,61 @@ mod_init_vars() {
     c_layout_click_cmd="xmonadctl default-layout"   # Left click
     c_layout_wheel_up_cmd="xmonadctl next-layout"   # Wheel up
     c_layout_wheel_down_cmd="xmonadctl prev-layout" # Wheel down
+    # Window with the key hints. Everything visible around the data is in these
+    # settings. *_fmt are printf formats: write a literal % as %%.
+    c_hints_prefix_fmt='%s: '   # %s is the prefix
+    c_hints_item_fmt='%s %s'    # The first %s is the key, the second its description
+    c_hints_separator=' | '     # Text between two items, not a format
+    c_hints_more=' ...'         # Text instead of items over the lemonbar line limit
+    # Command of the window, () disables it. It must read stdin, exit at its end
+    # and create an override-redirect window: xmonad maps no others while it waits.
+    c_hints_cmd=()
+}
+
+mod_init_dzen2_vars() {
+    # Badge with the prefix
+    c_hints_prefix_fmt='^bg(<WIDGET_ACTIVE>)^fg(<WIDGET_FLAG_BG>) %s ^fg()^bg()  '
+    c_hints_item_fmt='^fg(<BAR4>)%s^fg() %s'                # Coloured key, description
+    c_hints_separator=' ^fg(<WIDGET_INACTIVE>)│^fg() '      # Dim line between two items
+    local i
+    local -a cmd=()
+    for ((i = 0; i < ${#CFG_STATUS_BAR_CMD[@]}; i++)); do
+        case ${CFG_STATUS_BAR_CMD[i]} in
+            -dock) ;;
+            -p) [[ ! ${CFG_STATUS_BAR_CMD[i+1]:-} =~ ^[0-9]+$ ]] || ((++i)) ;;
+            *) cmd+=("${CFG_STATUS_BAR_CMD[i]}") ;;
+        esac
+    done
+    # The bar command keeps its size and position. -dock would make a managed
+    # window and -p would keep it open, so both are left out.
+    c_hints_cmd=("${cmd[@]}")
+}
+
+mod_init_lemonbar_vars() {
+    # Badge with the prefix; "%%{" is a "%{" in a printf format
+    c_hints_prefix_fmt='%%{B<WIDGET_ACTIVE>}%%{F<WIDGET_FLAG_BG>} %s %%{F-}%%{B-}  '
+    c_hints_item_fmt='%%{F<BAR4>}%s%%{F-} %s'         # Coloured key, description
+    c_hints_separator=' %{F<WIDGET_INACTIVE>}│%{F-} '   # Dim line between two items
+    c_hints_more=' …'                       # Items over the limit are left out
+    c_hints_cmd=(com_lemonbar_start -d)     # -d: override-redirect
+}
+
+# Select the renderer of the hints and check their command, after the config.
+mod_init_draw() {
+    local name
+    for name in "${MOD_NAME}_draw_hints_$CFG_BACKEND" "${MOD_NAME}_draw_hints" xmonad_draw_hints; do
+        if declare -F "$name" >/dev/null; then g_xmonad_hints_draw_fn=$name; break; fi
+    done
+    if ((${#c_hints_cmd[@]})) && ! type "${c_hints_cmd[0]}" &>/dev/null; then
+        com_log_info "${c_hints_cmd[0]} not found; the window with key hints is disabled"
+        c_hints_cmd=()
+    fi
 }
 
 # Build the clickable area once, after the config overrides.
 mod_init_dzen2_draw() {
     local binding cmd missing=0
+    g_xmonad_hints_header=$'^normfg(<FG>)\n^normbg(<BG>)\n^normfn(<FN_MEDIUM>)\n'
     g_xmonad_click_open='' g_xmonad_click_close=''
     for binding in "1:$c_layout_click_cmd" "4:$c_layout_wheel_up_cmd" "5:$c_layout_wheel_down_cmd"; do
         cmd=${binding#*:}
@@ -103,6 +174,7 @@ mod_draw_dzen2() {
 
 mod_init_lemonbar_draw() {
     local binding cmd
+    g_xmonad_hints_max_bytes=4095
     g_xmonad_click_open='' g_xmonad_click_close=''
     for binding in "1:$c_layout_click_cmd" "4:$c_layout_wheel_up_cmd" "5:$c_layout_wheel_down_cmd"; do
         cmd=${binding#*:}
@@ -125,6 +197,77 @@ mod_draw_lemonbar() {
     printf '%s\n' "${layout:+$g_xmonad_click_open$layout$g_xmonad_click_close}$extra"
 }
 
+# Default renderer of the hints: only the formats and the data.
+xmonad_draw_hints() {
+    local out item i placeholders size
+    printf -v out "$c_hints_prefix_fmt" "$1"
+    for i in "${!g_xmonad_hint_keys[@]}"; do
+        printf -v item "$c_hints_item_fmt" "${g_xmonad_hint_keys[i]}" "${g_xmonad_hint_descs[i]}"
+        ((i == 0)) || item=$c_hints_separator$item
+        if ((${g_xmonad_hints_max_bytes:-0})); then
+            # Theme names become colours of 7 bytes later, so count 7 more for
+            # each, and 1 for the newline.
+            placeholders=$out$item$c_hints_more
+            placeholders=${placeholders//[!<]/}
+            xmonad_byte_length size "$out$item$c_hints_more"
+            if ((size + 1 + 7 * ${#placeholders} > g_xmonad_hints_max_bytes)); then
+                out+=$c_hints_more
+                break
+            fi
+        fi
+        out+=$item
+    done
+    printf '%s\n' "$out"
+}
+
+# xmonad_byte_length VAR TEXT
+xmonad_byte_length() {
+    local LC_ALL=C
+    printf -v "$1" '%s' "${#2}"
+}
+
+xmonad_hints_close() {
+    [[ -n ${g_xmonad_hints_fd:-} ]] || return 0
+    exec {g_xmonad_hints_fd}>&-     # the window exits at the end of its input
+    g_xmonad_hints_fd=''
+}
+
+# Open, replace or close the window after new data. Processes start only here,
+# once per pressed prefix.
+xmonad_hints_update() {
+    local prefix=${g_xmonad_state[key_prefix]:-} hints=${g_xmonad_state[key_hints]:-}
+    local line key desc
+    local -a lines
+    [[ -n $prefix && -n $hints ]] || prefix='' hints=''
+    [[ $prefix$'\n'$hints != "${g_xmonad_hints_shown:-$'\n'}" ]] || return 0
+    g_xmonad_hints_shown=$prefix$'\n'$hints
+    xmonad_hints_close
+    [[ -n $prefix ]] && ((${#c_hints_cmd[@]})) || return 0
+
+    g_xmonad_hint_keys=() g_xmonad_hint_descs=()
+    com_util_str_split lines "$hints" $'\n'
+    for line in "${lines[@]}"; do
+        [[ -n $line ]] || continue
+        key=${line%%$'\t'*} desc=''
+        [[ $line != *$'\t'* ]] || desc=${line#*$'\t'}
+        desc=${desc//$'\t'/ }
+        com_util_escape_markup key
+        com_util_escape_markup desc
+        g_xmonad_hint_keys+=("$key")
+        g_xmonad_hint_descs+=("$desc")
+    done
+    com_util_escape_markup prefix
+    # stdout of the worker is the frame channel, keep the window away from it.
+    exec {g_xmonad_hints_fd}> >(nolifebar-replacer "$CFG_REPLACER_FILE" | "${c_hints_cmd[@]}" >&2)
+    trap '' PIPE    # a window which failed to start must not stop the module
+    {
+        printf '%s' "${g_xmonad_hints_header:-}"
+        "$g_xmonad_hints_draw_fn" "$prefix"
+    } >&"$g_xmonad_hints_fd"
+    trap - PIPE
+    return 0
+}
+
 # Store one line of xprop output: 'NAME = "value"', 'NAME = ' for an empty
 # string or 'NAME:  not found.' for a missing property.
 xmonad_parse_property() {
@@ -135,7 +278,8 @@ xmonad_parse_property() {
         # In the C locale xprop escapes quotes, backslashes and non-ASCII bytes.
         value=${BASH_REMATCH[1]//\\\"/\\042}
         printf -v value '%b' "$value"
-        value=${value//[[:cntrl:]]/ }   # a newline would split the frame
+        # A newline would split the frame, but it separates the hints.
+        [[ $key == key_hints ]] || value=${value//[[:cntrl:]]/ }
     fi
     g_xmonad_state[$key]=$value
 }
@@ -143,7 +287,7 @@ xmonad_parse_property() {
 mod_collect() {
     local line name
     local -a formats=() names=()
-    for name in LAYOUT POSITION HIDDEN FLOAT KEY_PREFIX; do
+    for name in LAYOUT POSITION HIDDEN FLOAT KEY_PREFIX KEY_HINTS; do
         names+=("_XMONAD_LOG_$name")
         # -f also creates the atom. Otherwise xprop started before xmonad would
         # report "no such atom" and never notice the property.
@@ -154,7 +298,10 @@ mod_collect() {
     done < <(LC_ALL=C exec xprop -spy -root -notype "${formats[@]}" "${names[@]}" {_com_event_wait_fd}<&-)
 }
 
-mod_on_data() { com_snapshot_read "$1" g_xmonad_state; }
+mod_on_data() {
+    com_snapshot_read "$1" g_xmonad_state || return $?
+    xmonad_hints_update
+}
 mod_render() { if ((${#g_xmonad_state[@]})); then com_module_draw; fi; }
 mod_loop() { com_event_run 0 snapshot; }
 

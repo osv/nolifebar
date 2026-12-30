@@ -361,6 +361,10 @@ SCRIPT
         file_text "$TMP_DIR/args"
         [[ $text =~ $colors ]] || fail "$theme: bar colours are not hex: $text"
     done
+    assert_lacks "$text" $'\n-d\n'
+    com_lemonbar_start -d </dev/null    # the window with key hints
+    file_text "$TMP_DIR/args"
+    assert_has "$text" $'\n-d\n'
 }
 
 test_bar_launch_and_independent_clicks() {

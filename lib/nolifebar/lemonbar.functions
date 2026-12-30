@@ -14,7 +14,9 @@ CFG_BACKEND_REPLACE_TXT='
 declare -p CFG_LEMONBAR_FONTS &>/dev/null ||
     CFG_LEMONBAR_FONTS=('Terminus:size=12' 'Noto Sans:size=10' 'Noto Color Emoji:size=9')
 
+# com_lemonbar_start [OPTION...]
 # Start lemonbar with the theme and run its click commands, the status bar command.
+# Options are added to the lemonbar command line.
 com_lemonbar_start() {
     local colors cmd font
     local -a fonts=()
@@ -22,7 +24,7 @@ com_lemonbar_start() {
     colors=$(printf '%s\n' '<BG> <FG>' | nolifebar-replacer "$CFG_REPLACER_FILE") || return
     # Stay in the launcher's bar process group. Clicks must neither consume
     # further commands nor feed their output back to MAIN_format_template.
-    stdbuf -i0 lemonbar -a 64 -g "x$CFG_HEIGHT" -B "${colors% *}" -F "${colors#* }" "${fonts[@]}" |
+    stdbuf -i0 lemonbar -a 64 -g "x$CFG_HEIGHT" -B "${colors% *}" -F "${colors#* }" "${fonts[@]}" "$@" |
         while IFS= read -r cmd; do
             bash -c "$cmd" </dev/null >&2 &
         done

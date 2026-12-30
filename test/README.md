@@ -106,6 +106,7 @@ part of `make test`. Expected pictures are verified on x86_64 only.
 | --- | --- |
 | `normal` | `data/normal/` |
 | `alert` | `data/alert/`, falling back to `data/normal/` for other modules |
+| `hints` | `data/hints/`: xmonad key hints in their own window over the bar |
 | `no-data` | none: collectors stay silent, as before the first sample |
 
 New directories in `test/visual/data/` are discovered automatically. Put only

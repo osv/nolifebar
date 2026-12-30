@@ -675,10 +675,10 @@ test_xmonad_follows_properties_with_one_source() {
     stub xprop <<'SCRIPT'
 [[ $LC_ALL == C ]] || exit 11
 # -f must name every property: it creates atoms xmonad has not published yet.
-for name in LAYOUT POSITION HIDDEN FLOAT KEY_PREFIX; do
+for name in LAYOUT POSITION HIDDEN FLOAT KEY_PREFIX KEY_HINTS; do
     [[ " $* " == *" -f _XMONAD_LOG_$name 8u "* ]] || exit 12
 done
-[[ $* == '-spy -root -notype '*' _XMONAD_LOG_LAYOUT _XMONAD_LOG_POSITION _XMONAD_LOG_HIDDEN _XMONAD_LOG_FLOAT _XMONAD_LOG_KEY_PREFIX' ]] || exit 13
+[[ $* == '-spy -root -notype '*' _XMONAD_LOG_LAYOUT _XMONAD_LOG_POSITION _XMONAD_LOG_HIDDEN _XMONAD_LOG_FLOAT _XMONAD_LOG_KEY_PREFIX _XMONAD_LOG_KEY_HINTS' ]] || exit 13
 exec cat
 SCRIPT
     start_module xmonad <<'SCRIPT'
@@ -697,6 +697,60 @@ SCRIPT
     children; assert_eq "${child_pids[*]}" "${before[*]}"
     close_channel "$proc.in"; expect_exit 1
     assert_children_gone "${before[@]}"
+}
+test_xmonad_hints_window_follows_the_prefix() {
+    stub xprop <<< 'exec cat'
+    stub nolifebar-replacer <<< 'exec cat'
+    # Like dzen2 and lemonbar: exits at the end of its input. Its stdout must not
+    # reach the frame channel.
+    stub hints-window <<'SCRIPT'
+printf 'open %s\n' "$*" >> "$TMP_DIR/window"
+echo 'window output'
+while IFS= read -r line; do printf '%s\n' "$line" >> "$TMP_DIR/window"; done
+echo closed >> "$TMP_DIR/window"
+SCRIPT
+    start_module xmonad <<'SCRIPT'
+CFG_BACKEND=plain MOD_NAME=MOD_XMONAD
+mod_init_vars
+c_hints_cmd=(hints-window -x 1)
+mod_init_draw
+_com_module_draw_fn=mod_draw_default
+mod_loop
+SCRIPT
+    # Without hints there is only the prefix.
+    input $'_XMONAD_LOG_KEY_PREFIX = "M-x"\n'; expect_frame $'M-x\n'
+    input $'_XMONAD_LOG_KEY_PREFIX = \n'; expect_frame $'\n'
+    input $'_XMONAD_LOG_KEY_HINTS = "t\\tTerm\\ng\\tGrid"\n'; pause 50
+    [[ ! -e $TMP_DIR/window ]] || fail 'window without a prefix'
+    input $'_XMONAD_LOG_KEY_PREFIX = "M-x"\n'; expect_frame $'M-x\n'
+    expect_file_eq "$TMP_DIR/window" $'open -x 1\nM-x: t Term | g Grid\n'
+    # Other updates keep the window.
+    input $'_XMONAD_LOG_LAYOUT = "tall"\n'; expect_frame $'tall M-x\n'
+    input $'_XMONAD_LOG_KEY_PREFIX = \n'; expect_frame $'tall\n'
+    expect_file_eq "$TMP_DIR/window" $'open -x 1\nM-x: t Term | g Grid\nclosed\n'
+    # A window which is still open goes away with the module.
+    input $'_XMONAD_LOG_KEY_PREFIX = "M-e"\n'; expect_frame $'tall M-e\n'
+    expect_file "$TMP_DIR/window" 'M-e: t Term'
+    children; local -a before=("${child_pids[@]}")
+    close_channel "$proc.in"; expect_exit 1
+    assert_children_gone "${before[@]}"
+}
+test_xmonad_survives_a_failed_hints_window() {
+    stub xprop <<< 'exec cat'
+    stub nolifebar-replacer <<< 'exit 1'
+    stub hints-window <<< 'exit 1'
+    start_module xmonad <<'SCRIPT'
+CFG_BACKEND=plain MOD_NAME=MOD_XMONAD
+MOD_XMONAD_draw_hints() { local i; for i in {1..300}; do printf '%01000d\n' 0; done; return 3; }
+mod_init_vars
+c_hints_cmd=(hints-window)
+mod_init_draw
+_com_module_draw_fn=mod_draw_default
+mod_loop
+SCRIPT
+    input $'_XMONAD_LOG_KEY_HINTS = "t\\tTerm"\n_XMONAD_LOG_KEY_PREFIX = "M-x"\n'; expect_frame $'M-x\n'
+    input $'_XMONAD_LOG_KEY_PREFIX = \n'; expect_frame $'\n'
+    alive
 }
 test_openvpn_five_blinks_and_timer_stops() {
     stub systemctl <<< 'echo active'; stub journalctl <<< 'exec cat'

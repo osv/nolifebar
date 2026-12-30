@@ -586,10 +586,91 @@ XMonad renderers take no arguments and read cached `g_xmonad_state`. `mod_xmonad
 follows the `_XMONAD_LOG_*` root window properties with one persistent
 `xprop -spy`; `nolifebar-help xmonad` lists the keys.
 
-xmonad must publish these properties as UTF-8 strings from its log hook, for example with
-`xmonadPropLog'` from `XMonad.Hooks.StatusBar`. A minimal
-working config is in [examples/xmonad.hs](share/nolifebar/examples/xmonad.hs),
-installed as `$prefix/share/nolifebar/examples/xmonad.hs`. `c_layout_icons` maps a layout
+### What xmonad has to publish
+
+The module does not talk to xmonad directly. It expects these root window
+properties of type `UTF8_STRING`, written for example with `xmonadPropLog'` from
+`XMonad.Hooks.StatusBar`. A missing property is the same as an empty one, so
+publish only what you need:
+
+| Property | Example | Empty when | Published by |
+| --- | --- | --- | --- |
+| `_XMONAD_LOG_LAYOUT` | `tall` | there is nothing to show | log hook |
+| `_XMONAD_LOG_POSITION` | `2/7`: focused window / number of windows | the workspace is empty | log hook |
+| `_XMONAD_LOG_HIDDEN` | `3`: windows the layout does not show | all are visible | log hook |
+| `_XMONAD_LOG_FLOAT` | `1`: the focused window is floating | it is tiled | log hook |
+| `_XMONAD_LOG_KEY_PREFIX` | `M-x`: prefix waiting for the next key | no submap is waiting | key binding |
+| `_XMONAD_LOG_KEY_HINTS` | `t<TAB>Terminal<NEWLINE>g<TAB>Grid layout` | no submap is waiting | key binding |
+
+`KEY_HINTS` has one line per key: the key, a tab and its description. Rules for
+the last two properties:
+
+- The log hook does not run while a submap waits for a key, so the key binding
+  of the prefix publishes them itself.
+- Write `KEY_HINTS` first and `KEY_PREFIX` second.
+- Clear both before the action of the chosen key, and after the submap returns:
+  it also returns when the user presses another key.
+- Clear both in the startup hook. Otherwise a value left by the previous xmonad
+  process stays on the bar.
+
+A minimal working config is in [examples/xmonad.hs](share/nolifebar/examples/xmonad.hs),
+installed as `$prefix/share/nolifebar/examples/xmonad.hs`; its `prefixMap` builds
+the submap and the hints from one list. To see what xmonad publishes, run:
+
+```bash
+xprop -spy -root -notype _XMONAD_LOG_KEY_PREFIX _XMONAD_LOG_KEY_HINTS
+```
+
+### Key hints
+
+While a prefix waits and has hints, a window with them covers the bar. With
+dzen2 it is another dzen2, with lemonbar another lemonbar. Without `KEY_HINTS`
+only the prefix is shown, after the layout.
+
+All decoration is in the settings. This shows `M-x: t=Terminal / g=Grid layout`:
+
+```bash
+MOD_XMONAD_init_vars() {
+    c_hints_prefix_fmt='%s: '       # printf format: the prefix
+    c_hints_item_fmt='%s=%s'        # printf format: the key and its description
+    c_hints_separator=' / '         # plain text between two items
+    # c_hints_cmd=()                # no window, only the prefix
+    # c_hints_cmd=(dzen2 -ta c -h 30 -y 30)   # another window
+}
+```
+
+Formats take markup and theme colours, such as `^fg(<BAR3>)%s:^fg() ` for dzen2.
+In a format `%` is written as `%%`, so lemonbar markup is `%%{F<BAR3>}%s%%{F-}`.
+`c_hints_separator` is not a format and takes `%{F-}` as it is.
+
+`c_hints_cmd` must read stdin, exit at its end and create an override-redirect
+window (dzen2 without `-dock`, lemonbar with `-d`): xmonad does not map other
+windows while a submap waits. By default it is `CFG_STATUS_BAR_CMD` without
+`-dock` and `-p` for dzen2, and `com_lemonbar_start -d` for lemonbar.
+The hints are one line; what does not fit the screen width is cut off.
+
+For another order or a filter, replace the renderer. The arguments are escaped
+already. A renderer for one backend is named `MOD_XMONAD_draw_hints_dzen2` or
+`MOD_XMONAD_draw_hints_lemonbar`:
+
+```bash
+# Leave out keys without a description
+MOD_XMONAD_draw_hints() {
+    local i sep=''
+    printf "$c_hints_prefix_fmt" "$1"
+    for i in "${!g_xmonad_hint_keys[@]}"; do
+        [[ -n ${g_xmonad_hint_descs[i]} ]] || continue
+        printf '%s' "$sep"
+        printf "$c_hints_item_fmt" "${g_xmonad_hint_keys[i]}" "${g_xmonad_hint_descs[i]}"
+        sep=$c_hints_separator
+    done
+    printf '\n'
+}
+```
+
+### Layout icon and clicks
+
+`c_layout_icons` maps a layout
 description to dzen2 markup; a layout without an entry is shown by name:
 
 ```bash
