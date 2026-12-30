@@ -388,9 +388,11 @@ int main(int argc, char **argv) {
      * active/written: FIFO frame and cursor; pending: newest replacement.
      * delivered/displayed: deduplication baselines for worker input/FIFO output
      * (displayed means written to the FIFO, not confirmed drawn by the bar). */
-    struct record input = {0}, latest = {0}, reply = {0}, frame = {0};
-    struct record pending = {0}, active = {0}, event = {0};
-    struct record delivered = {0}, displayed = {0};
+    /* Static: .bss pages take memory only once used, while zeroing these
+     * records on the stack would touch all 590 KB in every module. */
+    static struct record input, latest, reply, frame;
+    static struct record pending, active, event;
+    static struct record delivered, displayed;
     int have_delivered = 0, have_displayed = 0;
     size_t sent = 0, written = 0;
     /* Collector waits are independent of worker ticks and remain serviceable
