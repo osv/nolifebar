@@ -32,7 +32,8 @@
 # Renderer of the hints, the first one which exists: MOD_XMONAD_draw_hints_<backend>,
 # MOD_XMONAD_draw_hints, xmonad_draw_hints. It gets the prefix as $1, reads
 # g_xmonad_hint_keys and g_xmonad_hint_descs and prints one line. The text is
-# already escaped for the backend.
+# already escaped for the backend; with c_hints_layout_icons a description can be
+# the markup of an icon.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -48,6 +49,7 @@ mod_init_vars() {
     # A layout without an icon is shown by name.
     c_layout_icons=(
         ["tall"]="^i($c_icons_dir/tall.xbm)"
+        ["masterTabs"]="^i($c_icons_dir/master_tabs.xbm)"
         ["monocle"]="^i($c_icons_dir/monocle.xbm)"
         ["floats"]="^i($c_icons_dir/floats.xbm)"
         ["tabs"]="^i($c_icons_dir/tabs.xbm)"
@@ -74,12 +76,16 @@ mod_init_vars() {
     c_hints_item_fmt='%s %s'    # The first %s is the key, the second its description
     c_hints_separator=' | '     # Text between two items, not a format
     c_hints_more=' ...'         # Text instead of items over the lemonbar line limit
+    # 1: a description equal to a layout in c_layout_icons is shown as its icon.
+    # On by default with dzen2; lemonbar cannot draw the icons.
+    c_hints_layout_icons=0
     # Command of the window, () disables it. It must read stdin, exit at its end
     # and create an override-redirect window: xmonad maps no others while it waits.
     c_hints_cmd=()
 }
 
 mod_init_dzen2_vars() {
+    c_hints_layout_icons=1      # Icons instead of layout names
     # Badge with the prefix
     c_hints_prefix_fmt='^bg(<WIDGET_ACTIVE>)^fg(<WIDGET_FLAG_BG>) %s ^fg()^bg()  '
     c_hints_item_fmt='^fg(<BAR4>)%s^fg() %s'                # Coloured key, description
@@ -236,7 +242,7 @@ xmonad_hints_close() {
 # once per pressed prefix.
 xmonad_hints_update() {
     local prefix=${g_xmonad_state[key_prefix]:-} hints=${g_xmonad_state[key_hints]:-}
-    local line key desc
+    local line key desc icon
     local -a lines
     [[ -n $prefix && -n $hints ]] || prefix='' hints=''
     [[ $prefix$'\n'$hints != "${g_xmonad_hints_shown:-$'\n'}" ]] || return 0
@@ -252,7 +258,10 @@ xmonad_hints_update() {
         [[ $line != *$'\t'* ]] || desc=${line#*$'\t'}
         desc=${desc//$'\t'/ }
         com_util_escape_markup key
-        com_util_escape_markup desc
+        icon=''
+        # An empty subscript is an error in Bash.
+        if ((c_hints_layout_icons)) && [[ -n $desc ]]; then icon=${c_layout_icons[$desc]:-}; fi
+        if [[ -n $icon ]]; then desc=$icon; else com_util_escape_markup desc; fi
         g_xmonad_hint_keys+=("$key")
         g_xmonad_hint_descs+=("$desc")
     done

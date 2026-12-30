@@ -30,7 +30,7 @@ main = xmonad $ docks $ def
   } `additionalKeys`
   [ ((mod4Mask, xK_x), prefixMap "M-x"
       [ ("t", (0, xK_t), "Terminal",    spawn "xterm")
-      , ("g", (0, xK_g), "Grid layout", sendMessage (JumpToLayout "grid"))
+      , ("g", (0, xK_g), "grid",        sendMessage (JumpToLayout "grid"))
       ])
   ]
 
@@ -62,8 +62,9 @@ statusLogHook = do
 
 -- (2) The log hook does not run while a submap waits for a key, so the key
 --     binding publishes its prefix and the hints itself. Hints are lines of
---     "key<TAB>description". They go first, so they are ready when the bar sees
---     the prefix. Both are cleared before the action and after a cancelled submap.
+--     "key<TAB>description"; a layout name is shown as its icon. They go first,
+--     so they are ready when the bar sees the prefix. Both are cleared before
+--     the action and after a cancelled submap.
 prefixMap :: String -> [(String, (KeyMask, KeySym), String, X ())] -> X ()
 prefixMap prefix bindings = do
   setProp "KEY_HINTS" $ intercalate "\n" [ name ++ "\t" ++ desc | (name, _, desc, _) <- bindings ]

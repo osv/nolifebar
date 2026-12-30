@@ -649,6 +649,10 @@ windows while a submap waits. By default it is `CFG_STATUS_BAR_CMD` without
 `-dock` and `-p` for dzen2, and `com_lemonbar_start -d` for lemonbar.
 The hints are one line; what does not fit the screen width is cut off.
 
+With dzen2 a description equal to a layout name in `c_layout_icons`, such as
+`grid`, is shown as the icon of this layout. Set `c_hints_layout_icons=0` to keep
+the text. Lemonbar always shows the text.
+
 For another order or a filter, replace the renderer. The arguments are escaped
 already. A renderer for one backend is named `MOD_XMONAD_draw_hints_dzen2` or
 `MOD_XMONAD_draw_hints_lemonbar`:

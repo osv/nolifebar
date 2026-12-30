@@ -824,6 +824,18 @@ show
 MOD_XMONAD_draw_hints_dzen2() { printf "dzen2 %s\n" "${g_xmonad_hint_keys[*]}"; }
 g_xmonad_hints_shown=""; show'
     assert_eq "$output" $'any M-^^\ndzen2 t / z\n'
+    # A description equal to a layout name becomes its icon, only as a whole.
+    local icons='c_layout_icons=([tall]="^i(tall.xbm)")
+c_hints_prefix_fmt="" c_hints_item_fmt="[%s %s]" c_hints_separator=""
+g_xmonad_state[key_hints]=$'"'t\ttall\nl\ttall layout\nc\ta^b\nz'"'
+'
+    run_module xmonad <<< "$setup"'com_backend_load; mod_init_vars; mod_init_dzen2_vars
+'"$icons"'show
+c_hints_layout_icons=0 g_xmonad_hints_shown=""; show'
+    assert_eq "$output" $'[t ^i(tall.xbm)][l tall layout][c a^^b][z ]\n[t tall][l tall layout][c a^^b][z ]\n'
+    CFG_BACKEND=lemonbar run_module xmonad <<< "$setup"'com_backend_load; mod_init_vars; mod_init_lemonbar_vars
+'"$icons"'show'
+    assert_eq "$output" $'[t tall][l tall layout][c a^b][z ]\n'
     export CFG_BACKEND=lemonbar
     run_module xmonad <<< "$setup"'com_backend_load; mod_init_vars; mod_init_lemonbar_vars; mod_init_lemonbar_draw
 printf "%s\n" "${c_hints_cmd[*]}"

@@ -38,6 +38,7 @@ xmonaddir = $(nolifebardir)/xmonad
 dist_xmonad_DATA = \
 	xmonad/floats.xbm \
 	xmonad/grid.xbm \
+	xmonad/master_tabs.xbm \
 	xmonad/mirror_tall.xbm \
 	xmonad/monocle.xbm \
 	xmonad/spirals.xbm \
