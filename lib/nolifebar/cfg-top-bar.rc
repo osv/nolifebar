@@ -61,11 +61,28 @@ MOD_OPENVPN_init_vars() {
     c_services_name_map=([kz-production]="Prod" [kz-development]="Dev")
 }
 
+# One element per line, joined with a space. Modules without a space between them
+# share a line: an empty one leaves no gap.
 MAIN_format_template() {
+    local IFS=' '
+    local -a left=(
+        '^fn(<FN_MEDIUM>){out_xworkspaces}'
+        '^fg(<FG>){out_xmonad}'
+        '^fn(<FN_MEDIUM>){out_xtitle}'
+    )
+    local -a right=(
+        '{out_network}{out_openvpn}'
+        '{out_cpu_bars}'
+        '{out_mem}{out_nvidia}'
+        '{out_disk_io}^fg()^fn()'
+        '^i(./share/nolifebar/vol20b.xbm)' # volume icon
+        '{out_pulse}'
+        '{out_cava_out}{out_cava_in}'
+        '^fg(<FG>){out_time}'
+        '{out_battery}'
+        '{out_xkbd}'
+        '{out_ua_alerts}'
+    )
     com_dzen2_init_bar
-    printf "^fn(<FN_MEDIUM>){out_xworkspaces} ^fg(<FG>){out_xmonad} ^fn(<FN_MEDIUM>){out_xtitle}\
-^right() {out_network}{out_openvpn} {out_cpu_bars} {out_mem}{out_nvidia} {out_disk_io}\
-^fg()^fn() ^i(./share/nolifebar/vol20b.xbm)\
- {out_pulse} {out_cava_out}{out_cava_in} ^fg(<FG>){out_time}\
- {out_battery} {out_xkbd} {out_ua_alerts}\n"
+    printf '%s^right() %s\n' "${left[*]}" "${right[*]}"
 }
