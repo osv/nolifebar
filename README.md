@@ -123,6 +123,146 @@ colours, or define your own replacement in `CFG_REPLACE_TXT`.
 Replacements also apply to window titles. Never put `%{A` in a replacement,
 leave a value empty or start it with `{`.
 
+# How it works
+
+Each module makes one piece of the line, called a frame. All modules share
+one panel. The template tells the panel where to put each frame.
+
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart TB
+  subgraph r2["apply the theme"]
+    direction LR
+    rt["replace.txt<br/>#quot;&lt;FG&gt;#quot; → #quot;#35;cad3f5#quot;"] --> rep["replacer<br/>#quot;^fg(#35;cad3f5)↓ 15KB<br/>MEM 42% 12:30:46#quot;"]
+  end
+  subgraph r1["fill the slots"]
+    direction LR
+    fmt["MAIN_format_template"] --> tpl["template.fifo<br/>#quot;^fg(&lt;FG&gt;){out_network}<br/>{out_mem} {out_time}#quot;"] --> mux["multiplexer<br/>#quot;^fg(&lt;FG&gt;)↓ 15KB<br/>MEM 42% 12:30:46#quot;"]
+  end
+  subgraph mem["mem module"]
+    direction TB
+    src["/proc/meminfo"] --> col["collector<br/>mod_collect<br/>com_snapshot_emit"]
+    col -->|"data"| brk["mem broker"]
+    wrk["worker<br/>mod_on_data, mod_render<br/>mod_draw_dzen2"] <-->|"data / #quot;MEM 42%#quot;"| brk
+  end
+  net["network …"]
+  clk["time …"]
+  mem -->|"out_mem<br/>#quot;MEM 42%#quot;"| r1
+  net -.->|"out_network<br/>#quot;↓ 15KB#quot;"| r1
+  clk -.->|"out_time<br/>#quot;12:30:46#quot;"| r1
+  r1 --> r2
+  r2 --> bar["dzen2<br/>#quot;↓ 15KB MEM 42% 12:30:46#quot;"]
+  bar -->|"stdout line for<br/>MAIN_format_template"| r1
+  classDef bash fill:#dbeafe,stroke:#2563eb,color:#111827
+  classDef prog fill:#dcfce7,stroke:#16a34a,color:#111827
+  classDef disk fill:#fef3c7,stroke:#d97706,color:#111827
+  classDef ext fill:#f3e8ff,stroke:#9333ea,color:#111827
+  classDef brief fill:#f3f4f6,stroke:#6b7280,color:#374151,stroke-dasharray:5 4
+  class col,wrk,fmt bash
+  class brk,mux,rep prog
+  class src,tpl,rt disk
+  class bar ext
+  class net,clk brief
+  style mem fill:none,stroke:#6b7280
+  style r1 fill:none,stroke:#6b7280
+  style r2 fill:none,stroke:#6b7280
+```
+
+Blue means Bash, green means C, yellow marks pipes and files, and purple marks
+the bar. `mem` is shown in full, `network` and `time` only by their frames.
+
+- **Modules.** In Bash, `com_event_run` starts a worker and, if needed, a
+  collector. The module shell then runs `exec nolifebar-module-broker`,
+  so the C broker keeps the module's PID.
+  - The collector reads the source in `mod_collect`, without adding markup.
+    For snapshots it uses `com_snapshot_emit` to send the data and
+    `com_event_collect_wait` to wait for the next sample.
+  - The broker sends events to the worker. The worker updates its state in
+    `mod_on_data`, `mod_on_action` or `mod_on_tick`. The `time` module has
+    no collector. Its broker's timer triggers `mod_on_tick`.
+  - The worker sends a frame back to the broker. Usually `mod_render` calls
+    `com_module_draw`, which calls the renderer for the bar, `mod_draw_<backend>`.
+- **Transport.** Only the broker writes to the module's named pipe (FIFO),
+  for example `out_mem`. Each module has its own broker and FIFO.
+- **Panel.** `nolifebar-multiplexer` keeps the last frame from each
+  FIFO. On each change it fills the `{out_name}` slots and prints the whole
+  line. `nolifebar-replacer` replaces names such as `<FG>` with theme colours.
+  The debug hook `debug_pipe_or_print_fps` normally runs `cat`, which just
+  passes the line to dzen2 or lemonbar.
+- **Control.** The launcher writes the result of `MAIN_format_template` to
+  `template.fifo` at startup, and again for each line that dzen2 prints to
+  stdout. You can write to the same pipe while the panel runs.
+
+## What happens to a line
+
+Here is a dzen2 example with three short frames.
+
+| Step | Who does it | Text |
+| --- | --- | --- |
+| Template | `MAIN_format_template` | `^fg(<FG>){out_network} {out_mem} {out_time}` |
+| Module frames | The workers render them and the brokers write them | `↓ 15KB`, `MEM 42%`, `12:30:46` |
+| After the multiplexer | `nolifebar-multiplexer` fills the slots | `^fg(<FG>)↓ 15KB MEM 42% 12:30:46` |
+| After the replacer | `nolifebar-replacer` looks up `<FG>` in `replace.txt` | `^fg(#cad3f5)↓ 15KB MEM 42% 12:30:46` |
+| On screen | dzen2 draws the line in the new colour | `↓ 15KB MEM 42% 12:30:46` |
+
+## Control a running panel
+
+The files live in `/tmp/nolifebar--<config name>/`. Use the file name of
+your config, including the extension. For example, to show just the clock
+and then put memory and network before it, run these Bash commands one at a time.
+
+```bash
+dir=/tmp/nolifebar--cfg-top-bar.rc
+fifo=$dir/template.fifo
+[[ -p $fifo ]] && printf '%s\n' '{out_time}' > "$fifo"
+[[ -p $fifo ]] && printf '%s\n' '{out_mem} {out_network} {out_time}' > "$fifo"
+```
+
+Check `[[ -p $fifo ]]` first. Otherwise you may create a plain file when
+the panel is stopped. A stale FIFO with no reader can still block a write.
+
+Each line replaces the whole template until the next write or restart.
+Use only modules in `CFG_MODULES`. A module keeps running when you hide it.
+
+For a lasting change, edit `MAIN_format_template` in your config. The launcher
+calls it once at startup with an empty `$1`. For each line that dzen2 prints to
+stdout, `process_nolifebar_output` calls `format_nolifebar_template`, which
+runs `MAIN_format_template "$line"` and writes its output to `template.fifo`.
+A click can print such a line: `^ca(1,echo clock)text^ca()`.
+Here is a function that shows just the clock when dzen2 prints `clock`.
+
+```bash
+MAIN_format_template() {
+    case "$1" in
+        clock) printf '%s\n' '{out_time}' ;;
+        *)     printf '%s\n' '{out_network} {out_mem} {out_time}' ;;
+    esac
+}
+```
+
+This does not work with lemonbar: its click commands send their output to the
+log, not to the launcher. There, let the click command write the template to
+`template.fifo`.
+
+To try a colour, edit the `<FG>` entry in `replace.txt` in place. The replacer
+reads the file again and sends the last line to the bar as soon as the file
+changes. If that line uses `<FG>`, you see the new colour right away.
+
+```bash
+file=$dir/replace.txt
+if [[ -f $file ]]; then
+    colours=$(sed 's/^<FG>[[:space:]]*:.*/<FG> : #cad3f5/' "$file") &&
+        printf '%s\n' "$colours" > "$file"
+fi
+```
+
+To keep the change, edit `CFG_REPLACE_TXT` in your config.
+`com_util_build_replace_file` writes `replace.txt` at startup.
+
+Module clicks bypass the template. The bar runs `kill -USR1 PID` or
+`kill -USR2 PID` with the module broker's PID. The broker passes the event
+to the worker, which calls `mod_on_action 1` or `mod_on_action 2`.
+
 # Writing a module
 
 Use Bash and the shared event loop for new modules. A module supplies collection,
