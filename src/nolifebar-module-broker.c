@@ -9,17 +9,20 @@
  *                                |
  *                                +--output FIFO--> multiplexer --> bar
  *                                +--wait-fd------> collector (optional)
+ *   message FIFO ----------------+                 (one message per line)
  *   auxiliary collectors --------+                 (snapshots + wait requests)
  *
  * Bash creates the collectors, worker and their pipes before execing this
  * program. The broker inherits those children and keeps the original module
- * PID, so renderer click bindings using $$ signal the broker. It does not
+ * PID. The panel writes clicks and script lines to the message FIFO. It does not
  * collect metrics or render: the persistent worker invokes mod_on_* hooks and
  * mod_render. There is no collector for timer-only/idle modules.
  *
  * Invariants:
  *   - One callback in flight; worker state changes serially.
  *   - Keep the latest complete source snapshot, not an unbounded input queue.
+ *   - Messages keep their order and never merge. The message FIFO is always
+ *     drained: what does not fit the queue is dropped, no writer waits.
  *   - Only this process writes the module FIFO. Finish any partially written
  *     frame, retaining at most one newer pending replacement.
  *   - Pipes/processes are established at startup; poll waits for I/O, signals
@@ -29,7 +32,7 @@
  * Private wire protocol (lengths count bytes, not characters):
  *   collector -> broker: newline-delimited records, or NUL with --nul-source.
  *   broker -> worker:    eight ASCII length digits, then type + payload.
- *                        R=startup render, D=data, 1/2=action, T=tick, E=EOF.
+ *                        R=startup render, D=data, M=message, T=tick, E=EOF.
  *   worker -> broker:    F<frame>\0 acknowledges a callback; X<frame>\0 also
  *                        invalidates queued data/unstarted output.
  *                        Empty frames leave output unchanged; nonempty frames
@@ -73,6 +76,7 @@ enum {
     RECORD_STORAGE_OVERHEAD = 16,
     IO_READ_CHUNK_BYTES = 4096,
     PROC_CHILDREN_PATH_BYTES = 96,
+    MESSAGE_BUFFER_BYTES = 4096, /* PIPE_BUF: the longest line with its newline */
 
     EVENT_LENGTH_DIGITS = 8,
     EVENT_TYPE_BYTES = 1,
@@ -111,8 +115,7 @@ enum broker_event_type {
     BROKER_EVENT_NONE = 0,
     BROKER_EVENT_RENDER = 'R',
     BROKER_EVENT_DATA = 'D',
-    BROKER_EVENT_ACTION_1 = '1',
-    BROKER_EVENT_ACTION_2 = '2',
+    BROKER_EVENT_MESSAGE = 'M',
     BROKER_EVENT_TICK = 'T',
     BROKER_EVENT_EOF = 'E',
 };
@@ -137,12 +140,6 @@ enum source_control_user_value {
     SOURCE_CONTROL_USER_VALUE_1 = '1',
 };
 
-enum click_index {
-    CLICK_USR1_INDEX,
-    CLICK_USR2_INDEX,
-    CLICK_COUNT,
-};
-
 enum poll_slot {
     POLL_WAKEUP,
     POLL_PRIMARY_SOURCE,
@@ -150,14 +147,20 @@ enum poll_slot {
     POLL_WORKER_EVENT,
     POLL_OUTPUT,
     POLL_COLLECTOR_CONTROL,
+    POLL_MESSAGE,
     POLL_FIXED_SLOTS,
 };
 
 /* Records are counted byte buffers, not C strings. Extra space accommodates
  * the event header/type; discard skips a damaged record up to its delimiter. */
 struct record { char data[MAX_RECORD_BYTES + RECORD_STORAGE_OVERHEAD]; size_t len; int discard; };
-/* Pending clicks are flags, so repeated signals of one kind can coalesce. */
-static volatile sig_atomic_t clicks[CLICK_COUNT], stopping;
+/* Messages waiting for the worker: whole lines, then the one still arriving. */
+static struct {
+    char data[MESSAGE_BUFFER_BYTES];
+    size_t len, lines; /* bytes used, bytes of the whole lines */
+    int skip, reported; /* drop the rest of a line; a dropped line is logged */
+} messages;
+static volatile sig_atomic_t stopping;
 static int wakefd[2];
 /* Each auxiliary has its own parser, latest snapshot and collector deadline. */
 struct auxiliary {
@@ -177,9 +180,7 @@ static int number(const char *text);
  * wakes supervision, while TERM/INT request shutdown. Preserve caller errno. */
 static void wake(int sig) {
     int saved = errno;
-    if (sig == SIGUSR1) clicks[CLICK_USR1_INDEX] = 1;
-    else if (sig == SIGUSR2) clicks[CLICK_USR2_INDEX] = 1;
-    else if (sig != SIGCHLD) stopping = 1;
+    if (sig != SIGCHLD) stopping = 1;
     ssize_t ignored = write(wakefd[1], "!", WAKEUP_BYTE_COUNT);
     (void)ignored;
     errno = saved;
@@ -254,6 +255,36 @@ static int read_records(int fd, struct record *partial, struct record *latest,
     }
     return RECORD_READ_OK;
 }
+/* Append input to the queue. Empty lines are no messages. Bash loses NUL bytes,
+ * the announced length of such a line would never arrive. */
+static void queue_messages(const char *bytes, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+        char c = bytes[i];
+        if (c == '\n') {
+            if (!messages.skip && messages.len > messages.lines) {
+                messages.data[messages.len++] = c;
+                messages.lines = messages.len;
+                messages.reported = 0;
+            }
+            messages.skip = 0;
+        } else if (!messages.skip) {
+            /* Keep room for the newline. */
+            if (c && messages.len < sizeof messages.data - 1) {
+                messages.data[messages.len++] = c;
+                continue;
+            }
+            /* One line until the next good message: the log must not fill up. */
+            if (!messages.reported) {
+                if (!c || !messages.lines)
+                    BROKER_LOG_ERROR("message with NUL or over 4095 bytes dropped\n");
+                else BROKER_LOG_ERROR("message queue is full, new messages are dropped\n");
+                messages.reported = 1;
+            }
+            messages.len = messages.lines;
+            messages.skip = 1;
+        }
+    }
+}
 static int number(const char *text) {
     char *end;
     errno = 0;
@@ -303,7 +334,7 @@ int main(int argc, char **argv) {
     int worker_pid = 0, source_pid = 0;
     int wait_fd = -1, idle = 0, deduplicate = 1;
     int source = -1, delimiter = SOURCE_DELIMITER_NEWLINE, interval = 0;
-    const char *output = NULL;
+    const char *output = NULL, *message_path = NULL;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--nul-source")) delimiter = SOURCE_DELIMITER_NUL;
         else if (i + 1 < argc && !strcmp(argv[i], "--aux-source")) {
@@ -325,6 +356,7 @@ int main(int argc, char **argv) {
         else if (i + 1 < argc && !strcmp(argv[i], "--source-fd")) source = number(argv[++i]);
         else if (i + 1 < argc && !strcmp(argv[i], "--interval-ms")) interval = number(argv[++i]);
         else if (i + 1 < argc && !strcmp(argv[i], "--output")) output = argv[++i];
+        else if (i + 1 < argc && !strcmp(argv[i], "--messages")) message_path = argv[++i];
         else {
             BROKER_LOG_ERROR("invalid argument\n");
             return INVALID_ARGUMENT_EXIT_STATUS;
@@ -360,11 +392,18 @@ int main(int argc, char **argv) {
         }
         atexit(cleanup_children);
     }
+    /* O_RDWR: no EOF when a writer closes. */
+    int message_fd = -1;
+    if (message_path) {
+        message_fd = open(message_path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (message_fd < 0) { perror("module-broker: messages"); return EXIT_FAILURE; }
+    }
     if (pipe(wakefd)) { perror("module-broker: pipe"); return EXIT_FAILURE; }
     nonblock(wakefd[0]); nonblock(wakefd[1]);
     struct sigaction sa = {0};
     sa.sa_handler = wake; sigemptyset(&sa.sa_mask);
-    sigaction(SIGUSR1, &sa, NULL); sigaction(SIGUSR2, &sa, NULL);
+    /* Clicks by signal are gone; an old binding must not kill the module. */
+    signal(SIGUSR1, SIG_IGN); signal(SIGUSR2, SIG_IGN);
     sigaction(SIGCHLD, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
@@ -393,7 +432,7 @@ int main(int argc, char **argv) {
     static struct record input, latest, reply, frame;
     static struct record pending, active, event;
     static struct record delivered, displayed;
-    int have_delivered = 0, have_displayed = 0;
+    int have_delivered = 0, have_displayed = 0, after_message = 0, tick_owed = 0;
     size_t sent = 0, written = 0;
     /* Collector waits are independent of worker ticks and remain serviceable
      * during a slow callback. A zero worker interval disables periodic ticks. */
@@ -464,47 +503,55 @@ int main(int argc, char **argv) {
         } else if (active.len && !written && pending_ready) {
             set_record(&active, pending.data, pending.len); pending_ready = 0;
         }
-        /* Priority: startup, action 1, action 2, data, drained source EOF, tick.
-         * Mask click signals around test-and-clear to avoid losing a new click.
+        /* Priority: startup, message, data, drained source EOF, tick. After a
+         * message, waiting data or an overdue tick go first. A late tick which
+         * already let such data go first is next, so none of the streams holds
+         * back another. After source EOF there is no new message or tick.
          * Priority does not preempt an already running Bash callback. */
         if (!busy && !event.len) {
             char kind = BROKER_EVENT_NONE;
-            sigset_t mask, old;
-            sigemptyset(&mask); sigaddset(&mask, SIGUSR1); sigaddset(&mask, SIGUSR2);
-            sigprocmask(SIG_BLOCK, &mask, &old);
+            const char *newline = memchr(messages.data, '\n', messages.lines);
+            size_t message_len = newline ? (size_t)(newline - messages.data) : 0;
+            /* A repeated record is no event: drop it before the choice, or it
+             * would hold back a message with nothing left to wake the loop. */
+            if (data_ready && deduplicate && have_delivered && delivered.len == latest.len &&
+                !memcmp(delivered.data, latest.data, latest.len)) data_ready = 0;
+            int tick_due = !eof && interval && milliseconds() >= deadline;
+            int tick_turn = tick_due && tick_owed && !after_message;
             if (ready) { kind = BROKER_EVENT_RENDER; ready = 0; }
-            else if (clicks[CLICK_USR1_INDEX]) {
-                kind = BROKER_EVENT_ACTION_1; clicks[CLICK_USR1_INDEX] = 0;
+            else if (newline && !eof && !tick_turn && !(after_message && (data_ready || tick_due)))
+                kind = BROKER_EVENT_MESSAGE;
+            else if (data_ready && !tick_turn) {
+                kind = BROKER_EVENT_DATA; data_ready = 0;
+                set_record(&delivered, latest.data, latest.len); have_delivered = 1;
             }
-            else if (clicks[CLICK_USR2_INDEX]) {
-                kind = BROKER_EVENT_ACTION_2; clicks[CLICK_USR2_INDEX] = 0;
-            }
-            sigprocmask(SIG_SETMASK, &old, NULL);
-            if (kind == BROKER_EVENT_NONE && data_ready) {
-                data_ready = 0;
-                if (!deduplicate || !have_delivered || delivered.len != latest.len ||
-                    memcmp(delivered.data, latest.data, latest.len)) {
-                    kind = BROKER_EVENT_DATA;
-                    set_record(&delivered, latest.data, latest.len); have_delivered = 1;
-                }
-            }
-            if (kind == BROKER_EVENT_NONE && eof && !active.len && !pending_ready) {
+            else if (eof && !active.len && !pending_ready) {
                 kind = BROKER_EVENT_EOF; ending = 1;
             }
-            if (kind == BROKER_EVENT_NONE && interval && milliseconds() >= deadline) {
+            else if (tick_due) {
                 kind = BROKER_EVENT_TICK;
                 /* Skip missed periods instead of generating a catch-up burst. */
                 long long now = milliseconds();
                 deadline += ((now - deadline) / interval + 1) * interval;
             }
+            if (kind != BROKER_EVENT_NONE) after_message = kind == BROKER_EVENT_MESSAGE;
+            if (kind == BROKER_EVENT_MESSAGE) tick_owed = 1;
+            if (kind == BROKER_EVENT_TICK) tick_owed = 0;
             if (kind != BROKER_EVENT_NONE) {
                 size_t payload = EVENT_TYPE_BYTES +
-                                 (kind == BROKER_EVENT_DATA ? latest.len : 0);
+                                 (kind == BROKER_EVENT_DATA ? latest.len :
+                                  kind == BROKER_EVENT_MESSAGE ? message_len : 0);
                 snprintf(event.data, EVENT_HEADER_STRING_BYTES, "%0*zu",
                          EVENT_LENGTH_DIGITS, payload);
                 event.data[EVENT_LENGTH_DIGITS] = kind;
                 if (kind == BROKER_EVENT_DATA)
                     memcpy(event.data + EVENT_PREFIX_BYTES, latest.data, latest.len);
+                if (kind == BROKER_EVENT_MESSAGE) {
+                    memcpy(event.data + EVENT_PREFIX_BYTES, messages.data, message_len);
+                    messages.len -= message_len + 1;
+                    messages.lines -= message_len + 1;
+                    memmove(messages.data, messages.data + message_len + 1, messages.len);
+                }
                 event.len = EVENT_LENGTH_DIGITS + payload; sent = 0; busy = 1;
             }
         }
@@ -536,7 +583,7 @@ int main(int argc, char **argv) {
             notices_sent = 0; wait_deadline = -1;
         }
         /* Fixed slots: signal pipe, primary source, worker replies, worker
-         * events, output FIFO, collector control. Auxiliary read/write pairs
+         * events, output FIFO, collector control, messages. Auxiliary read/write pairs
          * follow. Negative descriptors disable currently unnecessary interests. */
         struct pollfd fds[POLL_FIXED_SLOTS + MAX_AUXILIARY_COLLECTORS * POLL_AUXILIARY_SLOTS] = {
             [POLL_WAKEUP] = {wakefd[0], POLLIN, 0},
@@ -546,12 +593,13 @@ int main(int argc, char **argv) {
             [POLL_OUTPUT] = {active.len ? out : -1, POLLOUT, 0},
             [POLL_COLLECTOR_CONTROL] = {
                 requested_source_control >= 0 || notices_len ? wait_fd : -1, POLLOUT, 0
-            }
+            },
+            [POLL_MESSAGE] = {message_fd, POLLIN, 0}
         };
         /* Sleep until the nearest actionable deadline or I/O readiness. Do not
          * spin on an overdue worker tick while its previous callback is busy. */
         int timeout = -1;
-        if (interval && !busy) {
+        if (interval && !busy && !eof) {
             long long delay = deadline - milliseconds();
             timeout = delay > 0 ? (int)delay : 0;
         }
@@ -579,6 +627,16 @@ int main(int argc, char **argv) {
             char b[IO_READ_CHUNK_BYTES];
             ssize_t ignored = read(wakefd[0], b, sizeof b);
             (void)ignored;
+        }
+        if (fds[POLL_MESSAGE].revents) {
+            char bytes[IO_READ_CHUNK_BYTES];
+            ssize_t n = read(message_fd, bytes, sizeof bytes);
+            if (n > 0) queue_messages(bytes, (size_t)n);
+            else if (!n || (errno != EAGAIN && errno != EINTR)) {
+                /* Such a descriptor stays ready for ever: stop polling it. */
+                BROKER_LOG_ERROR("message input closed\n");
+                close(message_fd); message_fd = -1;
+            }
         }
         if (fds[POLL_PRIMARY_SOURCE].revents &&
             read_records(source, &input, &latest, delimiter, &data_ready, &eof))

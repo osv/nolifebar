@@ -1,6 +1,158 @@
 #!/usr/bin/env bash
 source "${BASH_SOURCE[0]%/*}/testlib.bash"
 
+start_message_broker() { start_broker --messages "$TMP_DIR/in_test" "$@"; }
+
+# CPU time of the broker in clock ticks, 100 per second.
+cpu_ticks() {
+    local stat; local -a fields
+    stat=$(<"/proc/$pid/stat"); read -r -a fields <<< "${stat##*) }"
+    ticks=$((fields[11] + fields[12]))
+}
+assert_idle() {
+    cpu_ticks; local before=$ticks
+    pause 250
+    cpu_ticks; ((ticks - before < 10)) || fail "broker spins: $((ticks - before)) ticks in 250 ms"
+}
+
+test_messages_keep_order_and_never_merge() {
+    start_message_broker
+    send msg $'1\n1\ncompact now\n$(exit 7)\n1\n'
+    local text
+    for text in 1 1 'compact now' '$(exit 7)' 1; do respond; expect_event "M$text"; done
+    respond; expect_quiet "$proc.out"
+}
+test_message_framing_drops_bad_lines_and_recovers() {
+    start_message_broker; respond
+    send msg par; expect_quiet "$proc.out"
+    send msg $'t\n\n\n'; expect_event Mpart; respond; expect_quiet "$proc.out"
+    local longest long huge
+    repeat x 4095 longest; repeat y 4096 long; repeat z 10000 huge
+    message "$longest"; expect_event "M$longest"; respond
+    send_nul msg bad; send msg $'tail\n'"$long"$'\n'"$huge"$'\nok\n'; expect_event Mok
+    respond; expect_quiet "$proc.out"
+    drain "$proc.err"; assert_has "$reply" 'bytes dropped'
+}
+# A full buffer without a newline during a callback.
+test_long_line_during_a_busy_callback_does_not_spin() {
+    start_message_broker
+    local longest; repeat x 4096 longest
+    send msg "$longest"; pause 50
+    send msg $'\n'; assert_idle
+    message ok; respond; expect_event Mok
+}
+# The yield to data after a message must not strand the next message when
+# the data turns out to be a repeated record.
+test_message_after_a_message_and_repeated_data() {
+    start_message_broker; respond
+    source_send $'A\n'; expect_event DA; respond
+    message first; expect_event Mfirst
+    message second; source_send $'A\n'; pause 30
+    respond; expect_event Msecond
+}
+test_messages_from_several_senders_arrive_whole() {
+    start_message_broker; respond
+    local i part; repeat x 400 part
+    for i in 0 1 2 3 4 5 6 7; do
+        ( printf '%s\n' "$i:$part" > "$TMP_DIR/in_test" ) &
+    done
+    wait "${!}"
+    local -a seen=()
+    for i in 0 1 2 3 4 5 6 7; do
+        rpc "event $proc.out 3000"; [[ $reply == "M"[0-7]":$part" ]] || fail "mixed: ${reply:0:40}"
+        seen[${reply:1:1}]=1; respond
+    done
+    assert_eq "${#seen[@]}" 8
+}
+# More than the pipe holds while the worker is stuck: the writer must not wait.
+test_full_queue_drops_new_messages_and_keeps_the_order() {
+    start_message_broker
+    local i part; repeat x 997 part
+    for ((i=10; i<110; i++)); do send msg "$i:$part"$'\n'; done
+    pause 100
+    for i in 10 11 12 13; do respond; expect_event "M$i:$part"; done
+    respond; expect_quiet "$proc.out"
+    drain "$proc.err"; assert_eq "$reply" $'[ERROR] module-broker: message queue is full, new messages are dropped\n'
+    message after; expect_event Mafter
+}
+test_data_advances_under_a_stream_of_messages() {
+    start_message_broker
+    send msg $'a\nb\nc\n'; source_send $'x\n'; pause 30
+    local event
+    for event in Ma Dx Mb Mc; do respond; expect_event "$event"; done
+}
+test_tick_advances_under_a_stream_of_messages() {
+    start_idle_broker --messages "$TMP_DIR/in_test" --interval-ms 40
+    send msg $'a\nb\nc\n'; pause 80
+    respond; expect_event Ma
+    pause 80; respond; expect_event T
+    pause 80; respond; expect_event Mb
+}
+# Messages and data both ready all the time: the tick still has its turn.
+test_tick_advances_under_messages_and_data_together() {
+    start_message_broker --interval-ms 40; respond
+    local i seen=''
+    for ((i=0; i<9; i++)); do
+        message "$i"; source_send "$i"$'\n'; pause 50
+        rpc "event $proc.out 3000"; seen+=${reply:0:1}; respond
+    done
+    assert_has "$seen" T; assert_has "$seen" M; assert_has "$seen" D
+}
+# No new message or tick after the end of the source, whatever the replies draw.
+test_eof_stops_the_module_under_messages_and_ticks() {
+    start_message_broker --interval-ms 20
+    send msg $'a\nb\nc\n'; respond; expect_event Ma
+    close_channel "$proc.source"; pause 50
+    respond $'last\n'; expect_event E
+    respond; expect_exit 0
+    drain output; assert_eq "$reply" $'last\n'
+}
+test_repeated_bad_messages_are_reported_once() {
+    start_message_broker; respond
+    local i long; repeat y 5000 long
+    for i in 1 2 3; do send_nul msg bad; send msg $'\n'"$long"$'\n'; done
+    message ok; expect_event Mok; respond
+    send_nul msg bad; send msg $'\n'; message end; expect_event Mend
+    drain "$proc.err"
+    local -a lines; mapfile -t lines <<< "${reply%$'\n'}"
+    assert_eq "${#lines[@]}" 2
+}
+test_old_click_signals_are_ignored() {
+    start_message_broker; respond
+    signal USR1; signal USR2; expect_quiet "$proc.out"; alive
+    message 1; expect_event M1
+    drain "$proc.err"; assert_eq "$reply" ''
+}
+test_messages_do_not_accumulate_descriptors() {
+    start_cached_module
+    message 1; expect_frame "initial:1:$pid"$'\n'
+    tree_fds; local before=$tree i
+    for ((i=0; i<200; i++)); do
+        message "$i"; expect_line output "initial:$((i%2)):$pid"$'\n'
+    done
+    tree_fds; assert_eq "$tree" "$before"
+}
+test_message_text_reaches_the_hook_as_data() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+text=none
+mod_on_action() { text=$1; }
+mod_render() { printf '<%s>\n' "$text"; }
+com_event_run 0 idle
+SCRIPT
+    expect_frame $'<none>\n'
+    message '  Київ *  $(touch "$TMP_DIR/bad")  '
+    expect_frame $'<  Київ *  $(touch "$TMP_DIR/bad")  >\n'
+    assert_absent "$TMP_DIR/bad"
+}
+# A descriptor which only reports EOF is closed, not polled for ever.
+test_unusable_message_descriptor_is_dropped() {
+    : > "$TMP_DIR/plain"
+    start_broker --messages "$TMP_DIR/plain"; assert_idle
+    respond; source_send $'A\n'; expect_event DA
+    drain "$proc.err"; assert_has "$reply" 'message input closed'
+}
+
 # Shared interactive fixture: source records update the cache; clicks flip view.
 start_cached_module() {
     start_shell <<'SCRIPT'
@@ -17,22 +169,22 @@ SCRIPT
 }
 
 test_partial_input_and_pending_click_before_ack() {
-    start_broker
-    source_send part; signal USR1; pause 20
-    respond; expect_event 1
+    start_message_broker
+    source_send part; message 1; pause 20
+    respond; expect_event M1
     respond $'cached\n'; expect_frame $'cached\n'
     source_send $'ial\n'; expect_event Dpartial
 }
 test_latest_snapshot_and_click_priority_under_load() {
-    start_broker
+    start_message_broker
     local records='' i
     for ((i=0;i<1000;i++)); do records+="$i"$'\n'; done
-    source_send "$records"; signal USR2; pause 30
-    respond; expect_event 2
+    source_send "$records"; message 2; pause 30
+    respond; expect_event M2
     respond; expect_event D999
 }
 test_slow_fifo_keeps_partial_frame_and_replaces_pending_frame() {
-    pipe_size output 4096; start_broker
+    pipe_size output 4096; start_message_broker
     local first last data value
     repeat A 60000 first; first+=$'\n'
     respond "$first"; pause 30
@@ -40,7 +192,7 @@ test_slow_fifo_keeps_partial_frame_and_replaces_pending_frame() {
         source_send "$value"$'\n'; expect_event "D$value"
         repeat "$value" 10000 data; respond "$data"$'\n'
     done
-    signal USR1; expect_event 1; respond
+    message 1; expect_event M1; respond
     expect_frame "$first"; expect_frame "$data"$'\n'
     assert_eq "$frames" "$first$data"$'\n'
 }
@@ -57,10 +209,10 @@ test_snapshot_source_accepts_newlines_inside_record() {
     expect_event $'Da\tb\tc\nd\te\tf\n'
 }
 test_timer_wakes_without_polling_or_input() {
-    start_idle_broker --interval-ms 80; respond
+    start_idle_broker --messages "$TMP_DIR/in_test" --interval-ms 80; respond
     clock_ms; local started=$clock
     expect_event T; clock_ms; ((clock-started > 40))
-    respond; signal USR1; expect_event 1
+    respond; message 1; expect_event M1
 }
 test_eof_delivers_complete_sample_and_drops_partial_tail() {
     start_broker
@@ -86,18 +238,18 @@ test_idle_partial_source_clicks_and_stable_processes() {
     assert_eq "${#before[@]}" 2
     input part
     local view
-    for view in 1 0 1; do signal USR1; expect_frame "initial:$view:$pid"$'\n'; done
+    for view in 1 0 1; do message 1; expect_frame "initial:$view:$pid"$'\n'; done
     input $'ial\n'; expect_frame "partial:1:$pid"$'\n'
     children; assert_eq "${child_pids[*]}" "${before[*]}"
     stop; assert_children_gone "${before[@]}"
 }
-test_rapid_clicks_after_updates_do_not_depend_on_bash_traps() {
+test_rapid_clicks_after_updates() {
     start_cached_module
     local i
     for ((i=0;i<500;i++)); do
         input "$i"$'\n'
         expect_line output "$i:$((i%2)):$pid"$'\n'
-        signal USR1
+        message 1
         expect_line output "$i:$((1-i%2)):$pid"$'\n'
     done
 }
@@ -133,7 +285,7 @@ com_event_run
 SCRIPT
     expect_frame $'initial\n'
     input $'Київ 🐈\n'; expect_frame $'Київ 🐈\n'
-    signal USR1; alive
+    message 1; alive
 }
 test_click_during_render_does_not_change_inflight_state() {
     start_shell <<'SCRIPT'
@@ -145,7 +297,7 @@ mod_on_action() { view=$((1-view)); }
 mod_render() {
     printf '%s:' "$view"
     printf '%05000d' 0
-    if ((view == 0)); then kill -USR1 "$$"; fi
+    if ((view == 0)); then printf '1\n' > "$TMP_DIR/in_test"; fi
     printf ':%s\n' "$view"
 }
 com_event_run
@@ -183,12 +335,12 @@ _com_module_draw_fn=mod_draw_dzen2
 mod_loop
 SCRIPT
     await fifo_opened_by_broker
-    pause 600; alive; signal USR1
+    pause 600; alive; message fmt
     open_fifo output "$FIFO_FILE"
     local today; printf -v today '%(%Y-%m-%d)T' -1
     read_line output
     if [[ $line != *"$today"* ]]; then read_line output; fi
-    assert_has "$line" "$today"; assert_has "$line" "kill -SIGUSR1 $pid"; alive
+    assert_has "$line" "$today"; assert_has "$line" '^ca(1, echo @test fmt)'; alive
 }
 test_time_toggle_without_waiting_for_timer() {
     start_module time <<'SCRIPT'
@@ -198,7 +350,7 @@ mod_loop
 SCRIPT
     read_line output; clock_ms; local started=$clock today
     printf -v today '%(%Y-%m-%d)T' -1
-    signal USR1; read_line output 400; assert_has "$line" "$today"
+    message fmt; read_line output 400; assert_has "$line" "$today"
     clock_ms; ((clock-started < 400))
 }
 test_cava_frame_and_legacy_renderers_pause_resume() {
@@ -231,10 +383,10 @@ mod_loop
 SCRIPT
         expect_frame "$expected"$'\n'
         source_pid=$(tail -n 1 "$TMP_DIR/cava-pids")
-        signal USR2; await process_gone "$source_pid"
+        message pause; await process_gone "$source_pid"
         count=$(wc -l < "$TMP_DIR/starts"); pause 50
         assert_eq "$(wc -l < "$TMP_DIR/starts")" "$count"
-        signal USR2; await file_line_count "$TMP_DIR/starts" "$((count+1))"
+        message pause; await file_line_count "$TMP_DIR/starts" "$((count+1))"
         expect_frame "$resumed"$'\n'
         stop
         drain output
@@ -262,8 +414,8 @@ mod_render() { printf 'ready\n'; }
 com_event_run
 SCRIPT
     expect_frame $'ready\n'
-    signal USR1; expect_file_eq "$TMP_DIR/controls" $'1\n'
-    signal USR1; expect_file_eq "$TMP_DIR/controls" $'1\n0\n'; alive
+    message 1; expect_file_eq "$TMP_DIR/controls" $'1\n'
+    message 1; expect_file_eq "$TMP_DIR/controls" $'1\n0\n'; alive
 }
 test_source_control_rejects_modes_without_control_channel() {
     local mode
@@ -275,7 +427,7 @@ mod_on_action() { com_event_send_source_control 1; }
 mod_render() { printf 'ready\n'; }
 com_event_run $mode
 SCRIPT
-        expect_frame $'ready\n'; signal USR1
+        expect_frame $'ready\n'; message 1
         rpc "wait $proc 3000"; [[ $reply != 0 ]]
         drain "$proc.err"; assert_has "$reply" 'invalid source control command or mode'
     done
@@ -303,7 +455,7 @@ mod_loop
 SCRIPT
     expect_frame $'cpu:10:0\n'
     [[ $(<"$TMP_DIR/sampler-pid") != "$pid" ]]
-    signal USR1; expect_frame $'cpu:10:1\n'
+    message view; expect_frame $'cpu:10:1\n'
 }
 test_network_history_is_complete_when_rendering_skips_samples() {
     stub awk <<< 'exit 0'
@@ -331,7 +483,7 @@ _com_module_draw_fn=render
 mod_loop
 SCRIPT
     expect_frame $'history:10 10 10 10 10:10\n'
-    signal USR1; alive
+    message view; alive
 }
 test_nvidia_selects_gpu_before_broker_coalesces_records() {
     stub nvidia-smi <<'SCRIPT'
@@ -346,7 +498,7 @@ render() { printf 'gpu:%s:%s\n' "${g_nvidia_metric_values[power.draw]:-none}" "$
 _com_module_draw_fn=render
 mod_loop
 SCRIPT
-    expect_frame $'gpu:24:1\n'; signal USR1; expect_frame $'gpu:24:0\n'
+    expect_frame $'gpu:24:1\n'; message view; expect_frame $'gpu:24:0\n'
 }
 # Start the CAVA collector alone; the test writes commands to its control channel
 # and signals it as the broker does.
@@ -487,11 +639,11 @@ SCRIPT
     drain "$proc.err"; assert_has "$reply" 'collector ended; module stopped (no restart)'
 }
 test_duplicate_data_and_replaced_pending_snapshot() {
-    start_broker; respond
+    start_message_broker; respond
     source_send $'A\n'; expect_event DA
     source_send $'B\nA\n'; pause 30
     respond $'A\n'; expect_quiet "$proc.out" 50
-    signal USR1; expect_event 1; respond $'A\n'
+    message 1; expect_event M1; respond $'A\n'
     expect_frame $'A\n'; pause 30
     drain output; assert_eq "$frames$reply" $'A\n'
 }
@@ -510,10 +662,10 @@ test_repeated_partial_frame_cancels_obsolete_pending() {
     assert_eq "$frames$reply" "$first"
 }
 test_dynamic_timer_can_be_disabled_in_idle_mode() {
-    start_idle_broker --idle
+    start_idle_broker --messages "$TMP_DIR/in_test" --idle
     send_nul "$proc.in" T30; respond; expect_event T
     send_nul "$proc.in" T0; respond; expect_quiet "$proc.out" 100
-    signal USR2; expect_event 2
+    message 2; expect_event M2
 }
 test_snapshot_bytes_sorting_bounds_and_atomic_rejection() {
     start_shell <<'SCRIPT'

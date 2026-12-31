@@ -3,7 +3,7 @@
 # alerts in Ukraine. The popup needs curl and ImageMagick (convert).
 #
 # Data: none, renderers get no arguments.
-# Clicks: USR1 opens the popup.
+# Clicks: "popup" opens the popup.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -16,7 +16,7 @@ mod_init_vars() {
 }
 
 mod_draw_dzen2() {
-    printf "^ca(1, kill -SIGUSR1 $$)$c_text^ca()\n"
+    printf "^ca(1, echo $MOD_CLICK popup)$c_text^ca()\n"
 }
 
 ua_alerts_show_popup() {
@@ -105,7 +105,7 @@ ua_alerts_fetch_and_display_xpm_image() {
     echo "^i($xpm_image)"
 }
 
-mod_on_action() { [[ $1 != 1 ]] || { ua_alerts_show_popup </dev/null >&2 & }; }
+mod_on_action() { [[ $1 != popup ]] || { ua_alerts_show_popup </dev/null >&2 & }; }
 
 mod_draw_default() { printf '%s\n' "$c_text"; }
 mod_loop() { com_event_run 0 idle; }

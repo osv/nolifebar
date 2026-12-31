@@ -16,7 +16,7 @@
 #   $1  dzen2 bar of all CPUs (empty with other backends)
 #   $2  dzen2 bars of each CPU (empty with other backends)
 #   $3 to $7  total_perc, nice_perc, user_perc, system_perc, virt_perc
-# Clicks: USR1 switches bars and numbers, USR2 opens the process list.
+# Clicks: "view" switches bars and numbers, "popup" opens the process list.
 
 set -e
 
@@ -86,7 +86,7 @@ mod_draw_dzen2() {
             "$cores_stats_dzen"
     fi
     # 1 - left click toggle show total cpu only
-    printf "^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)%s^ca()^ca()\n" "$txt"
+    printf "^ca(1, echo $MOD_CLICK view)^ca(3, echo $MOD_CLICK popup)%s^ca()^ca()\n" "$txt"
 }
 
 mod_init_lemonbar_vars() {
@@ -97,13 +97,13 @@ mod_draw_lemonbar() {
     local value=${3:-} alert=OFF
     if [[ -z $value ]]; then printf '\n'; return; fi
     ((value < c_cpu_threshold)) || alert=ON
-    printf '%s' "%{A3:kill -USR2 $$:}%{F<WIDGET_INACTIVE>}cpu "
+    printf '%s' "%{A3:$MOD_CLICK popup:}%{F<WIDGET_INACTIVE>}cpu "
     com_lemonbar_metric "$value" "$alert" 2 %
     printf '%s\n' '%{A}'
 }
 
 cpu_bars_toggle_cpu_view() {
-  com_log_info "Signal received: g_cpu_bars_show_total_only=${g_cpu_bars_show_total_only}"
+  com_log_info "View switched: g_cpu_bars_show_total_only=${g_cpu_bars_show_total_only}"
   g_cpu_bars_show_total_only=$((g_cpu_bars_show_total_only ? 0 : 1))
 }
 
@@ -285,7 +285,10 @@ mod_on_data() {
     cpu_bars_build_draw_args
 }
 mod_on_action() {
-    if [[ $1 == 1 ]]; then cpu_bars_toggle_cpu_view; else cpu_bars_show_popup </dev/null >&2 & fi
+    case $1 in
+        view) cpu_bars_toggle_cpu_view ;;
+        popup) cpu_bars_show_popup </dev/null >&2 & ;;
+    esac
 }
 mod_render() { cpu_bars_redraw; }
 mod_loop() { com_event_run 0 snapshot; }

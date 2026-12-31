@@ -15,7 +15,7 @@
 # g_nvidia_metric_formatted   the same keys, text made with c_gpu_metrics_fmt
 # g_nvidia_metric_alerts      ON or OFF for the keys of c_gpu_metrics_alert_treshold
 # g_nvidia_dzen2_show_short_metric  1 short view, 0 long view
-# Clicks: USR1 switches the short and the long view, USR2 opens nvidia-smi in a
+# Clicks: "view" switches the short and the long view, "popup" opens nvidia-smi in a
 # popup.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
@@ -125,7 +125,7 @@ mod_draw_dzen2() {
     local widget
     nvidia_draw_flags widget
 
-    local out="^p(-104)${mem_bar}^p(2)^r(10x1)^r(1x20)^p(4)^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)${widget}^ca()^ca()"
+    local out="^p(-104)${mem_bar}^p(2)^r(10x1)^r(1x20)^p(4)^ca(1, echo $MOD_CLICK view)^ca(3, echo $MOD_CLICK popup)${widget}^ca()^ca()"
     printf "%s\n" "$out"
 }
 
@@ -133,7 +133,7 @@ mod_draw_lemonbar() {
     local gpu=${g_nvidia_metric_values[utilization.gpu]} temp=${g_nvidia_metric_values[temperature.gpu]}
     local gpu_alert=${g_nvidia_metric_alerts[utilization.gpu]}
     if [[ -z $gpu$temp ]]; then printf '\n'; return; fi
-    printf '   %s' "%{A3:kill -USR2 $$:}%{F<WIDGET_INACTIVE>}gpu "
+    printf '   %s' "%{A3:$MOD_CLICK popup:}%{F<WIDGET_INACTIVE>}gpu "
     com_lemonbar_metric "$gpu" "$gpu_alert" 2 %
     printf ' '
     com_lemonbar_metric "$temp" "${g_nvidia_metric_alerts[temperature.gpu]}" 2 ° "$gpu_alert"
@@ -142,7 +142,7 @@ mod_draw_lemonbar() {
 
 nvidia_toggle_short_metric() {
     g_nvidia_dzen2_show_short_metric=$((g_nvidia_dzen2_show_short_metric ? 0 : 1))
-    com_log_info "Signal received: g_nvidia_dzen2_show_short_metric=$g_nvidia_dzen2_show_short_metric"
+    com_log_info "View switched: g_nvidia_dzen2_show_short_metric=$g_nvidia_dzen2_show_short_metric"
 }
 
 mod_collect() {
@@ -203,7 +203,10 @@ mod_on_data() {
         com_util_update_threshold g_nvidia_metric_alerts g_nvidia_metric_values c_gpu_metrics_alert_treshold
 }
 mod_on_action() {
-    if [[ $1 == 1 ]]; then nvidia_toggle_short_metric; else nvidia_show_popup </dev/null >&2 & fi
+    case $1 in
+        view) nvidia_toggle_short_metric ;;
+        popup) nvidia_show_popup </dev/null >&2 & ;;
+    esac
 }
 mod_loop() { com_event_run; }
 

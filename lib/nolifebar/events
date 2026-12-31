@@ -5,7 +5,7 @@
 
 # Protocol values mirror the enums in nolifebar-module-broker.c.
 # Bash has no enum type, so expose the values as readonly constants.
-# The broker sends length-prefixed R/D/1/2/T/E events; the worker replies with
+# The broker sends length-prefixed R/D/M/T/E events; the worker replies with
 # F or X plus a NUL-terminated frame. In a worker callback, com_event_set_timer
 # 500 sends T500\0; com_event_send_source_control 1 sends S1\0 for a controlled
 # line collector (CAVA pauses on 1, resumes on 0). Set
@@ -15,8 +15,7 @@ if ! declare -p BROKER_EVENT_RENDER &>/dev/null; then
     readonly BROKER_EVENT_NONE=0
     readonly BROKER_EVENT_RENDER=R
     readonly BROKER_EVENT_DATA=D
-    readonly BROKER_EVENT_ACTION_1=1
-    readonly BROKER_EVENT_ACTION_2=2
+    readonly BROKER_EVENT_MESSAGE=M
     readonly BROKER_EVENT_TICK=T
     readonly BROKER_EVENT_EOF=E
     readonly WORKER_REPLY_FRAME=F
@@ -97,7 +96,7 @@ _com_event_dispatch() {
         case ${_ed_event:0:1} in
             "$BROKER_EVENT_RENDER") : ;;
             "$BROKER_EVENT_DATA") mod_on_data "${_ed_event:1}" || return $? ;;
-            "$BROKER_EVENT_ACTION_1"|"$BROKER_EVENT_ACTION_2") mod_on_action "${_ed_event:0:1}" || return $? ;;
+            "$BROKER_EVENT_MESSAGE") mod_on_action "${_ed_event:1}" || return $? ;;
             "$BROKER_EVENT_TICK") mod_on_tick || return $? ;;
             "$BROKER_EVENT_EOF")
                 # The broker exits as soon as it gets the reply, so log first.
@@ -126,7 +125,7 @@ _com_event_dispatch() {
 #   snapshot  mod_collect prints com_snapshot_emit records and waits with
 #             com_event_collect_wait
 #   timer     no collector, INTERVAL_MS above 0 is required
-#   idle      no collector, only clicks
+#   idle      no collector, only messages
 # INTERVAL_MS above 0 calls mod_on_tick with this period.
 com_event_run() {
     com_util_check_dependencies nolifebar-module-broker
@@ -140,6 +139,9 @@ com_event_run() {
         return 2
     fi
     trap _com_event_collector_cleanup EXIT
+    # The launcher makes in_<module> beside out_<module>, for clicks and scripts.
+    local _er_in=${FIFO_FILE%/*}/in_${FIFO_FILE##*/out_}
+    [[ ${FIFO_FILE##*/} != out_* || ! -p $_er_in ]] || _er_options+=(--messages "$_er_in")
     local -a _er_aux_fds=()
     if declare -F mod_collectors_init >/dev/null; then mod_collectors_init || return $?; fi
     [[ ${c_deduplicate_data:-1} != 0 ]] || _er_options+=(--no-deduplicate-data)
@@ -183,8 +185,7 @@ com_event_run() {
             fi
         fi
     fi
-    # $$ deliberately stays the original shell PID in this subshell. The
-    # original shell execs the broker below, so existing click bindings target C.
+    # The original shell execs the broker below, so the module keeps its PID.
     coproc _com_event_worker {
         trap - USR1 USR2
         trap 'exit 0' TERM INT
@@ -201,8 +202,7 @@ com_event_run() {
     }
     _er_worker_pid=$_com_event_worker_PID
     [[ -n $_er_source_pid ]] || _er_options+=(--idle)
-    # Once exec succeeds, C supervises both persistent children. Bash no longer
-    # forwards signals or blocks between noticing an action and entering read.
+    # Once exec succeeds, C supervises both persistent children.
     trap - USR1 USR2 TERM INT
     exec nolifebar-module-broker "${_er_options[@]}" --worker-pid "$_er_worker_pid" \
         <&"${_com_event_worker[0]}" >&"${_com_event_worker[1]}"

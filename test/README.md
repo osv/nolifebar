@@ -27,7 +27,7 @@ the helper's final cleanup.
 test_partial_record_survives_click() {
     start_cached_module  # Suite-specific fixture; initial frame already checked.
     input part
-    signal USR1
+    message view
     expect_frame "initial:1:$pid"$'\n'
     input $'ial\n'
     expect_frame "partial:1:$pid"$'\n'
@@ -49,7 +49,8 @@ Use an unquoted heredoc only when intentionally substituting test parameters.
 | `run_module name <<'SCRIPT'` | Run to successful exit; capture `$output` and `$diagnostics` |
 | `input "$data"` / `source_send "$data"` | Write to module stdin / raw broker source |
 | `send channel "$data"` / `send_nul channel "$data"` | Send exact bytes / append a NUL delimiter |
-| `signal USR1 [pid]` | Signal the current process or an explicit child |
+| `message text` | Send a click or script message to the fixture module (`in_test`) |
+| `signal TERM [pid]` | Signal the current process or an explicit child |
 | `expect_frame "$frame"` | Read until the exact newline-terminated frame; append to `$frames` |
 | `expect_line channel "$line" [ms]` | Check the next complete line, preserving newlines |
 | `expect_event "$event"` / `respond "$frame"` | Read broker length-prefixed events / send NUL-delimited replies |

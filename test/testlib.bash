@@ -74,6 +74,8 @@ signal() {
     case $1 in USR1) signum=10;; USR2) signum=12;; TERM) signum=15;; KILL) signum=9;; *) signum=$1;; esac
     rpc "signal $target $signum"
 }
+# A click or a script message for the module of the fixture, one line of in_test.
+message() { send msg "$1"$'\n'; }
 expect_exit() { rpc "wait ${2:-$proc} ${3:-3000}"; assert_eq "$reply" "$1"; }
 stop() { signal TERM; rpc "wait $proc 3000"; }
 
@@ -155,15 +157,16 @@ fixture() {
     TMP_DIR=$(mktemp -d /tmp/nolifebar-test.XXXXXXXX)
     helper_pid='' helper_read='' helper_write='' next_process=0 frames=''
     trap fixture_cleanup EXIT
-    export TMP_DIR MODULE_CORE_DIR=$CORE RESOURCE_FILE=$TMP_DIR/config FIFO_FILE=$TMP_DIR/output CFG_BACKEND=plain
+    export TMP_DIR MODULE_CORE_DIR=$CORE RESOURCE_FILE=$TMP_DIR/config FIFO_FILE=$TMP_DIR/out_test CFG_BACKEND=plain
     export PATH=$TMP_DIR/bin:${BROKER%/*}:$TEST_ROOT/bin:$PATH
-    mkdir "$TMP_DIR/bin"; : > "$RESOURCE_FILE"; mkfifo "$FIFO_FILE"
+    mkdir "$TMP_DIR/bin"; : > "$RESOURCE_FILE"; mkfifo "$FIFO_FILE" "$TMP_DIR/in_test"
     coproc IO { exec "$TEST_HELPER"; }
     helper_pid=$IO_PID
     exec {helper_read}<&"${IO[0]}" {helper_write}>&"${IO[1]}"
     # Closing the original coproc descriptors prevents inherited extra writers.
     exec {IO[0]}<&- {IO[1]}>&-
     open_fifo output "$FIFO_FILE"
+    open_fifo msg "$TMP_DIR/in_test"
 }
 fixture_cleanup() {
     local status=$? helper_status=0

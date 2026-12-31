@@ -7,7 +7,7 @@
 #   g_pulse_sink    sink name
 # Arguments of a renderer:
 #   $1 volume, $2 muted, $3 sink name
-# Clicks: USR1 (right click) sets c_toggle_volume_min, the next one restores the
+# Clicks: "vol" (right click) sets c_toggle_volume_min, the next one restores the
 # volume. The renderers also call pactl to mute and change the volume.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
@@ -44,7 +44,7 @@ mod_draw_dzen2() {
     local ref_var="^ca(4, pactl set-sink-volume '$sink' +5%)\
 ^ca(5, pactl set-sink-volume '$sink' -5%)\
 ^ca(1, pactl set-sink-mute '$sink' toggle)\
-^ca(3, kill -SIGUSR1 $$)\
+^ca(3, echo $MOD_CLICK vol)\
 $res\
 ^ca()^ca()^ca()^ca()"
     printf '%s\n' "$ref_var"
@@ -63,7 +63,7 @@ mod_draw_lemonbar() {
         "%{A1:pactl set-sink-mute '$sink' toggle:}" \
         "%{A4:pactl set-sink-volume '$sink' +5%:}" \
         "%{A5:pactl set-sink-volume '$sink' -5%:}" \
-        "%{A3:kill -USR1 $$:}%{F<WIDGET_INACTIVE>}vol $value%{A}%{A}%{A}%{A}"
+        "%{A3:$MOD_CLICK vol:}%{F<WIDGET_INACTIVE>}vol $value%{A}%{A}%{A}%{A}"
 }
 
 g_pulse_toggle_volume=''  # volume to restore on the next right click
@@ -85,7 +85,7 @@ pulse_toggle_volume_level() {
     g_pulse_volume=$target
 }
 
-mod_on_action() { [[ $1 != 1 ]] || pulse_toggle_volume_level >&2; }
+mod_on_action() { [[ $1 != vol ]] || pulse_toggle_volume_level >&2; }
 mod_collect() { exec nolifebar-pa-status "$c_sink_name"; }
 mod_on_data() {
     local -a fields

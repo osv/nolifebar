@@ -80,10 +80,16 @@ while :; do
     [[ -n $reply ]] || break
     (( ${EPOCHREALTIME/./} < deadline )) || { fail 'output did not settle'; exit 1; }
 done
+# A checkout from before the message FIFO takes clicks by signal.
+if grep -q -- --messages "$root/lib/nolifebar/events"; then
+    click() { message 1; }
+else
+    click() { signal USR1 "$local_pid"; }
+fi
 latencies=()
 for ((i=1;i<=10;i++)); do
     rpc clock-us; tick=$reply
-    signal USR1 "$local_pid"
+    click
     read_line output; [[ $line == *":$i"$'\n' ]]
     rpc clock-us; latencies+=("$((reply-tick))")
 done

@@ -11,7 +11,7 @@
 #
 # ```bash
 # mod_on_action() {
-#     [[ $1 != 2 ]] || { example_show_popup </dev/null >&2 & }
+#     [[ $1 != popup ]] || { example_show_popup </dev/null >&2 & }
 # }
 #
 # example_show_popup() {
@@ -41,13 +41,16 @@
 # clickable areas. It does not create buttons or change the window click binding.
 # CPU uses both options; NVIDIA only needs `-on_left_click refresh`.
 #
+# The popup reads the output of its own dzen2. To reach the panel from a
+# handler, use com_msg_send, see "nolifebar-help com_msg_send".
+#
 # There are two distinct dzen2 mechanisms:
 #
 # - Window bindings use `-e`: `button1=exit` closes, while
 #   `button1=print:REFRESH` writes `REFRESH` directly to stdout using dzen2's builtin
 #   action, without launching a shell. `button3=exit` closes on right click.
 # - A renderer can emit `^ca(1, echo RESET)[Reset]^ca()`. dzen2 runs the area's
-#   command through a shell; `echo` inherits dzen2's stdout. A matching area takes
+#   command through `/bin/sh`; `echo` inherits dzen2's stdout. A matching area takes
 #   precedence over the window binding for that button, so one click does not
 #   invoke both. This also means a right-button area can override right-click close.
 #
@@ -183,16 +186,17 @@ com_dzen2_popup() (
         _pop_events='onstart=uncollapse;button1=print:REFRESH;button3=exit'
     fi
     _pop_args+=(-e "$_pop_events")
+    # sh runs the ^ca commands, for the reason at the bar in nolifebar-start.
     if [[ $_pop_left_click == close && -z $_pop_on_action ]]; then
         _com_dzen2_popup_frame | nolifebar-replacer "$CFG_REPLACER_FILE" |
-            "${CFG_DZEN2_POPUP_CMD[@]}" "${_pop_args[@]}"
+            SHELL=/bin/sh "${CFG_DZEN2_POPUP_CMD[@]}" "${_pop_args[@]}"
         return
     fi
     trap '_com_dzen2_popup_cleanup' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM HUP
     coproc _pop_child {
-        exec "${CFG_DZEN2_POPUP_CMD[@]}" "${_pop_args[@]}"
+        SHELL=/bin/sh exec "${CFG_DZEN2_POPUP_CMD[@]}" "${_pop_args[@]}"
     }
     # Save the PID before Bash unsets the coprocess variables on child exit.
     # Own duplicated FDs; release the originals and close our copies on EXIT.

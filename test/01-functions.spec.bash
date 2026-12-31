@@ -420,6 +420,53 @@ test_cava_frame_text() {
     assert_eq "$result" '.#'
 }
 
+test_msg_send_writes_one_line_to_the_panel() {
+    source "$MODULE_CORE_DIR/functions"
+    local longest status=0
+    com_msg_send mem 1 || status=$?
+    assert_eq "$status" 1; assert_absent "$TMP_DIR/in_panel"
+    mkfifo "$TMP_DIR/in_panel"
+    com_msg_send mem 1 # no reader: it must return at once
+    open_fifo panel "$TMP_DIR/in_panel"
+    com_msg_send mem popup; expect_line panel $'@mem popup\n'
+    com_msg_send panel ' two  words '; expect_line panel $'@panel  two  words \n'
+    repeat x 4090 longest # with "@mem " 4095 bytes
+    com_msg_send mem "$longest"; expect_line panel "@mem $longest"$'\n'
+    local -a bad=('mem' "mem ${longest}x" "mem ${longest:1}ї" 'a/b 1' 'a.b 1')
+    local args
+    for args in "${bad[@]}"; do
+        status=0; com_msg_send ${args} || status=$?
+        assert_eq "$status" 2
+    done
+    for args in '' $'two\nlines'; do
+        status=0; com_msg_send mem "$args" || status=$?
+        assert_eq "$status" 2
+    done
+    status=0; com_msg_send '' 1 || status=$?; assert_eq "$status" 2
+    expect_quiet panel
+}
+
+test_msg_send_starts_no_process() {
+    command -v strace >/dev/null && strace -o /dev/null true 2>/dev/null || skip
+    mkfifo "$TMP_DIR/in_panel"
+    cat > "$TMP_DIR/send.bash" <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+: > "$TMP_DIR/begin"
+com_msg_send mem 1 && com_msg_send panel compact || exit 1
+: > "$TMP_DIR/end"
+SCRIPT
+    strace -f -e trace=process,pipe,pipe2,openat -o "$TMP_DIR/trace" "$TEST_BASH" "$TMP_DIR/send.bash"
+    local line inside=0 found=''
+    while IFS= read -r line; do
+        case $line in
+            *'/begin"'*) inside=1 ;;
+            *'/end"'*) inside=2 ;;
+            *clone*|*fork*|*execve*|*pipe*'('*) ((inside != 1)) || found+=$line ;;
+        esac
+    done < "$TMP_DIR/trace"
+    assert_eq "$inside" 2; assert_eq "$found" ''
+}
+
 test_lifecycle_and_renderer_precedence() (
     MOD_NAME=MOD_TEST
     CFG_BACKEND=plain

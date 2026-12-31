@@ -16,17 +16,22 @@ declare -p CFG_LEMONBAR_FONTS &>/dev/null ||
 
 # com_lemonbar_start [OPTION...]
 # Start lemonbar with the theme and run its click commands, the status bar command.
-# Options are added to the lemonbar command line.
+# A command which starts with "@" is printed for the panel instead, see
+# com_msg_send. Options are added to the lemonbar command line.
 com_lemonbar_start() {
     local colors cmd font
     local -a fonts=()
     for font in "${CFG_LEMONBAR_FONTS[@]}"; do fonts+=(-f "$font"); done
     colors=$(printf '%s\n' '<BG> <FG>' | nolifebar-replacer "$CFG_REPLACER_FILE") || return
-    # Stay in the launcher's bar process group. Clicks must neither consume
-    # further commands nor feed their output back to MAIN_format_template.
+    # Stay in the launcher's bar process group. Commands must neither consume
+    # further commands nor write to the panel.
     stdbuf -i0 lemonbar -a 64 -g "x$CFG_HEIGHT" -B "${colors% *}" -F "${colors#* }" "${fonts[@]}" "$@" |
         while IFS= read -r cmd; do
-            bash -c "$cmd" </dev/null >&2 &
+            if [[ $cmd == '@'* ]]; then
+                printf '%s\n' "$cmd"
+            else
+                bash -c "$cmd" </dev/null >&2 &
+            fi
         done
 }
 

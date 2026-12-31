@@ -22,7 +22,7 @@
 #   mem_used_swap         swap total - free
 #   zfs_arc_size          size of the ARC, 0 without ZFS
 #   zfs_arc_c_min         lowest size of the ARC, 0 without ZFS
-# Clicks: USR2 opens a popup with details.
+# Clicks: "popup" opens a popup with details.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -87,7 +87,7 @@ mod_draw_dzen2() {
     printf -v fmt "Swap %3s%%" "$swap_percentage"
     out+="$fmt"
     out+="^fg(<WIDGET_BORDER>)^r(1x7-12+4)^r(10x1-0+4)^p(2;-3)${swap_bar}"
-    printf "^ca(3, kill -SIGUSR2 $$)%s^ca()^p()^ib()^fn(<FN_MAIN>)\n" "$out"
+    printf "^ca(3, echo $MOD_CLICK popup)%s^ca()^p()^ib()^fn(<FN_MAIN>)\n" "$out"
 }
 
 mod_init_lemonbar_vars() {
@@ -101,7 +101,7 @@ mod_draw_lemonbar() {
     local -i percent
     if [[ -z $used ]]; then printf '\n'; return; fi
     ((used < c_mem_threshold)) || alert=ON
-    printf '%s' "%{A3:kill -USR2 $$:}%{F<WIDGET_INACTIVE>}mem "
+    printf '%s' "%{A3:$MOD_CLICK popup:}%{F<WIDGET_INACTIVE>}mem "
     com_lemonbar_metric "$used" "$alert" 2 %
     if ((swap > 0 && total > 0)); then
         percent='100 * swap / total'
@@ -210,7 +210,7 @@ mem_popup_render() {
 EOS
 }
 
-mod_on_action() { [[ $1 != 2 ]] || { mem_show_popup </dev/null >&2 & }; }
+mod_on_action() { [[ $1 != popup ]] || { mem_show_popup </dev/null >&2 & }; }
 
 mod_collect() {
     local key value line lines

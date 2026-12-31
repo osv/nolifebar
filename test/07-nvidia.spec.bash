@@ -47,7 +47,7 @@ SCRIPT
     start_shell <<'SCRIPT'
 exec bash "$MODULE_CORE_DIR/mod_nvidia"
 SCRIPT
-    local click_prefix="^ca(1, kill -SIGUSR1 $pid)^ca(3, kill -SIGUSR2 $pid)" frame first second source_pid worker
+    local click_prefix='^ca(1, echo @test view)^ca(3, echo @test popup)' frame first second source_pid worker
     receive # Initial placeholder, before any hardware data.
     await test -s "$TMP_DIR/nvidia-source-pid"
     source_pid=$(<"$TMP_DIR/nvidia-source-pid")
@@ -64,15 +64,15 @@ SCRIPT
     assert_lacks "$frame" '24.15'; assert_lacks "$frame" 'Fre '
     assert_has "$frame" '^ro(60x11)^p(-57;0)^ba(57,_LEFT)Pwr  24W'
     assert_has "$frame" '^r(60x10-0+10)^fg(<WIDGET_FLAG_BG>)^p(-57;0)^ba(57,_LEFT)GPU  71%'
-    signal USR1; receive
+    message view; receive
     metrics 'Fre 6000M' 'Use 2192M' 'Fan  11%' 't    69°C' 'Pwr  24W' 'GPU  71%' 'M  900MHz' 'P 1500MHz' 'Dec   2%' 'Enc   0%' 'NVIDIA Тест\GPU' 'Ttl 8192M'
-    signal USR1; receive; assert_eq "$frame" "$first"
+    message view; receive; assert_eq "$frame" "$first"
     sample '3, NVIDIA Другий, 0, 31.99, 16384, 1024, 15360, 10, 80, 0, 3, 900, 1500'
     metrics 'Pwr  31W' 'GPU  10%' 'Dec   0%' 'Enc   3%'
     assert_lacks "$frame" 'Pwr  24W'
     assert_has "$frame" '^r(60x11)^fg(<WIDGET_FLAG_BG>)^p(-57;0)^ba(57,_LEFT)Pwr  31W'
     assert_has "$frame" '^ro(60x10-0+10)^p(-57;0)^ba(57,_LEFT)GPU  10%'
-    signal USR1; receive
+    message view; receive
     metrics 'Fre 1024M' 'Use 15360M' 'Fan   0%' 't    80°C' 'Pwr  31W' 'GPU  10%' 'M 1500MHz' 'P  900MHz' 'Dec   0%' 'Enc   3%' 'NVIDIA Другий' 'Ttl 16384M'
     children; assert_eq "${child_pids[*]}" "${before[*]}"
     close_channel "$proc.in"; expect_exit 1
@@ -90,7 +90,7 @@ test_nvidia_shipped_config_renders_without_memory_values() {
 exec bash "$MODULE_CORE_DIR/mod_nvidia"
 SCRIPT
     local filled='^fg(<BAR1>)^r(' line
-    read_line output; assert_has "$line" "^ca(1, kill -SIGUSR1 $pid)"; assert_lacks "$line" "$filled"
+    read_line output; assert_has "$line" '^ca(1, echo @test view)'; assert_lacks "$line" "$filled"
     input $'0, GPU, 11, 24.15, [N/A], [N/A], [N/A], 71, 69, 2, 0, 1500, 900\n'
     read_line output; assert_has "$line" 'Pwr  24W'; assert_lacks "$line" "$filled"
     input $'0, GPU, 11, 25.15, 8192, 4096, 4096, 71, 69, 2, 0, 1500, 900\n'

@@ -260,6 +260,17 @@ test_shipped_definitions_are_plain() {
         "$CORE"/{module,functions,events,popup,*.functions} $(for m in $(modules); do echo "$CORE/mod_$m"; done)
 }
 
+test_click_descriptions_name_messages() {
+    local file name out
+    for file in "$CORE"/mod_*; do
+        name=${file##*/mod_}
+        [[ $name != *.* ]] || continue
+        out=$("$HELP" "$name")
+        assert_lacks "$out" USR1
+        assert_lacks "$(sed -n '/^Clicks:/,/^$/p' <<< "$out")" USR
+    done
+}
+
 test_function_and_hooks_help() {
     local out
     out=$("$HELP" com_snapshot_emit)

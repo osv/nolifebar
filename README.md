@@ -31,7 +31,7 @@ With values over their limits:
 | Needed for | Programs |
 | --- | --- |
 | Build and `make test` | C compiler, make, autotools, pkg-config, `awk`, `setsid`; X11, Xft, XCB (EWMH, ICCCM) and PulseAudio libraries |
-| Panel | `setsid`, dzen2 or lemonbar; popups always use dzen2 |
+| Panel | Bash 5.1 or newer, `setsid`, dzen2 or lemonbar; popups always use dzen2 |
 | Modules | see the table in [Lemonbar panel](#lemonbar-panel); a module that misses a program stops |
 | Screenshot tests | Nix only |
 | Benchmarks and CAVA test data | Xvfb, `strace`, Python 3; included in `nix develop` |
@@ -77,7 +77,7 @@ and the log names it in `Missing executables`.
 
 | Needed for | Programs |
 | --- | --- |
-| Launcher and panel | `bash`, `setsid`, `stdbuf`, lemonbar with Xft |
+| Launcher and panel | `bash` 5.1 or newer, `setsid`, `stdbuf`, lemonbar with Xft |
 | Workspace and keyboard clicks | `xdotool`, `xkb-switch` |
 | Volume | `pactl` |
 | Audio spectra | `cava`; `pactl` for the input spectrum |
@@ -152,7 +152,7 @@ flowchart TB
   clk -.->|"out_time<br/>#quot;12:30:46#quot;"| r1
   r1 --> r2
   r2 --> bar["dzen2<br/>#quot;↓ 15KB MEM 42% 12:30:46#quot;"]
-  bar -->|"stdout line for<br/>MAIN_format_template"| r1
+  bar -->|"click, for example #quot;@mem popup#quot;<br/>stdout to in_panel"| r1
   classDef bash fill:#dbeafe,stroke:#2563eb,color:#111827
   classDef prog fill:#dcfce7,stroke:#16a34a,color:#111827
   classDef disk fill:#fef3c7,stroke:#d97706,color:#111827
@@ -183,15 +183,17 @@ the bar. `mem` is shown in full, `network` and `time` only by their frames.
   - The worker sends a frame back to the broker. Usually `mod_render` calls
     `com_module_draw`, which calls the renderer for the bar, `mod_draw_<backend>`.
 - **Transport.** Only the broker writes to the module's named pipe (FIFO),
-  for example `out_mem`. Each module has its own broker and FIFO.
+  for example `out_mem`. Each module has its own broker and FIFO, and a second
+  FIFO, `in_mem`, which the broker reads for clicks and script messages.
 - **Panel.** `nolifebar-multiplexer` keeps the last frame from each
   FIFO. On each change it fills the `{out_name}` slots and prints the whole
   line. `nolifebar-replacer` replaces names such as `<FG>` with theme colours.
-  The debug hook `debug_pipe_or_print_fps` normally runs `cat`, which just
-  passes the line to dzen2 or lemonbar.
-- **Control.** The launcher writes the result of `MAIN_format_template` to
-  `template.fifo` at startup, and again for each line that dzen2 prints to
-  stdout. You can write to the same pipe while the panel runs.
+  With `DEBUG=true` or `DEBUG_FPS=true` the line also passes
+  `debug_pipe_or_print_fps`, which shows it or counts frames.
+- **Control.** The launcher reads `in_panel`, which takes the output of the
+  bar and of scripts. It passes `@<module> TEXT` to the module and writes the
+  result of `MAIN_format_template` to `template.fifo`, at startup and for each
+  `@panel TEXT`.
 
 ## What happens to a line
 
@@ -211,6 +213,8 @@ The files live in `/tmp/nolifebar--<config name>/`. Use the file name of
 your config, including the extension. For example, to show just the clock
 and then put memory and network before it, run these Bash commands one at a time.
 
+The template can also be written directly.
+
 ```bash
 dir=/tmp/nolifebar--cfg-top-bar.rc
 fifo=$dir/template.fifo
@@ -224,12 +228,24 @@ the panel is stopped. A stale FIFO with no reader can still block a write.
 Each line replaces the whole template until the next write or restart.
 Use only modules in `CFG_MODULES`. A module keeps running when you hide it.
 
-For a lasting change, edit `MAIN_format_template` in your config. The launcher
-calls it once at startup with an empty `$1`. For each line that dzen2 prints to
-stdout, `process_nolifebar_output` calls `format_nolifebar_template`, which
-runs `MAIN_format_template "$line"` and writes its output to `template.fifo`.
-A click can print such a line: `^ca(1,echo clock)text^ca()`.
-Here is a function that shows just the clock when dzen2 prints `clock`.
+## Messages to the panel
+
+The launcher reads lines from one named pipe, `in_panel`, in the same
+directory. The bar's stdout goes there too, so a click command only has to
+print a line.
+
+| Line | Effect |
+| --- | --- |
+| `@<module> TEXT` | `mod_on_action TEXT` of the module, then it draws again |
+| `@panel TEXT` | `MAIN_format_template TEXT`, its output becomes the template |
+
+Any other line is written to the log and ignored. Nothing from `in_panel` is
+ever run as a command. A module name has letters, digits, `_` and `-`; `panel`
+is reserved. A line for a module can be up to 4095 bytes.
+
+`MAIN_format_template` is called once at startup with an empty `$1`, then for
+each `@panel TEXT` line. For a lasting change of the panel, edit it in your
+config. This function shows just the clock after `@panel clock`:
 
 ```bash
 MAIN_format_template() {
@@ -240,9 +256,55 @@ MAIN_format_template() {
 }
 ```
 
-This does not work with lemonbar: its click commands send their output to the
-log, not to the launcher. There, let the click command write the template to
-`template.fifo`.
+**A button on the bar.** dzen2 runs `^ca` commands with `$SHELL -c`; the panel
+and the popups give it `/bin/sh`, so that a click does not read `~/.zshenv`.
+With dzen2 the command prints the line, as in
+`^ca(1, echo @panel clock)clock^ca()`. With lemonbar the command is the line
+itself, `%{A1:@panel clock:}clock%{A}`: `com_lemonbar_start` prints a command
+which starts with `@` to the panel without starting a process. It runs other
+commands with `bash -c` and sends their output to the log. Put lemonbar click
+areas into a module frame, the multiplexer consumes braces in the template.
+
+**A button in a popup.** A popup reads the output of its own dzen2, so send
+the message with `com_msg_send NAME TEXT` from the handler. It works in
+popups, modules and configs:
+
+```bash
+example_show_popup() {
+    com_dzen2_popup -title Panel -width 320 -rows 1 \
+        -render example_popup_render -on_action example_popup_action
+}
+example_popup_render() {
+    printf '^ca(1, echo CLOCK)[Show only the clock]^ca()\n'
+}
+example_popup_action() {
+    case $1 in
+        CLOCK) com_msg_send panel clock ;;
+        *) return 1 ;;
+    esac
+}
+```
+
+**A hotkey of the window manager** or another script writes to the pipe
+itself. For xmonad:
+
+```haskell
+((modm, xK_c), spawn "f=/tmp/nolifebar--cfg-top-bar.rc/in_panel; [ -p $f ] && echo '@panel clock' 1<>$f")
+```
+
+The key shows the clock only with a template which handles `clock`, as the
+`MAIN_format_template` above. Open the pipe with `1<>`: the open does not wait
+for a reader. Check `-p`
+first, otherwise you create a plain file while the panel is stopped.
+
+A busy module does not hold back a sender: it keeps up to 4 KB of messages and
+drops new ones with an error in the log. A message for a stopped module is lost.
+The messages which arrive keep the order of one sender and are never merged.
+
+The limit: a write waits if the panel or a module broker is stopped, for example
+by `SIGSTOP`, or the bar no longer reads, and 64 KiB are already queued. Do not
+call `com_msg_send` from `MAIN_format_template`: it runs in the reader of
+these messages.
 
 To try a colour, edit the `<FG>` entry in `replace.txt` in place. The replacer
 reads the file again and sends the last line to the bar as soon as the file
@@ -259,9 +321,9 @@ fi
 To keep the change, edit `CFG_REPLACE_TXT` in your config.
 `com_util_build_replace_file` writes `replace.txt` at startup.
 
-Module clicks bypass the template. The bar runs `kill -USR1 PID` or
-`kill -USR2 PID` with the module broker's PID. The broker passes the event
-to the worker, which calls `mod_on_action 1` or `mod_on_action 2`.
+Module clicks use the same pipe. A click in the memory module prints
+`@mem popup`, the launcher writes `popup` to the module's `in_mem` pipe, its
+broker passes it to the worker, and the worker calls `mod_on_action popup`.
 
 # Writing a module
 
@@ -452,7 +514,7 @@ mod_draw_default() { printf "${g_clock_format}\n" -1; }
 
 mod_on_action() {
     case "$1" in
-        1)
+        fmt)
             if [[ $g_clock_format == '%(%H:%M)T' ]]; then
                 g_clock_format='%(%H:%M:%S)T'
             else
@@ -467,19 +529,31 @@ Replace the configured dzen2 renderer above with this clickable version:
 
 ```bash
 MOD_CLOCK_draw_dzen2() {
-    printf '^ca(1, kill -USR1 %s)' "$$"
+    printf '^ca(1, echo %s fmt)' "$MOD_CLICK"
     printf "$g_clock_format" -1
     printf '^ca()\n'
 }
 ```
 
-`USR1` becomes action `1`; `USR2` becomes action `2`. The runtime calls
-`mod_on_action` and then renders from the current state. You do not need a
-signal trap, a redraw flag, a background renderer or a direct FIFO write.
-Use `$$` in bindings: the C broker keeps the original module PID, including for
-renderers defined in the config. `BASHPID` inside a callback is the worker PID.
-Repeated pending signals of the same kind can coalesce; they are not a reliable
-counter of every physical click.
+`MOD_CLICK` is `@` and the name under which the module runs, here `@clock`.
+Use it in bindings, also in renderers defined in the config. For lemonbar the
+binding is `%{A1:$MOD_CLICK fmt:}`.
+
+The text names the action, not the button: `com_msg_send clock fmt` does the
+same as this click. The shipped modules take these texts:
+
+| Text | Action | Modules |
+| --- | --- | --- |
+| `popup` | Open the popup | CPU, memory, network, GPU, battery, clock, UA alerts |
+| `view` | Switch the view | CPU, network, GPU, disk |
+| `fmt` | Switch the time format | clock |
+| `vol` | Set or restore the volume | volume |
+| `pause` | Pause or resume the spectrum | CAVA |
+
+Name your own texts the same way, short and after the action.
+The runtime calls `mod_on_action TEXT` and then renders from the current state.
+Ignore texts which the module does not know, and treat the text as data. You do
+not need a redraw flag, a background renderer or a direct FIFO write.
 
 ## A complete streaming module
 

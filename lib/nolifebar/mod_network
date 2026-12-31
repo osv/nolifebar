@@ -21,7 +21,7 @@
 # g_network_rx_history_60      values of rx measured in the last minute
 # g_network_tx_history_60      the same for tx
 # g_network_show_short_metric  1 short view, 0 long view
-# Clicks: USR1 switches the short and the long view, USR2 opens a popup.
+# Clicks: "view" switches the short and the long view, "popup" opens a popup.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -158,7 +158,7 @@ mod_draw_default() {
 mod_draw_lemonbar() {
     local rx=${g_network_metric_values[rx]} tx=${g_network_metric_values[tx]} ping=${g_network_metric_values[ping]}
     if [[ -z $rx$tx$ping ]]; then printf '\n'; return; fi
-    printf '%s' "%{A3:kill -USR2 $$:}"
+    printf '%s' "%{A3:$MOD_CLICK popup:}"
     com_lemonbar_metric "$rx" "${g_network_metric_alerts[rx]}" 3 '%{F<WIDGET_INACTIVE>}↓'
     # Short values already have a leading space from the field padding.
     ((${#tx} < 3)) || printf ' '
@@ -196,7 +196,7 @@ EOS
 
 network_toggle_short_metric() {
     g_network_show_short_metric=$((g_network_show_short_metric ? 0 : 1))
-    com_log_info "Signal received: g_network_show_short_metric=$g_network_show_short_metric"
+    com_log_info "View switched: g_network_show_short_metric=$g_network_show_short_metric"
 }
 
 # Set the interface and signal level (dBm without the sign) of the given or the
@@ -398,7 +398,10 @@ mod_on_data() {
     done
 }
 mod_on_action() {
-    if [[ $1 == 1 ]]; then network_toggle_short_metric; else network_show_popup </dev/null >&2 & fi
+    case $1 in
+        view) network_toggle_short_metric ;;
+        popup) network_show_popup </dev/null >&2 & ;;
+    esac
 }
 mod_loop() {
     g_network_show_short_metric=$c_dzen2_show_short_metric

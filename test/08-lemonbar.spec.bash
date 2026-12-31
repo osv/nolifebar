@@ -33,7 +33,8 @@ test_replacements_cannot_create_clicks() {
 # Select renderers through the real module lifecycle, without collectors or X.
 render_module() (
     local module=$1 scenario=$2 data=$TEST_ROOT/test/visual/data
-    local MOD_NAME=MOD_${module^^} sample_line='' file i sink
+    local FIFO_FILE=$TMP_DIR/out_$module # click commands carry the module name
+    local MOD_CLICK=@$module MOD_NAME=MOD_${module^^} sample_line='' file i sink
     source <(module_definitions "$module")
     mod_init_draw() { :; } # No host device probes or chart setup.
     mod_loop() {
@@ -230,23 +231,22 @@ test_normal_frame_and_clicks() {
     assert_has "$frame" '%{A1:xmonadctl default-layout:}%{A4:xmonadctl next-layout:}%{A5:xmonadctl prev-layout:}floats'
     assert_has "$frame" '👾 Заголовок окна: Window title, 01…%{r}'
     local label
-    for label in cpu mem gpu; do
-        assert_has "$frame" "%{A3:kill -USR2 $$:}%{F#6e738d}$label"
+    for label in cpu:cpu_bars mem:mem gpu:nvidia; do
+        assert_has "$frame" "%{A3:@${label#*:} popup:}%{F#6e738d}${label%:*}"
     done
-    assert_has "$frame" "%{A3:kill -USR2 $$:}%{F#cad3f5} 12%{F#6e738d}↓%{F#cad3f5} 12%{F#6e738d}↑ %{F#cad3f5} 48ms"
+    assert_has "$frame" "%{A3:@network popup:}%{F#cad3f5} 12%{F#6e738d}↓%{F#cad3f5} 12%{F#6e738d}↑ %{F#cad3f5} 48ms"
     assert_has "$frame" 'cpu %{F#cad3f5} 9%'
     assert_has "$frame" 'mem %{F#cad3f5}23%'
     assert_lacks "$frame" swap
     assert_has "$frame" 'gpu %{F#cad3f5}42% 55°'
     assert_has "$frame" 'ssd %{F#cad3f5} 11   0'
-    assert_has "$frame" "%{A1:pactl set-sink-mute 'test-sink' toggle:}%{A4:pactl set-sink-volume 'test-sink' +5%:}%{A5:pactl set-sink-volume 'test-sink' -5%:}%{A3:kill -USR1 $$:}"
+    assert_has "$frame" "%{A1:pactl set-sink-mute 'test-sink' toggle:}%{A4:pactl set-sink-volume 'test-sink' +5%:}%{A5:pactl set-sink-volume 'test-sink' -5%:}%{A3:@pulse vol:}"
     assert_has "$frame" 'vol %{F#cad3f5}55%'
-    local pause="%{A1:kill -USR2 $$:}"
-    assert_has "$frame" "%{F#c6a0f6}${pause}██▇▄▆▅▂▂▂▂▂▃%{A}  %{F#eed49f}${pause}▁▁▂▃▃▁%{A}%{F#cad3f5}"
-    assert_has "$frame" "%{A1:kill -USR1 $$:}%{F#6e738d}bat %{F#cad3f5}100%"
+    assert_has "$frame" "%{F#c6a0f6}%{A1:@cava_out pause:}██▇▄▆▅▂▂▂▂▂▃%{A}  %{F#eed49f}%{A1:@cava_in pause:}▁▁▂▃▃▁%{A}%{F#cad3f5}"
+    assert_has "$frame" "%{A1:@battery popup:}%{F#6e738d}bat %{F#cad3f5}100%"
     assert_has "$frame" '%{A1:xkb-switch -n:}Eng%{A}'
     assert_lacks "$frame" CAPS
-    assert_has "$frame" "%{A1:kill -USR1 $$:}%{A3:kill -USR2 $$:}12:34%{A}%{A}"
+    assert_has "$frame" "%{A1:@time fmt:}%{A3:@time popup:}12:34%{A}%{A}"
 }
 
 test_alert_frame_and_literal_title() {
@@ -271,8 +271,9 @@ test_alert_frame_and_literal_title() {
 }
 
 test_cava_has_one_click_and_uninterrupted_glyphs() {
-    local module output bars pause="%{A1:kill -USR2 $$:}"
+    local module output bars pause
     for module in cava_out cava_in; do
+        pause="%{A1:@$module pause:}"
         output=$(render_module "$module" normal 2>"$TMP_DIR/log")
         bars=${output#"$pause"}
         bars=${bars%'%{A}'}
@@ -365,6 +366,30 @@ SCRIPT
     com_lemonbar_start -d </dev/null    # the window with key hints
     file_text "$TMP_DIR/args"
     assert_has "$text" $'\n-d\n'
+}
+
+# "@" commands are printed for the panel by the shell itself.
+test_module_clicks_start_no_process() {
+    command -v strace >/dev/null && strace -o /dev/null true 2>/dev/null || skip
+    stub stdbuf <<'SCRIPT'
+shift
+exec "$@"
+SCRIPT
+    stub lemonbar <<'SCRIPT'
+for ((i=0; i<$CLICKS; i++)); do printf '@mem %s\n' "$i"; done
+SCRIPT
+    { printf '%s\n' "source \"$CORE/functions\"" 'com_backend_load' 'com_lemonbar_start'; } > "$TMP_DIR/bar.bash"
+    local count line processes=() output
+    for count in 1 20; do
+        output=$(CLICKS=$count strace -f -e trace=process -o "$TMP_DIR/trace" "$TEST_BASH" "$TMP_DIR/bar.bash")
+        assert_has "$output" "@mem $((count-1))"
+        local n=0
+        while IFS= read -r line; do
+            case $line in *'clone'*'('*|*'fork('*|*'execve('*) n=$((n+1)) ;; esac
+        done < "$TMP_DIR/trace"
+        processes+=("$n")
+    done
+    assert_eq "${processes[1]}" "${processes[0]}"
 }
 
 test_bar_launch_and_independent_clicks() {

@@ -20,9 +20,16 @@ export PATH="$SCRIPT_DIR:$PATH"
 RESOURCE_FILE=$(realpath "$1")
 export RESOURCE_FILE
 TMP_DIR=/tmp/nolifebar--$(basename "$RESOURCE_FILE")
-mkdir -p "$TMP_DIR"
+# The name is predictable: take only a directory of this user, not a link.
+mkdir -m 700 "$TMP_DIR" 2>/dev/null || true
+if [[ -L $TMP_DIR || ! -d $TMP_DIR || ! -O $TMP_DIR ]]; then
+    echo "$TMP_DIR is not a directory of this user, remove it" >&2
+    exit 1
+fi
+chmod 700 "$TMP_DIR"
 export TMP_DIR
 template_fifo="$TMP_DIR/template.fifo"
+panel_fifo="$TMP_DIR/in_panel"
 pid_file="$TMP_DIR/launcher.pid"
 
 # The PID may be reused by an unrelated process, so check the command line too.
@@ -48,7 +55,7 @@ if is_running_launcher "$old_pid"; then
     echo "nolifebar-start is already running with this config (PID $old_pid, $TMP_DIR)" >&2
     exit 1
 fi
-rm -f "$TMP_DIR"/out_* "$template_fifo"
+rm -f "$TMP_DIR"/{out,in}_* "$template_fifo"
 printf '%s\n' "$$" > "$pid_file"
 
 # Get the directory of the resource file
@@ -119,6 +126,19 @@ log_error() {
   printf "\033[31m%s\033[0m\n" "$line" >&2
 }
 
+# A signal between the start of a process and the record of its PID would leave
+# the process behind: defer_signals only notes it until allow_signals.
+defer_signals() {
+    stop_status=''
+    trap 'stop_status=130' INT
+    trap 'stop_status=143' TERM
+}
+allow_signals() {
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    [[ -z $stop_status ]] || exit "$stop_status"
+}
+
 # Function to run a command and prepend its output with the program name
 run_with_output_prefix() {
     local color_code="$1"
@@ -126,14 +146,18 @@ run_with_output_prefix() {
     local program_name="$1"
     shift
     local prefix="${program_name}"
-    local module_pid="" status
+    # module_pid stays unset until it is recorded: a signal may stop the module
+    # before that, then $! names it, unless it is still the one of the parent.
+    local module_pid parent_job=${!-} status
 
     stop_module() {
-        if [[ -n "$module_pid" ]]; then
+        [[ -n ${module_pid+set} || ${!-} == "$parent_job" ]] || module_pid=$!
+        if [[ -n "${module_pid-}" ]]; then
             # The module owns a session, including its collectors and popups.
             kill -TERM -- "-$module_pid" 2>/dev/null || true
             sleep 0.1
-            kill -KILL -- "-$module_pid" 2>/dev/null || true
+            # By its PID too: setsid may not have made the group yet.
+            kill -KILL -- "-$module_pid" "$module_pid" 2>/dev/null || true
             wait "$module_pid" 2>/dev/null || true
             module_pid=""
         fi
@@ -189,13 +213,18 @@ cleanup_on_exit() {
     fi
 
     # Remove temporary files and FIFOs
-    rm -f "$TMP_DIR"/out_*
+    rm -f "$TMP_DIR"/{out,in}_*
     rm -f "$template_fifo" "$pid_file"
 }
 
 load_module() {
     local module="$1"
     local module_file="mod_${module}"
+
+    if [[ $module == panel || -z $module || $module == *[!A-Za-z0-9_-]* ]]; then
+        log_error "Invalid module name '$module': use letters, digits, _ and -, not panel"
+        exit 1
+    fi
 
     # Determine the module path
     if [ -f "$RESOURCE_DIR/$module_file" ]; then
@@ -211,13 +240,15 @@ load_module() {
     get_color "$module" module_color
 
     local FIFO_FILE="${TMP_DIR}/out_${module}"
-    mkfifo "$FIFO_FILE"
+    mkfifo -m 600 "$FIFO_FILE" "$TMP_DIR/in_$module"
     fifo_files+=("$FIFO_FILE")
     export FIFO_FILE
     MOD_NAME="mod_$module"
     export MOD_NAME="${MOD_NAME^^}" # ^^ - upper case
+    defer_signals
     run_with_output_prefix "$module_color" "mod_$module" "$module_path" "" &
     PIDS+=($!)
+    allow_signals
 }
 
 load_modules() {
@@ -227,7 +258,25 @@ load_modules() {
     done
 }
 
-# Function to process input and print FPS if env var DEBUG_FPS=true
+log_info "SCRIPT_DIR:      $SCRIPT_DIR"
+log_info "MODULE_CORE_DIR: $MODULE_CORE_DIR"
+
+com_util_check_dependencies setsid
+
+# TERM and INT only exit, the EXIT trap cleans up: after a signal trap which
+# returns, the script would go on.
+trap cleanup_on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+load_modules "${CFG_MODULES[@]}"
+
+# The panel is defined after the modules are started: bash reads a script command
+# by command, so the module supervisors, forked above, do not carry these
+# functions in their memory.
+
+# Show the input on stderr if DEBUG=true, or print FPS if DEBUG_FPS=true. It is a
+# stage of the panel only with one of them.
 debug_pipe_or_print_fps() {
   local count=0
 
@@ -247,11 +296,6 @@ debug_pipe_or_print_fps() {
 
   if [ "$DEBUG" = true ]; then
       tee >(cat | highlight_backend_commands >&2)
-      return
-  fi
-
-  if [ "$DEBUG_FPS" != true ]; then
-      cat
       return
   fi
 
@@ -283,48 +327,110 @@ debug_pipe_or_print_fps() {
 
 format_nolifebar_template() {
     local latest_output="$1"
-    MAIN_format_template "$latest_output" > "$template_fifo"
-
+    # Commands of the template must not get the panel input of the reader.
+    MAIN_format_template "$latest_output" > "$template_fifo" < /dev/null
 }
 
+# One line of in_panel: "@panel TEXT" for the template, "@<module> TEXT" for a
+# module. Other lines, such as output of the bar, are only logged. A line is
+# never run as a command.
+route_panel_line() {
+    local line=$1 name text
+    name=${line%% *} name=${name#@} text=${line#* }
+    if ! is_short_line "$line"; then
+        log_error 'Panel input line over 4095 bytes dropped'
+    elif [[ $line != '@'[!\ ]*' '?* || $name == *[!A-Za-z0-9_-]* ]]; then
+        log_info "Panel input ignored: $line"
+    elif [[ $name == panel ]]; then
+        format_nolifebar_template "$text" || log_error 'MAIN_format_template failed'
+    elif [[ ! -p $TMP_DIR/in_$name ]]; then
+        log_error "Panel input for unknown module: $name"
+    else
+        # <> never waits, also without a reader: a stopped module loses it.
+        printf '%s\n' "$text" 1<>"$TMP_DIR/in_$name" || log_error "Cannot write to module $name"
+    fi
+}
+
+is_short_line() {
+    local LC_ALL=C
+    ((${#1} <= 4095))
+}
+
+# The only reader of in_panel, beside the bar pipeline. Its stdin is in_panel, which the bar and
+# com_msg_send write. It also writes the first template.
 process_nolifebar_output() {
+    local line
+    format_nolifebar_template '' || log_error 'MAIN_format_template failed'
     while IFS= read -r line; do
-        format_nolifebar_template "$line"
+        route_panel_line "$line"
     done
 }
 
 run_and_wait_for_nolifebar() {
-    mkfifo "$template_fifo"
+    mkfifo -m 600 "$template_fifo" "$panel_fifo"
 
     com_util_build_replace_file
 
     # Give the complete bar pipeline a process group for bounded cleanup.
+    defer_signals
     set -m
     (
       set +m
-      nolifebar-multiplexer "$template_fifo" "${fifo_files[@]}" \
-        | nolifebar-replacer "$CFG_REPLACER_FILE" \
-        | debug_pipe_or_print_fps \
-        | "${CFG_STATUS_BAR_CMD[@]}" \
-        | process_nolifebar_output
+      # Open for reading and writing: no wait for a writer and no EOF after it.
+      process_nolifebar_output <> "$panel_fifo" &
+      reader_pid=$!
+      # No pipeline: it would be waited for as a whole. Each stage is a process
+      # substitution of this shell, which can wait for it and take its status.
+      exec {mux}< <(exec nolifebar-multiplexer "$template_fifo" "${fifo_files[@]}")
+      mux_pid=$!
+      exec {replaced}< <(exec nolifebar-replacer "$CFG_REPLACER_FILE" <&"$mux" {mux}<&-)
+      replacer_pid=$!
+      stage_pids=("$mux_pid" "$replacer_pid")
+      exec {feed}<&"$replaced" {mux}<&- {replaced}<&-
+      if [[ $DEBUG == true || $DEBUG_FPS == true ]]; then
+          exec {shown}< <(debug_pipe_or_print_fps <&"$feed" {feed}<&-)
+          stage_pids+=($!)
+          exec {feed}<&-
+          feed=$shown
+      fi
+      # dzen2 runs each ^ca command with "$SHELL -c". zsh would read ~/.zshenv on every click
+      # (about 10 extra processes, 13 ms instead of 4), so give it plain sh.
+      # Set after the other processes started: only the bar gets it.
+      [[ $CFG_BACKEND != dzen2 ]] || export SHELL=/bin/sh
+      "${CFG_STATUS_BAR_CMD[@]}" <&"$feed" > "$panel_fifo" {feed}<&- &
+      bar_pid=$!
+      exec {feed}<&-
+      # The panel ends with the first of these. cleanup_on_exit then stops the
+      # rest of the process group.
+      status=0
+      wait -n -p ended "$reader_pid" "$bar_pid" "${stage_pids[@]}" || status=$?
+      # A failed bar counts first. A clean exit of the bar may only follow a
+      # dead stage, so it does not hide the status of that stage.
+      if [[ $ended != "$bar_pid" ]] && ! kill -0 "$bar_pid" 2>/dev/null; then
+          ((status != 141)) || status=0
+          code=0
+          wait "$bar_pid" || code=$?
+          ((code == 0)) || status=$code
+      fi
+      # A dead stage gives the bar an EOF, so its status may still be unread.
+      # SIGPIPE (141) only follows the end of a later stage.
+      for id in "${stage_pids[@]}"; do
+          if ((status == 0)) && [[ $id != "$ended" ]] && ! kill -0 "$id" 2>/dev/null; then
+              code=0
+              wait "$id" || code=$?
+              ((code == 141)) || status=$code
+          fi
+      done
+      exit "$status"
     ) &
     local pid=$!
     set +m
     BAR_PIPELINE_PID="$pid"
     PIDS+=("$pid")
-
-    format_nolifebar_template
+    allow_signals
 
     wait "$pid"
 }
 
-log_info "SCRIPT_DIR:      $SCRIPT_DIR"
-log_info "MODULE_CORE_DIR: $MODULE_CORE_DIR"
-
-com_util_check_dependencies setsid
-
-trap cleanup_on_exit EXIT INT TERM
-
-load_modules "${CFG_MODULES[@]}"
 
 run_and_wait_for_nolifebar

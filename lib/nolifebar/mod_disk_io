@@ -11,7 +11,7 @@
 #   g_disk_io_rx_history_values  last c_history_size values of read, newest last
 #   g_disk_io_tx_history_values  the same for write
 #   g_disk_io_show_short_metric  1 short view, 0 long view
-# Clicks: USR1 or USR2 switches the short and the long view.
+# Clicks: "view" switches the short and the long view.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -107,7 +107,7 @@ mod_init_dzen2_draw() {
     com_util_create_log_scale g_disk_io_tx_scales "$c_tx_min_log_scale" "$c_tx_max_log_scale" "$g_disk_io_log_scale_max_value"
 }
 
-mod_draw_dzen2() { com_dzen2_draw_io g_disk_io "Disk" "SSD"; }
+mod_draw_dzen2() { com_dzen2_draw_io g_disk_io "Disk" "SSD" view; }
 
 mod_draw_lemonbar() {
     local reads=${g_disk_io_metric_values[iops_read]} writes=${g_disk_io_metric_values[iops_write]}
@@ -122,7 +122,7 @@ mod_draw_lemonbar() {
 
 disk_io_toggle_short_metric() {
     g_disk_io_show_short_metric=$((g_disk_io_show_short_metric ? 0 : 1))
-    com_log_info "Signal received: g_disk_io_show_short_metric=$g_disk_io_show_short_metric"
+    com_log_info "View switched: g_disk_io_show_short_metric=$g_disk_io_show_short_metric"
 }
 
 mod_collect() {
@@ -203,7 +203,7 @@ mod_collect() {
 mod_on_data() {
     com_snapshot_read "$1" "${g_disk_io_snapshot_arrays[@]}"
 }
-mod_on_action() { disk_io_toggle_short_metric; }
+mod_on_action() { [[ $1 != view ]] || disk_io_toggle_short_metric; }
 # A missing device gives an empty frame.
 mod_render() {
     if [[ ${g_disk_io_metric_values[missing]} == 1 ]]; then printf '\n'; else com_module_draw; fi

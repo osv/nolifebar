@@ -615,12 +615,13 @@ com_dzen2_draw_metrics() {
         "${additional_render_params[@]}" "${c_additional_render_params[@]}"
 }
 
-# com_dzen2_draw_io PREFIX CHART_TEXT LABEL
+# com_dzen2_draw_io PREFIX CHART_TEXT LABEL [RIGHT]
 # Print the clickable frame of a module with rx/tx history: flags and a chart.
 # Reads PREFIX_{rx,tx}_history_values, PREFIX_{rx,tx}_scales,
 # PREFIX_log_scale_max_value and what com_dzen2_draw_metrics reads for
 # PREFIX_metric and PREFIX_show_short_metric. The chart also takes
 # c_chart_height, c_chart_stack_padding and c_additional_chart_params.
+# A left click sends "view", a right click the message RIGHT, default "popup".
 com_dzen2_draw_io() {
     local _dio_chart _dio_flags
     local -n _dio_max=$1_log_scale_max_value
@@ -629,8 +630,8 @@ com_dzen2_draw_io() {
         "${CFG_DEFAULT_CENTERED_BARS_PARAMS[@]}" -text "$2" "${c_additional_chart_params[@]}" \
         -height "$c_chart_height" -max_value "$_dio_max" -stack_padding "$c_chart_stack_padding"
     com_dzen2_draw_metrics _dio_flags "$1_metric" "$1_show_short_metric" hide -label "$3"
-    printf '^ca(1, kill -SIGUSR1 %s)^ca(3, kill -SIGUSR2 %s)%s%s^ca()^ca()\n' \
-        "$$" "$$" "$_dio_flags" "$_dio_chart"
+    printf '^ca(1, echo %s view)^ca(3, echo %s %s)%s%s^ca()^ca()\n' \
+        "$MOD_CLICK" "$MOD_CLICK" "${4:-popup}" "$_dio_flags" "$_dio_chart"
 }
 
 # Generate CPU core bar widths and paddings based on P-core/E-core topology.

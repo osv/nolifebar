@@ -7,7 +7,7 @@
 #                   status    Charging, Discharging, Full, "Not charging" or Unknown
 #                   missing   1 when there is no battery, then the other keys are absent
 #                 The values are raw text from sysfs, not escaped.
-# Clicks: USR1 opens a popup with all batteries (dzen2 binds the right button,
+# Clicks: "popup" opens a popup with all batteries (dzen2 binds the right button,
 # lemonbar the left one).
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
@@ -134,7 +134,7 @@ mod_draw_dzen2() {
     printf -v formatted "%s^fn(<FN_MEDIUM>)%3d%%" "$battery_char" "$capacity"
 
     # Output dzen2 formatted string with color markup and clickable area
-    printf "^fg(%s)^ca(3, kill -SIGUSR1 %s)%s^ca()^fg()\n" "$color" "$$" "$formatted"
+    printf "^fg(%s)^ca(3, echo %s popup)%s^ca()^fg()\n" "$color" "$MOD_CLICK" "$formatted"
 }
 
 mod_draw_lemonbar() {
@@ -146,7 +146,7 @@ mod_draw_lemonbar() {
         alert=ON
         reset='%{F<FG>}'
     fi
-    printf '   %s' "%{A1:kill -USR1 $$:}%{F<WIDGET_INACTIVE>}bat "
+    printf '   %s' "%{A1:$MOD_CLICK popup:}%{F<WIDGET_INACTIVE>}bat "
     com_lemonbar_metric "$level" "$alert" 2 "%$charge"
     printf '%s\n' "%{A}$reset"
 }
@@ -269,7 +269,7 @@ battery_popup_render() {
     printf '%s' "$1"
 }
 
-mod_on_action() { [[ $1 != 1 ]] || { battery_show_popup </dev/null >&2 & }; }
+mod_on_action() { [[ $1 != popup ]] || { battery_show_popup </dev/null >&2 & }; }
 mod_on_data() { com_snapshot_read "$1" g_battery_info; }
 mod_render() {
     ((${#g_battery_info[@]})) || return 0

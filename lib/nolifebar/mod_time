@@ -5,7 +5,7 @@
 #   g_time_show_short  0: hours and minutes (at start), 1: date and seconds
 # Arguments of a renderer:
 #   $1  format for bash printf, e.g. "%(%H:%M)T"; print it with printf "$1" -1
-# Clicks: USR1 switches the format, USR2 opens the popup.
+# Clicks: "fmt" switches the format, "popup" opens the popup.
 
 source "${MODULE_CORE_DIR:-$(dirname "$0")}/module"
 
@@ -33,14 +33,14 @@ mod_init_vars() {
 
 mod_draw_dzen2() {
     local time_format="$1"
-    printf "^fn(<FN_MAIN>)^ca(1, kill -SIGUSR1 $$)^ca(3, kill -SIGUSR2 $$)${time_format}^ca()^ca()\n" -1
+    printf "^fn(<FN_MAIN>)^ca(1, echo $MOD_CLICK fmt)^ca(3, echo $MOD_CLICK popup)${time_format}^ca()^ca()\n" -1
 }
 
 mod_draw_lemonbar() {
     local clock
     if [[ -z ${1:-} ]]; then printf '\n'; return; fi
     printf -v clock "$1" -1
-    printf '%s\n' "%{A1:kill -USR1 $$:}%{A3:kill -USR2 $$:}$clock%{A}%{A}"
+    printf '%s\n' "%{A1:$MOD_CLICK fmt:}%{A3:$MOD_CLICK popup:}$clock%{A}%{A}"
 }
 
 mod_draw_default() {
@@ -74,17 +74,15 @@ time_popup_render() {
 
 time_handle_toggle_short() {
     g_time_show_short=$((g_time_show_short ? 0 : 1))
-    com_log_info "Signal received: g_time_show_short=${g_time_show_short}"
+    com_log_info "View switched: g_time_show_short=${g_time_show_short}"
 }
 
 g_time_phase=0
 mod_on_action() {
-    if [[ $1 == 1 ]]; then
-        time_handle_toggle_short
-        g_time_phase=0
-    else
-        time_show_popup </dev/null >&2 &
-    fi
+    case $1 in
+        fmt) time_handle_toggle_short; g_time_phase=0 ;;
+        popup) time_show_popup </dev/null >&2 & ;;
+    esac
 }
 mod_on_tick() {
     g_time_phase=$((1 - g_time_phase))

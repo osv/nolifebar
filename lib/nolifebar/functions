@@ -12,6 +12,27 @@ if ! declare -p CFG_STATUS_BAR_CMD &>/dev/null; then
     CFG_STATUS_BAR_CMD=(dzen2)
 fi
 CFG_REPLACER_FILE="${CFG_REPLACER_FILE:-$TMP_DIR/replace.txt}"
+# "@" and the name this module runs under, the start of its click commands. Add
+# the text for mod_on_action: dzen2 "^ca(1, echo $MOD_CLICK view)", lemonbar
+# "%{A1:$MOD_CLICK view:}".
+MOD_CLICK=${FIFO_FILE-} MOD_CLICK=${MOD_CLICK##*/} MOD_CLICK=@${MOD_CLICK#out_}
+
+# com_msg_send NAME TEXT
+# Send TEXT to the panel: to mod_on_action of the module NAME, or to
+# MAIN_format_template if NAME is panel. TEXT is one line, up to 4095 bytes
+# with "@NAME " before it. It starts no process and does not wait for an answer.
+# The write waits only if the panel is stopped and 64 KiB are queued. Do not
+# call it from MAIN_format_template, which runs in the reader of these messages.
+# Status 1: there is no panel, 2: wrong NAME or TEXT.
+com_msg_send() {
+    local LC_ALL=C
+    local line="@${1-} ${2-}" fifo=${TMP_DIR-}/in_panel
+    [[ $# == 2 && -n $1 && $1 != *[!A-Za-z0-9_-]* && -n $2 && $2 != *$'\n'* ]] &&
+        ((${#line} <= 4095)) || return 2
+    [[ -n ${TMP_DIR-} && -p $fifo ]] || return 1
+    # Opening for reading and writing never waits for the reader.
+    printf '%s\n' "$line" 1<>"$fifo"
+}
 
 source "$MODULE_CORE_DIR/themes"
 
@@ -99,8 +120,7 @@ com_util_check_dependencies() {
 #    CAVA modules also take frame renderers, see sc.functions.
 # 4. mod_loop: required, usually one com_event_run call. It does not return.
 #
-# Hooks of com_event_run. The module shell becomes the broker, so $$ is the
-# PID which takes clicks. Callbacks run in a separate worker process and the
+# Hooks of com_event_run. The module shell becomes the broker. Callbacks run in a separate worker process and the
 # collector in another one: they do not see each other's variables.
 # Before the start:
 #   mod_collectors_init  register more collectors (com_event_register_collector)
@@ -109,7 +129,8 @@ com_util_check_dependencies() {
 #   mod_collect_on_aux S  snapshot of an extra collector
 # In the worker:
 #   mod_on_data RECORD   a line or snapshot of the collector
-#   mod_on_action 1|2    a click: USR1 or USR2
+#   mod_on_action TEXT   a message with the name of an action, such as view or
+#                        popup, from a click, a script or com_msg_send
 #   mod_on_tick          the timer of com_event_run or com_event_set_timer
 #   mod_render           print one frame; default: com_module_draw
 #

@@ -133,6 +133,44 @@ SCRIPT
     done
 }
 
+test_popup_action_can_send_to_the_panel() {
+    stub nolifebar-replacer <<< cat
+    stub popup-backend <<'SCRIPT'
+printf 'GO\n'
+exec cat > /dev/null
+SCRIPT
+    mkfifo "$TMP_DIR/in_panel"; open_fifo panel "$TMP_DIR/in_panel"
+    popup_module <<'SCRIPT'
+action_popup() { com_msg_send panel compact; kill -TERM "$BASHPID"; }
+com_dzen2_popup -render render_popup -on_action action_popup
+[[ $? == 143 ]] || exit 11
+SCRIPT
+    expect_line panel $'@panel compact\n'
+}
+
+# dzen2 runs click commands with $SHELL, the popup gets sh; handlers do not.
+test_popup_dzen2_runs_clicks_with_sh() {
+    stub nolifebar-replacer <<< cat
+    stub popup-backend <<'SCRIPT'
+printf '%s' "$SHELL" > "$TMP_DIR/popup-shell"
+printf 'GO\n'
+exec cat > /dev/null
+SCRIPT
+    local -x SHELL=/bin/other
+    local options
+    for options in '' '-on_action action_popup'; do
+        rm -f "$TMP_DIR/popup-shell"
+        popup_module <<SCRIPT
+action_popup() { printf '%s' "\$SHELL" > "\$TMP_DIR/handler-shell"; kill -TERM "\$BASHPID"; }
+com_dzen2_popup -render render_popup $options
+[[ \$SHELL == /bin/other ]] || exit 12
+exit 0
+SCRIPT
+        assert_file "$TMP_DIR/popup-shell" /bin/sh
+    done
+    assert_file "$TMP_DIR/handler-shell" /bin/other
+}
+
 test_popup_renderer_arguments() {
     stub nolifebar-replacer <<< cat
     stub popup-backend <<'SCRIPT'
@@ -874,14 +912,16 @@ $script"
 
 test_module_actions_toggle_views_without_rendering() {
     local name
+    local -x ACTION
     for name in disk_io network nvidia cpu_bars time; do
+        ACTION=view; [[ $name != time ]] || ACTION=fmt
         run_module "$name" <<'SCRIPT'
 mod_init_vars
 com_module_draw() { exit 90; }
-mod_on_action 1
+mod_on_action "$ACTION"
 [[ ! -e "$FIFO_FILE" ]] || exit 92
 SCRIPT
-        assert_has "$diagnostics" 'Signal received: '
+        assert_has "$diagnostics" 'View switched: '
     done
 }
 
@@ -889,17 +929,46 @@ test_disk_and_network_actions_change_the_view() {
     run_module disk_io <<'SCRIPT'
 mod_init_vars
 g_disk_io_show_short_metric=1
-mod_on_action 1; printf %s "$g_disk_io_show_short_metric"
-mod_on_action 2; printf %s "$g_disk_io_show_short_metric"
+mod_on_action view; printf %s "$g_disk_io_show_short_metric"
+mod_on_action view; printf %s "$g_disk_io_show_short_metric"
 SCRIPT
     assert_eq "$output" 01
     run_module network <<'SCRIPT'
 mod_init_vars
 g_network_show_short_metric=1
-mod_on_action 1; printf %s "$g_network_show_short_metric"
-mod_on_action 1; printf %s "$g_network_show_short_metric"
+mod_on_action view; printf %s "$g_network_show_short_metric"
+mod_on_action view; printf %s "$g_network_show_short_metric"
 SCRIPT
     assert_eq "$output" 01
+}
+
+test_module_actions_ignore_unknown_text() {
+    local name
+    for name in disk_io network nvidia cpu_bars time mem battery ua_alerts pulse; do
+        run_module "$name" <<'SCRIPT'
+mod_init_vars
+before=$(for v in ${!g_@}; do declare -p "$v"; done)
+for text in '' 1 2 Popup 'view ' compact 'x; exit 7'; do
+    mod_on_action "$text" || exit 90
+done
+wait
+after=$(for v in ${!g_@}; do declare -p "$v"; done)
+[[ $after == "$before" ]] || { echo "$MOD_NAME changed: $before / $after" >&2; exit 91; }
+SCRIPT
+        assert_lacks "$diagnostics" 'View switched'
+    done
+}
+
+test_cava_actions_ignore_unknown_text() {
+    start_shell <<'SCRIPT'
+source "$MODULE_CORE_DIR/functions"
+source "$MODULE_CORE_DIR/sc.functions"
+g_shared_cava_paused=$SOURCE_CONTROL_USER_VALUE_0
+com_event_send_source_control() { printf '%s' "$1"; }
+for text in '' 1 2 view popup; do mod_on_action "$text" || exit 90; done
+printf '|'; mod_on_action pause; mod_on_action pause
+SCRIPT
+    expect_exit 0; drain "$proc.out"; assert_eq "$reply" '|10'
 }
 
 # Without MODULE_CORE_DIR the module header finds the library beside itself.
@@ -921,10 +990,8 @@ mod_init_vars
 c_visible_metrics_short=()
 com_dzen2_draw_log_history() { printf -v "$1" history; }
 mod_draw_dzen2
-printf 'PID %s\n' "$$"
 SCRIPT
-    local shell_pid=${output##*PID }; shell_pid=${shell_pid%$'\n'}
-    assert_has "$output" "^ca(1, kill -SIGUSR1 $shell_pid)^ca(3, kill -SIGUSR2 $shell_pid)"
+    assert_has "$output" '^ca(1, echo @test view)^ca(3, echo @test view)'
 }
 
 # Snapshots carry numbers only, so the renderer stays out of the collector.
@@ -971,7 +1038,7 @@ cpu_bars_build_draw_args
 cpu_bars_redraw
 # The next sampling interval may have a new baseline but no new final sample.
 g_cpu_bars_previous_stats=('cpu 40 0 0 360 0 0 0 0 0 0')
-mod_on_action 1
+mod_on_action view
 mod_render
 SCRIPT
     [[ $output == *$'10 0\n10 1\n' ]]
@@ -990,7 +1057,7 @@ SCRIPT
     local sample=$'0, Mock GPU, 10, 24.15, 100, 60, 40, 10, 50, 0, 0, 100, 200\n'
     expect_file "$FIFO_FILE" $'none|1\n'
     input "$sample"; expect_file "$FIFO_FILE" $'24|1\n'
-    signal USR1; expect_file "$FIFO_FILE" $'24|0\n'; alive
+    message view; expect_file "$FIFO_FILE" $'24|0\n'; alive
     input "${sample/24.15/31.25}"; expect_file "$FIFO_FILE" $'31|0\n'
     close_channel "$proc.in"; expect_exit 1
     drain "$proc.err"; assert_has "$reply" 'no restart'
@@ -1237,7 +1304,7 @@ printf '%s\n' "$*" >> "$TMP_DIR/calls"
 SCRIPT
     run_module pulse <<'SCRIPT'
 g_pulse_sink=out c_toggle_volume_min=20
-click() { mod_on_action 1; printf '%s %s %s\n' "$?" "$g_pulse_volume" "$g_pulse_toggle_volume"; }
+click() { mod_on_action vol; printf '%s %s %s\n' "$?" "$g_pulse_volume" "$g_pulse_toggle_volume"; }
 data() { mod_on_data "Volume: $1 Muted: no Sink: $2"; }
 data 20 out; click   # nothing was saved: keep the volume
 data 65 out; click
@@ -1268,7 +1335,7 @@ exec bash "$MODULE_CORE_DIR/mod_pulse"
 SCRIPT
     input $'Volume: 65 Muted: no Sink: out\n'
     expect_frame $'Vol: 65%\n'
-    signal USR1
+    message vol
     await test -f "$TMP_DIR/busy"
     input $'Volume: 20 Muted: no Sink: out\nVolume: 65 Muted: no Sink: out\n'
     pause 100

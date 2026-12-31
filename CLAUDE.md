@@ -76,7 +76,7 @@ make install
 ### Core Components
 
 - **C Programs** (`src/`): Core utilities for X11 integration, multiplexing, and data processing
-  - `nolifebar-module-broker.c` - Persistent per-module event broker: signals, timers, bounded buffering and FIFO writes
+  - `nolifebar-module-broker.c` - Persistent per-module event broker: messages, timers, bounded buffering and FIFO writes
   - `nolifebar-multiplexer.c` - Merges multiple named pipes and formats output
   - `nolifebar-xtitle.c` - Gets current window title
   - `nolifebar-xworkspaces.c` - Workspace status using XCB
@@ -119,9 +119,10 @@ copyable examples and renderer precedence.
 5. The first frame can be rendered before any data arrives: renderers, including
    `MOD_<NAME>_draw*` in a config, must accept empty values. Keep collectors free
    of drawing, so snapshots hold data and can be recorded for the visual test.
-6. Handle USR1/USR2 as `mod_on_action 1/2`, outside signal traps. Use `$$` in
-   backend click bindings: the original module PID becomes the C broker, while
-   a persistent Bash worker executes callbacks.
+6. Handle clicks and script messages in `mod_on_action TEXT`, where TEXT names
+   the action (see [Naming contract](#naming-contract)), not a button. Act on known texts only and never evaluate the
+   text. A click binding prints `$MOD_CLICK TEXT` (`@` and the launch name):
+   dzen2 `^ca(1, echo $MOD_CLICK view)`, lemonbar `%{A1:$MOD_CLICK view:}`.
 7. Escape outside text (window titles, SSIDs, desktop and process names, device
    models) before adding markup, or `^ca(1,cmd)` in a title becomes a click command:
 
@@ -148,10 +149,10 @@ without network the module and the source are fine.
 ### Module event broker
 
 Each module runs one C broker, which keeps the original module PID, polls
-collector data, worker replies and signals, keeps the latest complete source
+collector data, messages, worker replies and signals, keeps the latest complete source
 record, serializes callbacks, and alone writes complete frames to the module
 FIFO. It sends length-prefixed
-render/data/action/tick/EOF events to the persistent Bash worker; the worker
+render/data/message/tick/EOF events to the persistent Bash worker; the worker
 returns NUL-delimited `F` frames or `X` discard replies. Worker command
 `T<ms>\0` sets a timer. A line collector with `c_source_control=1` gets a
 wait channel and enables `--source-control`; callbacks can call
@@ -163,12 +164,32 @@ in timer/idle modes. Protocol values are defined by enums in
 `src/nolifebar-module-broker.c` and mirrored as readonly constants in
 `lib/nolifebar/events`; install both together.
 
+Clicks and scripts write `@<module> TEXT` or `@panel TEXT` lines to
+`$TMP_DIR/in_panel`: the bar's stdout goes there, `com_msg_send` and WM
+hotkeys too. `process_nolifebar_output` in `nolifebar-start` is the only
+reader; it calls `MAIN_format_template` or writes TEXT to `in_<module>`.
+Write with `1<>` after a `-p` check: the open never waits. The broker always
+drains `in_<module>` and drops new messages when its 4 KB queue is full. A write
+still waits if the panel or a broker is stopped and 64 KiB are queued; do not
+call `com_msg_send` from `MAIN_format_template`. The launcher waits for the
+bar, the reader, the multiplexer, the replacer and, with `DEBUG` or
+`DEBUG_FPS`, the debug stage, and stops the panel when one of them ends. Define
+the panel functions of `nolifebar-start` after `load_modules`, so that the
+module supervisors do not carry them in memory.
+`SIGUSR1`/`SIGUSR2` are ignored by the broker.
+
 ### Naming contract
 
 Modules call `com_*` and implement `mod_*`; shared CAVA helpers use
 `shared_cava_*` in `sc.functions`. Internal module functions use the module's
 filename prefix without `mod_`. Preserve all lifecycle/event/frame hooks and
 `MOD_<NAME>_*` configuration hooks and renderer precedence.
+
+Action texts of `mod_on_action` and other new names are short: up to 8
+characters of `a-z`, `0-9` and `_`, after what they do. Use the common short
+forms: message `msg`, format `fmt`, volume `vol`, network `net`, command `cmd`,
+previous `prev`. Keep a clear short word as it is (`popup`, `view`). The same
+action has the same name in every module. Do not rename existing functions.
 
 Names with a leading `_` are reserved for the library; modules and configs do
 not use them for their variables. The snapshot codec refuses `_emit_*` and
@@ -195,6 +216,7 @@ caller's `out` is still empty. `test/01-functions.spec.bash` checks the prefixes
 | `com_module_run`, `com_module_draw` | Module lifecycle and renderer dispatch |
 | `com_event_run`, `com_event_set_timer`, `com_event_send_source_control`, `com_event_collect_wait`, `com_event_register_collector` | Event transport, timers and collectors |
 | `com_snapshot_emit`, `com_snapshot_read` | Structured snapshots |
+| `com_msg_send`, `MOD_CLICK` | Messages to modules and the template |
 | `com_util_*`, `com_x11_*` | Utilities and X11 helpers |
 | `com_backend_load`, `com_dzen2_*`, `com_lemonbar_*` | Backend file and its functions |
 | `com_log_info`, `com_log_error` | Module diagnostics to stderr; `[ERROR]`-prefixed lines are highlighted by the launcher |
@@ -329,6 +351,7 @@ SSID queries, initialization and user-triggered popups are separate costs.
 Keep plain-text renderers as fallbacks for every backend. Preserve config
 overrides and CAVA's frame and legacy stream selection.
 
+- Commands starting with `@` are printed to the panel by the shell itself.
 - Keep `stdbuf -i0`. Lemonbar reads one line per wakeup. Buffered stdin can
   hide the rest of a burst until the next write.
 - Limit the expanded line to 4095 bytes and 64 click areas (`-a 64`).
