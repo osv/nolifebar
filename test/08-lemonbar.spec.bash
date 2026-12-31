@@ -34,7 +34,7 @@ test_replacements_cannot_create_clicks() {
 render_module() (
     local module=$1 scenario=$2 data=$TEST_ROOT/test/visual/data
     local FIFO_FILE=$TMP_DIR/out_$module # click commands carry the module name
-    local MOD_CLICK=@$module MOD_NAME=MOD_${module^^} sample_line='' file i sink
+    local MSG_SELF=@$module MOD_NAME=MOD_${module^^} sample_line='' file i sink
     source <(module_definitions "$module")
     mod_init_draw() { :; } # No host device probes or chart setup.
     mod_loop() {

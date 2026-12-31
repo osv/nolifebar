@@ -44,7 +44,7 @@ mod_draw_dzen2() {
     local ref_var="^ca(4, pactl set-sink-volume '$sink' +5%)\
 ^ca(5, pactl set-sink-volume '$sink' -5%)\
 ^ca(1, pactl set-sink-mute '$sink' toggle)\
-^ca(3, echo $MOD_CLICK vol)\
+^ca(3, echo $MSG_SELF vol)\
 $res\
 ^ca()^ca()^ca()^ca()"
     printf '%s\n' "$ref_var"
@@ -63,7 +63,7 @@ mod_draw_lemonbar() {
         "%{A1:pactl set-sink-mute '$sink' toggle:}" \
         "%{A4:pactl set-sink-volume '$sink' +5%:}" \
         "%{A5:pactl set-sink-volume '$sink' -5%:}" \
-        "%{A3:$MOD_CLICK vol:}%{F<WIDGET_INACTIVE>}vol $value%{A}%{A}%{A}%{A}"
+        "%{A3:$MSG_SELF vol:}%{F<WIDGET_INACTIVE>}vol $value%{A}%{A}%{A}%{A}"
 }
 
 g_pulse_toggle_volume=''  # volume to restore on the next right click

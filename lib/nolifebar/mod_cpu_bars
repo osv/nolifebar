@@ -86,7 +86,7 @@ mod_draw_dzen2() {
             "$cores_stats_dzen"
     fi
     # 1 - left click toggle show total cpu only
-    printf "^ca(1, echo $MOD_CLICK view)^ca(3, echo $MOD_CLICK popup)%s^ca()^ca()\n" "$txt"
+    printf "^ca(1, echo $MSG_SELF view)^ca(3, echo $MSG_SELF popup)%s^ca()^ca()\n" "$txt"
 }
 
 mod_init_lemonbar_vars() {
@@ -97,7 +97,7 @@ mod_draw_lemonbar() {
     local value=${3:-} alert=OFF
     if [[ -z $value ]]; then printf '\n'; return; fi
     ((value < c_cpu_threshold)) || alert=ON
-    printf '%s' "%{A3:$MOD_CLICK popup:}%{F<WIDGET_INACTIVE>}cpu "
+    printf '%s' "%{A3:$MSG_SELF popup:}%{F<WIDGET_INACTIVE>}cpu "
     com_lemonbar_metric "$value" "$alert" 2 %
     printf '%s\n' '%{A}'
 }

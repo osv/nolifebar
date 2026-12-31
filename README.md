@@ -529,15 +529,15 @@ Replace the configured dzen2 renderer above with this clickable version:
 
 ```bash
 MOD_CLOCK_draw_dzen2() {
-    printf '^ca(1, echo %s fmt)' "$MOD_CLICK"
+    printf '^ca(1, echo %s fmt)' "$MSG_SELF"
     printf "$g_clock_format" -1
     printf '^ca()\n'
 }
 ```
 
-`MOD_CLICK` is `@` and the name under which the module runs, here `@clock`.
+`MSG_SELF` is `@` and the name under which the module runs, here `@clock`.
 Use it in bindings, also in renderers defined in the config. For lemonbar the
-binding is `%{A1:$MOD_CLICK fmt:}`.
+binding is `%{A1:$MSG_SELF fmt:}`.
 
 The text names the action, not the button: `com_msg_send clock fmt` does the
 same as this click. The shipped modules take these texts:

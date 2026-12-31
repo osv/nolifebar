@@ -33,14 +33,14 @@ mod_init_vars() {
 
 mod_draw_dzen2() {
     local time_format="$1"
-    printf "^fn(<FN_MAIN>)^ca(1, echo $MOD_CLICK fmt)^ca(3, echo $MOD_CLICK popup)${time_format}^ca()^ca()\n" -1
+    printf "^fn(<FN_MAIN>)^ca(1, echo $MSG_SELF fmt)^ca(3, echo $MSG_SELF popup)${time_format}^ca()^ca()\n" -1
 }
 
 mod_draw_lemonbar() {
     local clock
     if [[ -z ${1:-} ]]; then printf '\n'; return; fi
     printf -v clock "$1" -1
-    printf '%s\n' "%{A1:$MOD_CLICK fmt:}%{A3:$MOD_CLICK popup:}$clock%{A}%{A}"
+    printf '%s\n' "%{A1:$MSG_SELF fmt:}%{A3:$MSG_SELF popup:}$clock%{A}%{A}"
 }
 
 mod_draw_default() {

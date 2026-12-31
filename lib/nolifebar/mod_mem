@@ -87,7 +87,7 @@ mod_draw_dzen2() {
     printf -v fmt "Swap %3s%%" "$swap_percentage"
     out+="$fmt"
     out+="^fg(<WIDGET_BORDER>)^r(1x7-12+4)^r(10x1-0+4)^p(2;-3)${swap_bar}"
-    printf "^ca(3, echo $MOD_CLICK popup)%s^ca()^p()^ib()^fn(<FN_MAIN>)\n" "$out"
+    printf "^ca(3, echo $MSG_SELF popup)%s^ca()^p()^ib()^fn(<FN_MAIN>)\n" "$out"
 }
 
 mod_init_lemonbar_vars() {
@@ -101,7 +101,7 @@ mod_draw_lemonbar() {
     local -i percent
     if [[ -z $used ]]; then printf '\n'; return; fi
     ((used < c_mem_threshold)) || alert=ON
-    printf '%s' "%{A3:$MOD_CLICK popup:}%{F<WIDGET_INACTIVE>}mem "
+    printf '%s' "%{A3:$MSG_SELF popup:}%{F<WIDGET_INACTIVE>}mem "
     com_lemonbar_metric "$used" "$alert" 2 %
     if ((swap > 0 && total > 0)); then
         percent='100 * swap / total'

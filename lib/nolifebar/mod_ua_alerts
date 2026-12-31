@@ -16,7 +16,7 @@ mod_init_vars() {
 }
 
 mod_draw_dzen2() {
-    printf "^ca(1, echo $MOD_CLICK popup)$c_text^ca()\n"
+    printf "^ca(1, echo $MSG_SELF popup)$c_text^ca()\n"
 }
 
 ua_alerts_show_popup() {

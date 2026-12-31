@@ -33,7 +33,7 @@ mod_draw_frame_dzen2() {
         -bar_width 1 -bar_padding 1 -bottom_margin "$c_padding" \
         "${g_shared_cava_base_dzen2_bar_params[@]}" "${c_additional_bar_params[@]}" \
         -stacks 1 -height "$c_height" -max_value "$c_height" -values "$_cfd_line"
-    printf "^ca(3, echo $MOD_CLICK pause)^ca(1, echo $MOD_CLICK pause)%s^ca()^ca()\n" "$_cfd_out"
+    printf "^ca(3, echo $MSG_SELF pause)^ca(1, echo $MSG_SELF pause)%s^ca()^ca()\n" "$_cfd_out"
 }
 
 mod_init_lemonbar_vars() {
@@ -47,7 +47,7 @@ mod_draw_frame_lemonbar() {
     local _cfl_glyphs
     if [[ -z ${1:-} ]]; then printf '\n'; return; fi
     shared_cava_frame_text _cfl_glyphs "$1"
-    printf '%s\n' "%{A1:$MOD_CLICK pause:}$_cfl_glyphs%{A}"
+    printf '%s\n' "%{A1:$MSG_SELF pause:}$_cfl_glyphs%{A}"
 }
 
 shared_cava_frame_text() {

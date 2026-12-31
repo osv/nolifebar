@@ -158,7 +158,7 @@ mod_draw_default() {
 mod_draw_lemonbar() {
     local rx=${g_network_metric_values[rx]} tx=${g_network_metric_values[tx]} ping=${g_network_metric_values[ping]}
     if [[ -z $rx$tx$ping ]]; then printf '\n'; return; fi
-    printf '%s' "%{A3:$MOD_CLICK popup:}"
+    printf '%s' "%{A3:$MSG_SELF popup:}"
     com_lemonbar_metric "$rx" "${g_network_metric_alerts[rx]}" 3 '%{F<WIDGET_INACTIVE>}↓'
     # Short values already have a leading space from the field padding.
     ((${#tx} < 3)) || printf ' '

@@ -121,8 +121,8 @@ copyable examples and renderer precedence.
    of drawing, so snapshots hold data and can be recorded for the visual test.
 6. Handle clicks and script messages in `mod_on_action TEXT`, where TEXT names
    the action (see [Naming contract](#naming-contract)), not a button. Act on known texts only and never evaluate the
-   text. A click binding prints `$MOD_CLICK TEXT` (`@` and the launch name):
-   dzen2 `^ca(1, echo $MOD_CLICK view)`, lemonbar `%{A1:$MOD_CLICK view:}`.
+   text. A click binding prints `$MSG_SELF TEXT` (`@` and the launch name):
+   dzen2 `^ca(1, echo $MSG_SELF view)`, lemonbar `%{A1:$MSG_SELF view:}`.
 7. Escape outside text (window titles, SSIDs, desktop and process names, device
    models) before adding markup, or `^ca(1,cmd)` in a title becomes a click command:
 
@@ -216,7 +216,7 @@ caller's `out` is still empty. `test/01-functions.spec.bash` checks the prefixes
 | `com_module_run`, `com_module_draw` | Module lifecycle and renderer dispatch |
 | `com_event_run`, `com_event_set_timer`, `com_event_send_source_control`, `com_event_collect_wait`, `com_event_register_collector` | Event transport, timers and collectors |
 | `com_snapshot_emit`, `com_snapshot_read` | Structured snapshots |
-| `com_msg_send`, `MOD_CLICK` | Messages to modules and the template |
+| `com_msg_send`, `MSG_SELF` | Messages to modules and the template |
 | `com_util_*`, `com_x11_*` | Utilities and X11 helpers |
 | `com_backend_load`, `com_dzen2_*`, `com_lemonbar_*` | Backend file and its functions |
 | `com_log_info`, `com_log_error` | Module diagnostics to stderr; `[ERROR]`-prefixed lines are highlighted by the launcher |

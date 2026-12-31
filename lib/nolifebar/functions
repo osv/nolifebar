@@ -13,9 +13,9 @@ if ! declare -p CFG_STATUS_BAR_CMD &>/dev/null; then
 fi
 CFG_REPLACER_FILE="${CFG_REPLACER_FILE:-$TMP_DIR/replace.txt}"
 # "@" and the name this module runs under, the start of its click commands. Add
-# the text for mod_on_action: dzen2 "^ca(1, echo $MOD_CLICK view)", lemonbar
-# "%{A1:$MOD_CLICK view:}".
-MOD_CLICK=${FIFO_FILE-} MOD_CLICK=${MOD_CLICK##*/} MOD_CLICK=@${MOD_CLICK#out_}
+# the text for mod_on_action: dzen2 "^ca(1, echo $MSG_SELF view)", lemonbar
+# "%{A1:$MSG_SELF view:}".
+MSG_SELF=${FIFO_FILE-} MSG_SELF=${MSG_SELF##*/} MSG_SELF=@${MSG_SELF#out_}
 
 # com_msg_send NAME TEXT
 # Send TEXT to the panel: to mod_on_action of the module NAME, or to

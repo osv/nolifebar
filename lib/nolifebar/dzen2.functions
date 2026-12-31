@@ -631,7 +631,7 @@ com_dzen2_draw_io() {
         -height "$c_chart_height" -max_value "$_dio_max" -stack_padding "$c_chart_stack_padding"
     com_dzen2_draw_metrics _dio_flags "$1_metric" "$1_show_short_metric" hide -label "$3"
     printf '^ca(1, echo %s view)^ca(3, echo %s %s)%s%s^ca()^ca()\n' \
-        "$MOD_CLICK" "$MOD_CLICK" "${4:-popup}" "$_dio_flags" "$_dio_chart"
+        "$MSG_SELF" "$MSG_SELF" "${4:-popup}" "$_dio_flags" "$_dio_chart"
 }
 
 # Generate CPU core bar widths and paddings based on P-core/E-core topology.

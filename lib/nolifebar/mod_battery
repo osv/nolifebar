@@ -134,7 +134,7 @@ mod_draw_dzen2() {
     printf -v formatted "%s^fn(<FN_MEDIUM>)%3d%%" "$battery_char" "$capacity"
 
     # Output dzen2 formatted string with color markup and clickable area
-    printf "^fg(%s)^ca(3, echo %s popup)%s^ca()^fg()\n" "$color" "$MOD_CLICK" "$formatted"
+    printf "^fg(%s)^ca(3, echo %s popup)%s^ca()^fg()\n" "$color" "$MSG_SELF" "$formatted"
 }
 
 mod_draw_lemonbar() {
@@ -146,7 +146,7 @@ mod_draw_lemonbar() {
         alert=ON
         reset='%{F<FG>}'
     fi
-    printf '   %s' "%{A1:$MOD_CLICK popup:}%{F<WIDGET_INACTIVE>}bat "
+    printf '   %s' "%{A1:$MSG_SELF popup:}%{F<WIDGET_INACTIVE>}bat "
     com_lemonbar_metric "$level" "$alert" 2 "%$charge"
     printf '%s\n' "%{A}$reset"
 }
