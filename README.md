@@ -285,6 +285,10 @@ example_popup_action() {
 }
 ```
 
+`com_msg_self TEXT` sends to the module which opened the popup: a popup is a
+separate process, so it cannot change the module's variables itself. For
+example, `com_msg_self view` switches the view of the module.
+
 **A hotkey of the window manager** or another script writes to the pipe
 itself. For xmonad:
 

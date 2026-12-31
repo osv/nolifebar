@@ -216,7 +216,7 @@ caller's `out` is still empty. `test/01-functions.spec.bash` checks the prefixes
 | `com_module_run`, `com_module_draw` | Module lifecycle and renderer dispatch |
 | `com_event_run`, `com_event_set_timer`, `com_event_send_source_control`, `com_event_collect_wait`, `com_event_register_collector` | Event transport, timers and collectors |
 | `com_snapshot_emit`, `com_snapshot_read` | Structured snapshots |
-| `com_msg_send`, `MSG_SELF` | Messages to modules and the template |
+| `com_msg_send`, `com_msg_self`, `MSG_SELF` | Messages to modules and the template |
 | `com_util_*`, `com_x11_*` | Utilities and X11 helpers |
 | `com_backend_load`, `com_dzen2_*`, `com_lemonbar_*` | Backend file and its functions |
 | `com_log_info`, `com_log_error` | Module diagnostics to stderr; `[ERROR]`-prefixed lines are highlighted by the launcher |

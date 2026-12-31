@@ -446,16 +446,29 @@ test_msg_send_writes_one_line_to_the_panel() {
     expect_quiet panel
 }
 
+test_msg_self_goes_to_the_module() {
+    local FIFO_FILE=$TMP_DIR/out_my-mem status=0
+    source "$MODULE_CORE_DIR/functions"
+    mkfifo "$TMP_DIR/in_panel"
+    open_fifo panel "$TMP_DIR/in_panel"
+    com_msg_self 'view short'; expect_line panel $'@my-mem view short\n'
+    com_msg_self || status=$?; assert_eq "$status" 2
+    status=0; com_msg_self view short || status=$?; assert_eq "$status" 2
+    FIFO_FILE='' source "$MODULE_CORE_DIR/functions" # not a module, a config
+    status=0; com_msg_self view || status=$?; assert_eq "$status" 2
+    expect_quiet panel
+}
+
 test_msg_send_starts_no_process() {
     command -v strace >/dev/null && strace -o /dev/null true 2>/dev/null || skip
     mkfifo "$TMP_DIR/in_panel"
     cat > "$TMP_DIR/send.bash" <<'SCRIPT'
 source "$MODULE_CORE_DIR/functions"
 : > "$TMP_DIR/begin"
-com_msg_send mem 1 && com_msg_send panel compact || exit 1
+com_msg_send mem 1 && com_msg_send panel compact && com_msg_self 1 || exit 1
 : > "$TMP_DIR/end"
 SCRIPT
-    strace -f -e trace=process,pipe,pipe2,openat -o "$TMP_DIR/trace" "$TEST_BASH" "$TMP_DIR/send.bash"
+    strace -f -e trace=process,pipe,pipe2,openat -o "$TMP_DIR/trace" env FIFO_FILE="$TMP_DIR/out_mem" "$TEST_BASH" "$TMP_DIR/send.bash"
     local line inside=0 found=''
     while IFS= read -r line; do
         case $line in

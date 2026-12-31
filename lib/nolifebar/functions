@@ -34,6 +34,12 @@ com_msg_send() {
     printf '%s\n' "$line" 1<>"$fifo"
 }
 
+# com_msg_self TEXT
+# Send TEXT to mod_on_action of this module, for example from its popup, which is
+# a separate process and cannot change the module's variables. The module then
+# draws again. The limits and the status are those of com_msg_send.
+com_msg_self() { com_msg_send "${MSG_SELF#@}" "$@"; }
+
 source "$MODULE_CORE_DIR/themes"
 
 # You can override all of the following by declaring the CFG_REPLACER_TXT variable.
