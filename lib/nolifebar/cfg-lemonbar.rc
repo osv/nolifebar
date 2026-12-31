@@ -14,10 +14,26 @@ CFG_REPLACE_TXT=$THEME_CATPPUCCIN_MACCHIATO
 MOD_XTITLE_init_vars() { c_max_length=35; }
 
 # <LB_*> insert lemonbar markup; %{...} cannot be written here directly.
+# One module per line, with the gap before it. nvidia and battery draw their own
+# gap: they can be empty.
 MAIN_format_template() {
-    printf '%s%s%s%s\n' \
-        '{out_xworkspaces}  {out_xmonad}   {out_xtitle}' \
-        '<LB_RIGHT>{out_network}   {out_cpu_bars}   {out_mem}{out_nvidia}   {out_disk_io}' \
-        '   {out_pulse}  <LB_OUT>{out_cava_out}  <LB_IN>{out_cava_in}<LB_FG>' \
-        '{out_battery}   {out_xkbd}   {out_time} '
+    local -a left=(
+        '{out_xworkspaces}'
+        '  {out_xmonad}'
+        '   {out_xtitle}'
+    )
+    local -a right=(
+        '{out_network}'
+        '   {out_cpu_bars}'
+        '   {out_mem}'
+        '{out_nvidia}'
+        '   {out_disk_io}'
+        '   {out_pulse}'
+        '  <LB_OUT>{out_cava_out}'
+        '  <LB_IN>{out_cava_in}<LB_FG>'
+        '{out_battery}'
+        '   {out_xkbd}'
+        '   {out_time} '
+    )
+    printf '%s' "${left[@]}" '<LB_RIGHT>' "${right[@]}" $'\n'
 }
